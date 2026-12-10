@@ -118,7 +118,7 @@ None of Flubsound's own digital floors are audible through this headset: -107 dB
    - Do not judge with the ‹ › arrows, the list or hotkeys: those switches are not matched at all.
    - Late Night is a leveller aimed at about -24 LUFS, so it is meant to be quieter on loud streams.
 5. **Keep the headset dial and the Windows volume fixed during any comparison.** If the contour's "Follow the system volume" is on, change your listening level with the Windows volume, not the headset dial, because the contour cannot see the dial.
-6. **Hear the built-in before / after pairs on your own music.** `flubsound-cli demo --input <a WAV you own> --out demo` renders the 63 built-in pairs on your track. Each pair is loudness-matched within 0.01 LU, and an index.txt explains it. Add `--only <name>` for a single pair, and play the files in any player.
+6. **Hear the built-in before / after pairs on your own music.** `flubsound-cli demo --input <a WAV you own> --out demo` renders the 64 built-in pairs on your track. Each pair is loudness-matched within 0.01 LU, and an index.txt explains it. Add `--only <name>` for a single pair, and play the files in any player.
 7. **Use Signature as your tone reference once the correction is in.**
    - With the correction, Signature is the preset closest to target: 0.69 dB rms at your ear; its own voicing is only 0.53-0.57 dB rms.
    - Synthwave departs from the target on purpose: 1.48 dB rms at the ear with the correction, with +3.7 dB at 30 Hz and +2.5 dB at 3 kHz.
@@ -128,11 +128,11 @@ None of Flubsound's own digital floors are audible through this headset: -107 dB
    - At Boost 50 % or more, Boost adds +20 %, so use Width 71 % instead. Re-check after changing Boost or the Width macro (see #12 if you run Boost high).
    - Measured: two hard-panned tones go from -42.1 to -86.8 dB, a wide pad from -36.6 to -50.7 dB.
    - The trade is slightly less extra width above 180 Hz. Save it as your own preset.
-9. **Optional, a speaker-like "reference" preset.**
-   - Settings: Headphone Crossfeed 50-100 % with type Bs2b (Meier is subtler), Boost 0 (Boost also widens), Width 100 %, Width macro 0.
-   - What it does: Bs2b at 100 % puts the far ear 4.7 / 5.3 / 7.0 dB down at 125 / 250 / 500 Hz, with a speaker-like 0.27 ms delay between the ears.
-   - Expect fuller centre bass too, about +2 to +2.7 dB at low frequencies.
-   - Listen to the `crossfeed`, `crossfeed-meier` and `crossfeed-mono-safe` demo pairs first (#6). The `crossfeed` pair's description says "The centre does not change". That is wrong for Bs2b: centred bass rises about +1.9 dB at 50 %. Only `crossfeed-mono-safe` leaves the centre unchanged.
+9. **Optional, a speaker-like "reference" preset: now the *Studio Reference* factory preset (item 4, 2026-12-09).**
+   - It sets Headphone Crossfeed 100 % Bs2b, Boost and macros 0, Width 100 %, the virtualiser off and the limiter only, plus an EQ that undoes what the crossfeed does to the centre.
+   - What it does: the far ear 4.69 / 5.20 / 6.82 dB down at 125 / 250 / 500 Hz (1/3 octave, `analyze --spatial`), with a speaker-like 0.27 ms delay between the ears. The centre stays within ±0.32 dB; hard-panned parts get up to 2.7 dB less bass and 2.9 dB more near 1.2 kHz.
+   - By hand, without the EQ: Headphone Crossfeed 50-100 % with type Bs2b (Meier is subtler), Boost 0 (Boost also widens), Width 100 %, Width macro 0. Expect fuller centre bass, +1.9 dB at 50 % and +2.7 dB at 100 % at low frequencies.
+   - Listen to the `preset-studio-reference`, `crossfeed`, `crossfeed-meier` and `crossfeed-mono-safe` demo pairs first (#6). The `crossfeed` pair's description used to say "The centre does not change"; since 2026-12-09 it says that Bs2b raises centred bass. Only `crossfeed-mono-safe` leaves the centre unchanged.
 10. **Optional, for sustained pads: set Punch (Music macro 1) and Tighten to 0 together.** Either one alone changes nothing; together, a bass interval goes from -37.8 to -47.3 dB. The effect on a whole pad is small (-41.9 to -43.3 dB), and you trade some kick bite.
 11. **For loud, unnormalised local files, turn on Automatic preamp and its "... also on hot programme" option.**
     - On a -8.3 LUFS master, limiting deeper than 1 dB went from 6 % to 0 % of the time, and the worst distortion from -54.9 to -94.5 dB.
@@ -224,7 +224,34 @@ Status (2026-12-09): not started.
 
 #### S04 · A "Studio Reference (headphones)" preset (effort S)
 
-Status (2026-12-09): not started.
+Status (2026-12-09, local, Windows): built and tested here, not heard yet; CI on `wip/studio-reference` pending.
+- **The preset:** *Studio Reference* (`presets/factory/music-studio-reference.json`, Music; 31 → 32 factory presets, 20 Music). Boost and the five macros 0; Width exactly 100 % (the width guard acts only above 100 %); dynamic EQ, Bass Engine (its 20 Hz subsonic too) and Clarity off; contour, Warmth, Smoothness, saturation, compressor and Auto Level at their defaults (off); the virtualiser off; the maximizer only as its −1 dBTP limiter (no clipper, drive, glue or AutoDrive); Balanced latency. Its sound: **Bs2b at 100 %** and four EQ bands that undo the crossfeed's centre (band 5 low shelf 476 Hz −2.73 dB Q 0.58; bells 1171 Hz +3.43 dB Q 0.86, 3043 Hz −1.59 dB Q 0.89, 4850 Hz +0.92 dB Q 2).
+- **Candidates** (48 kHz, everything else off; the far ear dB down at 125 / 250 / 500 / 1k / 4k Hz; the ITD of a hard-left click; the centre's mono sum, max / min from 20 Hz to 20 kHz):
+
+  | Crossfeed | Far ear | ITD | Centre |
+  |---|---|---|---|
+  | Bs2b 50 % | 10.67 / 11.09 / 12.44 / 15.61 / 26.35 | 0.268 ms | +1.89 / −1.37 dB |
+  | Bs2b 60 % | 9.09 / 9.52 / 10.91 / 14.13 / 24.92 | 0.268 ms | +2.13 / −1.67 dB |
+  | Bs2b 70 % | 7.76 / 8.20 / 9.63 / 12.91 / 23.75 | 0.268 ms | +2.33 / −1.97 dB |
+  | Bs2b 80 % | 6.60 / 7.07 / 8.55 / 11.89 / 22.78 | 0.268 ms | +2.49 / −2.26 dB |
+  | Bs2b 90 % | 5.59 / 6.08 / 7.61 / 11.02 / 21.96 | 0.269 ms | +2.63 / −2.56 dB |
+  | Bs2b 100 % | 4.68 / 5.19 / 6.78 / 10.26 / 21.26 | 0.269 ms | +2.74 / −2.85 dB |
+  | Meier 50 % | 15.68 / 16.14 / 17.58 / 20.88 / 31.74 | | +1.22 / −0.71 dB |
+  | Meier 75 % | 12.17 / 12.63 / 14.12 / 17.47 / 28.36 | | +1.68 / −1.09 dB |
+  | Meier 100 % | 9.67 / 10.16 / 11.69 / 15.11 / 26.05 | 0.269 ms | +2.04 / −1.48 dB |
+  | Mono-safe 50 % | 15.25 / 15.77 / 17.38 / 20.90 / 31.90 | 0.028 ms | ±0.00 dB |
+  | Mono-safe 75 % | 10.97 / 11.58 / 13.41 / 17.18 / 28.37 | 0.028 ms | ±0.00 dB |
+  | Mono-safe 100 % | 7.63 / 8.36 / 10.46 / 14.50 / 25.85 | 0.028 ms | ±0.00 dB |
+
+  Exact DFTs of rendered clicks through the CLI; an analytic model of the crossfeed matches them within 0.01 dB. Only Bs2b at about 97–100 % puts 125–500 Hz inside 4.7–7 dB (95 %: 7.18 dB at 500 Hz, model). Meier keeps too much separation, and Mono-safe has no interaural delay (0.028 ms) and too much separation. Mono-safe's centre is exact, but a hard-panned part loses power (−1.28 / −1.86 / −2.36 dB at 20 Hz at 50 / 75 / 100 %). So Bs2b 100 % with the EQ. EQ fits of its centre curve (+2.74 dB at 20 Hz, +2.30 at 200 Hz, −2.85 at 1.17 kHz, +0.83 at 3.2 kHz, −0.52 at 5 kHz): 2 bands ±0.70 dB, 3 bands ±0.47, 4 bands ±0.32 (chosen: one band per feature of the comb), 5 bands ±0.24; an unconstrained 4-band fit reached ±0.25 dB only with +10.5 / −5.5 dB bells fighting each other.
+- **Result** (`tests/test_studio_reference.cpp`; far ear and ITD as `analyze --spatial` reads them): far ear 4.69 / 5.20 / 6.82 / 10.30 / 21.29 dB down at 125 / 250 / 500 / 1k / 4k Hz, ITD 0.271 ms at 48 kHz (`analyze --spatial` on the CLI render: 0.271 ms, the hard-right click −0.271 ms, IACC early 0.371); 44.1 kHz 4.69 / 5.20 / 6.81 dB, 0.272 ms; 96 kHz 4.69 / 5.21 / 6.82 dB, 0.250 ms. The centre's mono sum within ±0.32 dB from 20 Hz to 20 kHz at 48 kHz (±0.31 at 44.1 kHz, +0.35 / −0.37 dB at 96 kHz); without the EQ +2.74 dB at 20 Hz / −2.85 dB at 1177 Hz. The 100 % far ear at 125 Hz reads 4.69 dB: the item's 4.7 is that value rounded.
+- **The trade:** the EQ is true to the centre, so a hard-panned or uncorrelated part gets the EQ itself: its power in both ears +2.88 dB at 1177 Hz and −2.73 dB at 20 Hz (with Bs2b alone within 0.01 dB). The alternatives, an EQ true to the sides (the centre then +2.7 / −2.9 dB) or halfway, are an owner call by ear.
+- **A 5.1 / 7.1 source:** with the virtualiser on, the chain turns the crossfeed off when it renders a surround source (the binaural policy, docs/11 E24 / E27), so the EQ was left alone on the sound. On the FL / FC of a 7.1 input the far ear read −0.03 / 0.29 / 1.53 dB at 125 / 250 / 500 Hz and the centre +3.84 / −5.05 dB. With the virtualiser off the surround fold (ITU-R BS.775) feeds the same crossfeed: the far ear and the centre read exactly as on stereo. On the render diff's 7.1 scene: −20.89 → −18.82 LUFS, the level the scene has with the virtualiser and neither crossfeed nor EQ (−18.82 LUFS). Gaming mode and *Game renders its own HRTF* also turn the crossfeed off; the description says the EQ matches this crossfeed only.
+- **Loudness:** pink and music 0.0 LU re the input, and every octave band 0.0 dB (the intent block; LRA 6.656 → 6.655 LU, THD+N −160 dB). The render diff's stereo programmes 0.00 … +0.02 LU re the input; without the EQ the crossfeed alone would be +2.24 LU on the music programme. Against Signature on a synth loop (112 BPM; a centred kick, clap and saw bass, a wide pad, an arpeggio panned 70 % left / right, hats): −0.76 / −0.42 / +0.15 / −0.36 LU at −30 / −21 / −14 / −9 LUFS (Signature +0.75 / +0.40 / −0.90 / −3.27 LU re the input). On the render diff's programmes: −0.67 (music), −0.64 (tone under kicks), −0.96 (quiet game bed), −1.38 (7.1 scene), −1.52 LU (ambush, where Signature is itself +1.52 LU over its input).
+- **Render diff and golden files:** before the change, `preset-render-diff.py --strict` read 0 of 5123 values different in 155 renders. After `--update`: 160 renders, the five new ones added, and the strict diff reads 0 of 5287 values different. `tests/golden/factory-presets.json` has one new entry (golden render −17.21 LUFS); every other entry is byte-identical. Recorded on MSVC; CI's gcc golden step and strict render diff are the reference-platform check.
+- **Demo pack:** the new pair `preset-studio-reference` (63 → 64 pairs; the defaults → the preset on the pack's music, matched): every octave band +0.1 … +0.2 dB, the defaults turned down 0.11 dB. The `crossfeed` pair's text no longer says the centre does not change: Bs2b at 50 % sums centred bass about +1.9 dB fuller with a 1.4 dB dip near 1.2 kHz (in the pack, matched, 31.5 Hz +0.4 dB against 8 kHz −1.5 dB).
+- **Tests:** `tests/test_studio_reference.cpp` (new, 9 cases). The first seven failed before the preset existed (it did not load); the 7.1 case and the neutral-stages case failed against the first version, which had the virtualiser on; the −9 LUFS case came last. The intent, hot-programme and full-macros cases are registered from the folder; `test_cli_demo.cpp` checks the 64 pairs and the crossfeed text; the preset browser's counts go 31 → 32. Docs: `presets/README.md`, docs/12 (*Studio Reference: the headphone reference*, checklist row 69), docs/04, docs/TRACEABILITY.md.
+- **Open:** your ear (amount and type, and an EQ true to the centre or to the sides), and your approval of the new factory preset.
 
 - **What:** a one-click preset or toggle with:
   - Boost and macros at 0;
@@ -318,7 +345,7 @@ Status (2026-12-09): not started.
   - A new option, `--correction <file>`, on process and demo.
   - You could then hear Signature vs Synthwave, or your headset curve on and off, on a track you own, blind, in any player.
 - **Numbers:**
-  - Today `demo` renders only its 63 fixed pairs. It can render them on any WAV via `--input`, but it refuses `--preset` / `--set`.
+  - Today `demo` renders only its 64 fixed pairs. It can render them on any WAV via `--input`, but it refuses `--preset` / `--set`.
   - No command except `demo`, with its fixed example curve, can apply a correction.
   - Targets:
     - the two files matched within 0.01 LU (the demo pairs already reach this);
@@ -511,7 +538,7 @@ These issues are real and measured. On a 48 kHz wireless headset with YouTube as
 - **The Enhanced renderer's tone:** it waits for item 9.
 - **A fallback-device rule:** it never affects your chosen output.
 - **Correction extras:** amount, bass / tilt preference, a curve plot, a better top-octave fit, a per-ear bass test.
-- **The `crossfeed` demo pair's description** ("The centre does not change"): a small text fix, since Bs2b raises centred bass about +1.9 dB at 50 %.
+- **The `crossfeed` demo pair's description** ("The centre does not change"): a small text fix, since Bs2b raises centred bass about +1.9 dB at 50 %. Done with item 4 (2026-12-09).
 - **General pro features:** undo / redo, a custom plug-in editor, CLAP, a sidechain input, mid / side EQ and a multiband compressor.
 
 ## 4. Optional hardware upgrades

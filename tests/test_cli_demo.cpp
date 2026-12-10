@@ -207,7 +207,8 @@ const std::vector<std::string> kFirstPairs {
 const std::vector<std::string> kChainPairs {
     "music-punch-boost-100", "gaming-impact-boost-100", "attack-low", "attack-high", "relative-presence", "crossfeed-meier",
     "crossfeed-mono-safe", "enhanced-renderer", "virt-front-back", "preset-rock-metal", "preset-orchestral-film",
-    "preset-acoustic-singer-songwriter", "preset-rnb-vocal", "preset-electronic-ambient", "preset-synthwave", "preset-late-night",
+    "preset-acoustic-singer-songwriter", "preset-rnb-vocal", "preset-electronic-ambient", "preset-synthwave",
+    "preset-studio-reference", "preset-late-night",
     "preset-podcast-voice", "preset-voice-chat", "noise-gate", "eq-bell", "dynamic-eq", "bass-boost", "bass-harmonics", "bass-tighten", "saturation",
     "tape-grit", "compressor", "auto-preamp", "latency-profile", "protection-normal", "neural-voice-cleanup"
 };
@@ -248,6 +249,9 @@ TEST_CASE ("CLI demo: the pair list - every feature pair, level features, app se
             CHECK (s.beforeHost.describe() != s.afterHost.describe());
         CHECK (s.beforePreset.empty());
         CHECK (s.afterPreset.empty() == (s.slug.rfind ("preset-", 0) != 0));
+        // Bs2b sums a centred source fuller below 200 Hz (+1.9 dB at 50 %, docs/13 S04); only Mono-safe keeps the centre.
+        if (s.slug == "crossfeed")
+            CHECK (s.listenFor.find ("centre does not change") == std::string::npos && s.listenFor.find ("+1.9 dB") != std::string::npos);
     }
 }
 

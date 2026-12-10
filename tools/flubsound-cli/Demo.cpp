@@ -724,7 +724,10 @@ std::vector<DemoPairSpec> demoPairs (const std::string& presetDir, std::string* 
     add ("crossfeed", "Music - Headphone crossfeed 0 -> 50 %", "music", { setting ("mode", "Music") },
          { setting ("mode", "Music"), setting ("spatial.crossfeed", "50%") }, false,
          "Headphones only. A little of each side reaches the other ear, as from speakers: the hats and the wide pad move "
-         "slightly inwards and the sound feels less inside your head. The centre does not change.");
+         "slightly inwards and the sound feels less inside your head. Like a speaker pair, Bs2b also sums a centred "
+         "kick and bass fuller: about +1.9 dB below 200 Hz and a 1.4 dB dip near 1.2 kHz on the centre (here, matched, "
+         "31.5 Hz +0.4 dB against 8 kHz -1.5 dB). Only crossfeed-mono-safe leaves the centre unchanged; the Studio "
+         "Reference preset evens it out with its EQ.");
     add ("virtualiser", "Gaming - Headphone virtualiser off -> on (7.1 scene)", "game-7.1",
          { setting ("mode", "Gaming"), setting ("virt.on", "off") }, { setting ("mode", "Gaming"), setting ("virt.on", "on") }, false,
          "Headphones only. Before: the 7.1 scene folded to plain stereo (ITU-R BS.775). After: the binaural virtualiser - "
@@ -830,7 +833,7 @@ std::vector<DemoPairSpec> demoPairs (const std::string& presetDir, std::string* 
          "Headphones only. Both sides use the Enhanced renderer; after doubles its front / back colour. The steps behind "
          "you should sound more clearly behind, at the price of a more coloured sound in front and behind.");
 
-    // The five genre presets (docs/11 E14 step 3), Synthwave and the voice / night presets.
+    // The five genre presets (docs/11 E14 step 3), Synthwave, Studio Reference (docs/13 S04) and the voice / night presets.
     struct PresetPair
     {
         const char *slug, *file, *name, *programme;
@@ -857,6 +860,12 @@ std::vector<DemoPairSpec> demoPairs (const std::string& presetDir, std::string* 
           "A deeper sub (+2.3 dB at 31 Hz on pink, here +0.9 dB) with the kick's 125 Hz left alone, a warmer body, the leads "
           "and arpeggios forward around 3 kHz (here 2 / 4 kHz +0.6 / +1.4 dB) and a wider pad. The kick should stay tight, "
           "not boomy, and the top bright but not harsh." },
+        { "preset-studio-reference", "music-studio-reference", "Studio Reference", "music", false,
+          "Headphones only. The mix as from a pair of studio monitors: each side reaches the other ear 4.7 - 7 dB down "
+          "below 500 Hz and 0.27 ms late, so the hard-panned hats and the wide pad move in towards the middle and the "
+          "sound sits less inside your head, while the centre (kick, bass, voice) keeps its tone within 0.5 dB (here every "
+          "octave band within 0.2 dB of the defaults). Nothing else is added: no Boost, macros or tone shaping, only a "
+          "-1 dBTP limiter. Compare it with Signature through the header A/B to hear what Signature adds." },
         { "preset-late-night", "music-late-night-low-volume", "Late Night Low Volume", "music", true,
           "Not level-matched (a level feature): Late Night aims at about -24 LUFS with the quiet parts lifted and the loud "
           "ones held down. Play it quietly: every part of the song should stay audible without the drums jumping out." },

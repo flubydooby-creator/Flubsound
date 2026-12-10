@@ -1,0 +1,40 @@
+{
+  "format": "flubsound-preset",
+  "version": 1,
+  "uuid": "51255a63-f213-4b30-b380-d6ca4bbce50c",
+  "name": "Studio Reference",
+  "category": "Music",
+  "author": "Flubsound (Flubes & Claude)",
+  "description": "A neutral reference for judging music on headphones, as from a pair of studio monitors. No Boost, macros or tone shaping, the stereo width exactly as recorded and the virtualizer off (5.1 / 7.1 is folded to stereo). A speaker-like crossfeed (Bs2b at 100 %) brings each side into the other ear 4.7-7 dB down below 500 Hz and 0.27 ms late. Its EQ only undoes what the crossfeed does to the centre (+2.7 dB of bass, a 2.9 dB dip near 1.2 kHz), so centred voices, kick and bass keep their tone within 0.5 dB; hard-panned parts get the opposite (up to 2.7 dB less bass, 2.9 dB more near 1.2 kHz). The EQ matches this crossfeed only. The only other stage is a -1 dBTP limiter (no clipper, no drive).",
+  "tags": ["reference", "studio", "flat", "neutral", "crossfeed", "monitor", "headphones"],
+  "params": {
+    "dyneq.on": false,
+    "bass.on": false,
+    "clarity.on": false,
+    "spatial.crossfeed": 1,
+    "eq.4.type": "Low Shelf",
+    "eq.4.freq": 476,
+    "eq.4.gain": -2.73,
+    "eq.4.q": 0.58,
+    "eq.5.freq": 1171,
+    "eq.5.gain": 3.43,
+    "eq.5.q": 0.86,
+    "eq.6.freq": 3043,
+    "eq.6.gain": -1.59,
+    "eq.6.q": 0.89,
+    "eq.7.freq": 4850,
+    "eq.7.gain": 0.92,
+    "eq.7.q": 2,
+    "max.clip": 0,
+    "virt.on": false
+  },
+  "intent": {
+    "tone": {
+      "pink": { "db": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "toleranceDb": 1.0 },
+      "music": { "db": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "toleranceDb": 1.5 }
+    },
+    "loudnessOffsetLu": { "pink": 0.0, "music": 0.0, "toleranceLu": 1.0 },
+    "lraLossMaxLu": 0.6,
+    "thdnMaxDb": -100
+  }
+}
