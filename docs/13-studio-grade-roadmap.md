@@ -224,7 +224,7 @@ Status (2026-12-09): not started.
 
 #### S04 · A "Studio Reference (headphones)" preset (effort S)
 
-Status (2026-12-09, local, Windows): built and tested here, not heard yet; CI on `wip/studio-reference` pending.
+Status (2026-12-09, local, Windows): built and tested here, not heard yet. Locally (MSVC 19.51) flub_tests 1183 / 1183 and flub_app_tests 440 / 440. CI run 48522785315 on `wip/studio-reference` (8d306df): core gcc / clang / MSVC, sanitizers, RTSan and fuzz green; on gcc the golden renders pass and the strict render diff reads 0 of 5287 values different in 160 renders, so the MSVC-recorded rows are the gcc values. GitHub cancelled the macOS core leg at once ("The configuration 'macos-14-arm64-us-default' is not supported", as in the base commit's run 48473858760), so the app, `asio` and `pipewire` jobs were skipped: the preset browser's counts ran only locally.
 - **The preset:** *Studio Reference* (`presets/factory/music-studio-reference.json`, Music; 31 → 32 factory presets, 20 Music). Boost and the five macros 0; Width exactly 100 % (the width guard acts only above 100 %); dynamic EQ, Bass Engine (its 20 Hz subsonic too) and Clarity off; contour, Warmth, Smoothness, saturation, compressor and Auto Level at their defaults (off); the virtualiser off; the maximizer only as its −1 dBTP limiter (no clipper, drive, glue or AutoDrive); Balanced latency. Its sound: **Bs2b at 100 %** and four EQ bands that undo the crossfeed's centre (band 5 low shelf 476 Hz −2.73 dB Q 0.58; bells 1171 Hz +3.43 dB Q 0.86, 3043 Hz −1.59 dB Q 0.89, 4850 Hz +0.92 dB Q 2).
 - **Candidates** (48 kHz, everything else off; the far ear dB down at 125 / 250 / 500 / 1k / 4k Hz; the ITD of a hard-left click; the centre's mono sum, max / min from 20 Hz to 20 kHz):
 
