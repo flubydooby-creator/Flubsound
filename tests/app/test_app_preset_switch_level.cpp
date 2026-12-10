@@ -4,16 +4,17 @@
 // * On a synthwave bar played at -14 and -24 LUFS (a limited master, and the
 //   same quieter), the switches the roadmap measured (Signature -> Late
 //   Night and -> Club Loud at -14 LUFS, -> Club Loud and -> Podcast & Voice
-//   at -24 LUFS): the level change shown 1 s after the load (the estimate)
-//   and once the meters refined it is within 1 / 0.5 LU of the change
-//   measured on the output; with matching on, a louder preset plays within
+//   at -24 LUFS): the level change shown 1 s after the load (both presets
+//   rendered on the strip's last 3 s of input) and once the meters refined
+//   it is within 1 / 0.5 LU of the change measured on the output; with matching on, a louder preset plays within
 //   1 LU of the level before the switch 1-3 s after the load and within
 //   0.5 LU once refined; a quieter one is not raised (no trim). The output
 //   is measured over whole bars of the loop (K-weighted power, BS.1770), so
 //   any window of whole bars reads the same once the chain has settled: the
 //   level before the switch is the bar just before it.
-// * Switching back within a minute is shown from live readings at once; the
-//   arrows' next preset is estimated ahead.
+// * Switching back within a minute is shown from the meters' readings at
+//   once; the arrows' next preset is estimated ahead (shown "about" at the
+//   load, until its render arrives).
 // * Every switch path shows the change under the preset box: the arrows,
 //   the list, hotkeys, the tray, the control socket, an import and the
 //   browser's Load. The readout has fixed bounds (nothing moves), is static
