@@ -11,6 +11,7 @@ The product is called **Flubsound**; never use any other name.
 - `tools/flubsound-cli/` — offline renders, `quality`, `analyze`, `demo` (before/after pairs), `latency-probe`.
 - `tests/` — `flub_tests` (core) and `tests/app/` — `flub_app_tests`; golden files in `tests/golden/`.
 - `docs/` — design docs; `docs/11-enhancement-report.md` is the roadmap (E01–E60, each with Status lines);
+  `docs/13-studio-grade-roadmap.md` is the studio-grade roadmap (S01–S16, Status lines; owner go-ahead 2026-12-09);
   `docs/TRACEABILITY.md` maps requirements to code and tests.
 - `installer/` — Windows Inno Setup script, macOS dmg script, Linux install script.
 
