@@ -1,0 +1,503 @@
+// The settled ("studio") rows of `flubsound-cli quality` (docs/13 S10;
+// tools/flubsound-cli/SteadyQuality.h): the exact DFT against a direct one,
+// every reading against artefacts injected into a pass-through render at
+// known levels (meta-validation, as test_known_gaps.cpp does for the E59
+// families), the per-stage readings' attribution, and the S10 targets
+// "the plain path at -125 dB or lower and Signature at -107 dB in the new
+// steady rows" against the E59 cold-start reading of the same setting.
+#include "TestFramework.h"
+
+#include "CliOptions.h"
+#include "Commands.h"
+#include "OfflineRenderer.h"
+#include "SteadyQuality.h"
+
+#include "flub/common/Math.h"
+#include "flub/engine/Parameters.h"
+#include "flub/io/WavFile.h"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace flub;
+using namespace flub::cli;
+
+namespace
+{
+constexpr double kFs = 48000.0;
+
+void measured (const std::string& name, double value, const char* unit = "dB")
+{
+    char buf[64];
+    std::snprintf (buf, sizeof (buf), "%.2f", value);
+    std::cout << "    measured " << name << " = " << buf << " " << unit << "\n";
+}
+
+std::vector<float> valuesFor (const std::vector<std::string>& args)
+{
+    std::vector<std::string> all { "quality" };
+    all.insert (all.end(), args.begin(), args.end());
+    CliOptions o;
+    std::string error;
+    const bool parsed = parseCommandLine (all, o, error);
+    if (! parsed)
+        std::cerr << "    " << error << "\n";
+    REQUIRE (parsed);
+    ResolvedParameters p;
+    REQUIRE (buildParameters (o.render, p, error));
+    return p.values;
+}
+
+/** Every module off: the plain path (bit-exact, docs/13 "Clean plumbing"). */
+std::vector<float> passThrough()
+{
+    return valuesFor ({ "--set", "gate.on=off", "eq.on=off", "dyneq.on=off", "bass.on=off", "clarity.on=off", "sat.on=off", "spatial.on=off",
+                        "virt.on=off", "comp.on=off", "max.on=off" });
+}
+
+SteadyReport steadyOf (const std::vector<float>& values, unsigned families,
+                       std::function<void (std::vector<std::vector<float>>&)> inject = {})
+{
+    SteadyOptions o;
+    o.families = families;
+    o.inject = std::move (inject);
+    SteadyReport r;
+    std::string error;
+    const bool ok = measureSteady (values, o, r, error);
+    if (! ok)
+        std::cerr << "    " << error << "\n";
+    REQUIRE (ok);
+    return r;
+}
+
+/** Adds a * sin (2 pi f t) to channel c (both for c < 0, the side for c == 2: +L, -R). */
+void addTone (std::vector<std::vector<float>>& out, double hz, double amplitude, int c)
+{
+    for (size_t i = 0; i < out[0].size(); ++i)
+    {
+        const auto v = static_cast<float> (amplitude * std::sin (kTwoPi * hz * static_cast<double> (i) / kFs));
+        if (c < 0 || c == 0 || c == 2)
+            out[0][i] += v;
+        if (c < 0 || c == 1)
+            out[1][i] += v;
+        if (c == 2)
+            out[1][i] -= v;
+    }
+}
+} // namespace
+
+TEST_CASE ("Settled quality: the exact DFT matches a direct DFT at any length, mixed radix and Bluestein (power per bin within 1e-9 of the largest)")
+{
+    for (int n : { 360, 1000, 4801 }) // mixed radix 4 x 2 x 3 x 3 x 5 and 4 x 2 x 5^3; 4801 is prime (Bluestein)
+    {
+        FastRandom rng (static_cast<uint32_t> (n));
+        std::vector<float> a (static_cast<size_t> (n)), b (static_cast<size_t> (n));
+        for (auto& v : a)
+            v = rng.nextBipolar();
+        for (auto& v : b)
+            v = rng.nextBipolar();
+        ExactSpectrum dft (n);
+        std::vector<double> pa, pb;
+        dft.power (a.data(), b.data(), pa, pb);
+        REQUIRE (pa.size() == static_cast<size_t> (n / 2 + 1));
+        double worst = 0.0, largest = 0.0;
+        for (int k = 0; k <= n / 2; ++k)
+            for (int which = 0; which < 2; ++which)
+            {
+                const auto& x = which == 0 ? a : b;
+                std::complex<double> s;
+                for (int i = 0; i < n; ++i)
+                    s += static_cast<double> (x[static_cast<size_t> (i)])
+                         * std::polar (1.0, -kTwoPi * static_cast<double> ((static_cast<int64_t> (k) * i) % n) / n);
+                const bool edge = k == 0 || (n % 2 == 0 && k == n / 2);
+                const double direct = (edge ? 1.0 : 2.0) * std::norm (s) / (static_cast<double> (n) * n);
+                const double got = (which == 0 ? pa : pb)[static_cast<size_t> (k)];
+                worst = std::max (worst, std::abs (got - direct));
+                largest = std::max (largest, direct);
+            }
+        CHECK (worst <= 1.0e-9 * largest);
+    }
+}
+
+TEST_CASE ("Settled quality reads artefacts injected into a pass-through render at their injected values (meta-validation) - 997 Hz: THD and N in their own columns")
+{
+    // The plain path first: nothing but the stimulus' float rounding.
+    const auto clean = steadyOf (passThrough(), kSteadySine);
+    const auto* c = clean.find ("sine997");
+    REQUIRE (c != nullptr);
+    measured ("pass-through 997 Hz THD+N", c->worstDb);
+    CHECK (c->worstDb <= -140.0);
+    CHECK (c->sideDb <= -200.0);
+    CHECK (c->settled);
+
+    // A 3rd harmonic 80 dB under the tone and white noise 100 dB under it.
+    const auto r = steadyOf (passThrough(), kSteadySine, [] (std::vector<std::vector<float>>& out) {
+        addTone (out, 3.0 * 997.0, 0.5e-4, -1);
+        FastRandom rng (77);
+        const double a = std::sqrt (3.0) * 0.5 / std::sqrt (2.0) * 1.0e-5; // uniform: RMS = a / sqrt 3; the tone's RMS 0.5 / sqrt 2
+        for (size_t i = 0; i < out[0].size(); ++i)
+        {
+            const auto v = static_cast<float> (a * rng.nextBipolar());
+            out[0][i] += v;
+            out[1][i] += v;
+        }
+    });
+    const auto* s = r.find ("sine997");
+    REQUIRE (s != nullptr);
+    measured ("injected THD (H3 at -80 dB)", s->left.thdDb);
+    measured ("injected N (white noise at -100 dB, 20 Hz - 20 kHz of 0 - 24 kHz)", s->left.noiseDb);
+    CHECK_NEAR (s->left.thdDb, -80.0, 0.01);
+    CHECK_NEAR (s->left.noiseDb, -100.0 + 10.0 * std::log10 (19980.0 / 24000.0), 0.3);
+    CHECK_NEAR (s->left.residualDb, 10.0 * std::log10 (1.0e-8 + 1.0e-10 * 19980.0 / 24000.0), 0.05);
+    CHECK (s->left.farDb > s->left.nearDb + 20.0); // a harmonic and broadband noise are far from the tone
+}
+
+TEST_CASE ("Settled quality reads artefacts injected into a pass-through render at their injected values (meta-validation) - a side-only artefact reads in S, L and R, not in M")
+{
+    // 1234 Hz in phase opposition, 60 dB under each channel's tone.
+    const auto r = steadyOf (passThrough(), kSteadyTwoTones, [] (std::vector<std::vector<float>>& out) { addTone (out, 1234.0, 0.5e-3, 2); });
+    const auto* t = r.find ("twoTones");
+    REQUIRE (t != nullptr);
+    measured ("two tones L", t->left.residualDb);
+    measured ("two tones M", t->mid.residualDb);
+    measured ("two tones S", t->side.residualDb);
+    // L: (0.5e-3)^2 / (0.5^2 + 0.05^2); S = (L - R) / 2 carries 0.5e-3 against (0.45 / 2)^2 x 2 of tones.
+    CHECK_NEAR (t->left.residualDb, 10.0 * std::log10 (0.25e-6 / (0.25 + 0.0025)), 0.02);
+    CHECK_NEAR (t->side.residualDb, 10.0 * std::log10 (0.25e-6 / (0.25e-6 + 2.0 * 0.225 * 0.225)), 0.02);
+    CHECK (t->mid.residualDb <= -140.0);
+}
+
+TEST_CASE ("Settled quality reads artefacts injected into a pass-through render at their injected values (meta-validation) - a 13 Hz gain ride on the bass interval reads as IMD, a 0.5 Hz one as near-tone wobble")
+{
+    constexpr double m = 0.02; // +-0.17 dB at 13 Hz
+    const auto r = steadyOf (passThrough(), kSteadyBass, [] (std::vector<std::vector<float>>& out) {
+        for (auto& ch : out)
+            for (size_t i = 0; i < ch.size(); ++i)
+                ch[i] *= static_cast<float> (1.0 + m * std::sin (kTwoPi * 13.0 * static_cast<double> (i) / kFs));
+    });
+    const auto* b = r.find ("bassInterval", -12.0);
+    REQUIRE (b != nullptr);
+    measured ("13 Hz gain ride (m = 0.02) IMD", b->imdDb);
+    // Sidebands m / 2 at 37 and 76 Hz (50 + 13 and 63 - 13 fall on the tones).
+    CHECK_NEAR (b->imdDb, 20.0 * std::log10 (m / 2.0), 0.2);
+
+    const auto w = steadyOf (passThrough(), kSteadyChords, [] (std::vector<std::vector<float>>& out) {
+        for (auto& ch : out)
+            for (size_t i = 0; i < ch.size(); ++i)
+                ch[i] *= static_cast<float> (1.0 + 0.01 * std::sin (kTwoPi * 0.5 * static_cast<double> (i) / kFs));
+    });
+    const auto* c = w.find ("chords", -18.0);
+    REQUIRE (c != nullptr);
+    measured ("0.5 Hz gain ride (m = 0.01) on the chords: near", c->left.nearDb);
+    measured ("0.5 Hz gain ride (m = 0.01) on the chords: far", c->left.farDb);
+    CHECK_NEAR (c->left.nearDb, 20.0 * std::log10 (0.01 / 2.0) + 10.0 * std::log10 (2.0), 0.1); // both sidebands of every tone
+    CHECK (c->left.farDb <= -140.0);
+}
+
+TEST_CASE ("Settled quality reads artefacts injected into a pass-through render at their injected values (meta-validation) - a gain that settles at 3 s reads settleSeconds 3, the onset row its 1-3 s level")
+{
+    // -40 dB of 2nd harmonic for the first 3 s, then none.
+    const auto r = steadyOf (passThrough(), kSteadySine, [] (std::vector<std::vector<float>>& out) {
+        const auto end = static_cast<size_t> (3.0 * kFs);
+        for (auto& ch : out)
+            for (size_t i = 0; i < end; ++i)
+                ch[i] += static_cast<float> (0.005 * std::sin (kTwoPi * 1994.0 * static_cast<double> (i) / kFs));
+    });
+    const auto* s = r.find ("sine997");
+    REQUIRE (s != nullptr);
+    measured ("settle time of a 3 s artefact", s->settleSeconds, "s");
+    measured ("onset reading of a -40 dB H2 over 0-3 s", s->onsetDb);
+    CHECK_NEAR (s->settleSeconds, 3.0, 1.0e-9);
+    CHECK (s->settled);
+    CHECK_NEAR (s->onsetDb, -40.0, 0.01);
+    CHECK (s->worstDb <= -140.0);
+}
+
+// ---------------------------------------------------------------------------
+// The audit's numbers (docs/13 S10 "Verified by: the new rows reproduce
+// today's audit numbers") and the targets they miss. A KNOWN_GAP test pins
+// today's value (CHECK_NEAR, 0.5 dB for the compilers) and names the docs/13
+// target; the batch-2 fix that meets it flips the check to the target and
+// drops the row's `recorded` value in tests/quality_targets.json.
+// ---------------------------------------------------------------------------
+namespace
+{
+std::vector<float> signature() { return valuesFor ({ "--preset", "Flubsound Signature" }); }
+std::vector<float> synthwave() { return valuesFor ({ "--preset", "Synthwave" }); }
+
+SteadyReport steadyWith (const std::vector<float>& values, unsigned families, std::vector<int> heldOff, bool curves,
+                         std::vector<double> levels = {})
+{
+    SteadyOptions o;
+    o.families = families;
+    o.heldOff = std::move (heldOff);
+    o.curves = curves;
+    o.levels = std::move (levels);
+    SteadyReport r;
+    std::string error;
+    const bool ok = measureSteady (values, o, r, error);
+    if (! ok)
+        std::cerr << "    " << error << "\n";
+    REQUIRE (ok);
+    return r;
+}
+
+const SteadyRow& rowOf (const SteadyReport& r, const char* id, double level = 0.0)
+{
+    const auto* row = r.find (id, level);
+    REQUIRE (row != nullptr);
+    return *row;
+}
+
+const StageReading& stageOf (const StageReport& r, const char* name)
+{
+    const StageReading* found = nullptr;
+    for (const auto& s : r.stages)
+        if (s.name == name)
+            found = &s;
+    REQUIRE (found != nullptr);
+    return *found;
+}
+} // namespace
+
+TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - the plain path reads -125 dB or lower on every row, mono stays mono")
+{
+    const auto r = steadyWith (passThrough(), kSteadyAll, {}, false);
+    REQUIRE (r.rows.size() == 8u);
+    for (const auto& row : r.rows)
+    {
+        measured (row.id + " " + std::to_string (static_cast<int> (row.levelDbfs)) + " dBFS worst", row.worstDb);
+        CHECK (row.worstDb <= -125.0);
+        if (row.stereo)
+            CHECK (std::max (row.mid.residualDb, row.side.residualDb) <= -125.0);
+        else
+            CHECK (row.sideDb <= -200.0); // identical channels (the spectrum's own rounding)
+    }
+    CHECK (rowOf (r, "bassInterval", -6.0).imdDb <= -160.0);
+}
+
+TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - Signature at 997 Hz: -54 dB 1 s after a cold start, -107 dB once settled after 4.5 s")
+{
+    const auto r = steadyWith (signature(), kSteadySine, {}, true);
+    const auto& s = rowOf (r, "sine997");
+    REQUIRE (s.curveDb.size() > 6u);
+    measured ("Signature 997 Hz settled THD+N", s.worstDb);
+    measured ("Signature 997 Hz THD", s.left.thdDb);
+    measured ("Signature 997 Hz N", s.left.noiseDb);
+    measured ("Signature 997 Hz, the 1-2 s window after the onset", s.curveDb[2]);
+    measured ("Signature 997 Hz settle time", s.settleSeconds, "s");
+    // docs/13: -107.0 dB settled; 1 s after a cold start (the E59 row's 1..2 s window) -53.7 dB.
+    CHECK_NEAR (s.worstDb, -107.0, 0.5);
+    CHECK_NEAR (s.curveDb[2], -53.7, 0.5);
+    CHECK_NEAR (s.settleSeconds, 4.5, 1.0e-9);
+    CHECK (s.settled);
+    CHECK (s.sideDb <= -200.0);
+}
+
+TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - the matched bypass at 997 Hz: -76 dB 1 s after a cold start, -149.6 dB or lower settled")
+{
+    const auto r = steadyWith (valuesFor ({ "--set", "bypass=on" }), kSteadySine, {}, true);
+    const auto& s = rowOf (r, "sine997");
+    REQUIRE (s.curveDb.size() > 6u);
+    measured ("matched bypass 997 Hz settled", s.worstDb);
+    measured ("matched bypass 997 Hz, the 1-2 s window after the onset", s.curveDb[2]);
+    measured ("matched bypass settle time", s.settleSeconds, "s");
+    // The audit read -149.6 dB settled with a windowed analysis; the exact DFT
+    // reads the render's own float rounding, as on the plain path.
+    CHECK (s.worstDb <= -149.6);
+    CHECK_NEAR (s.curveDb[2], -76.0, 1.0);
+    CHECK (s.settleSeconds <= 2.0);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S05) - Signature's width leaves -42.1 dB on two panned tones and -36.1 dB on a wide pad (targets -80 / -60 dB)")
+{
+    const auto r = steadyWith (signature(), kSteadyTwoTones | kSteadyPad, {}, false);
+    const auto& t = rowOf (r, "twoTones");
+    const auto& p = rowOf (r, "pad");
+    measured ("Signature two tones L", t.left.residualDb);
+    measured ("Signature two tones R", t.right.residualDb);
+    measured ("Signature two tones M", t.mid.residualDb);
+    measured ("Signature two tones S", t.side.residualDb);
+    measured ("Signature pad worst", p.worstDb);
+    measured ("Signature pad S", p.side.residualDb);
+    // KNOWN_GAP: target <= -80 dB (two tones) and <= -60 dB (pad) per docs/13 S05.
+    CHECK_NEAR (t.worstDb, -42.14, 0.5);
+    CHECK_NEAR (p.worstDb, -36.07, 0.5);
+    // The audit: L / R -42.1, M -84.5, S -38.8 dB; the pad -36.6 dB.
+    CHECK_NEAR (t.mid.residualDb, -84.5, 0.5);
+    CHECK_NEAR (t.side.residualDb, -38.8, 0.5);
+    CHECK_NEAR (p.worstDb, -36.6, 0.6);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S05) - Signature's width: with the spatial stage held off, the two panned tones read -87.3 dB and the wide pad -47.1 dB")
+{
+    const auto w = steadyWith (signature(), kSteadyTwoTones | kSteadyPad, { param::SpatialOn }, false);
+    measured ("Signature, the spatial stage held off: two tones", rowOf (w, "twoTones").worstDb);
+    measured ("Signature, the spatial stage held off: pad", rowOf (w, "pad").worstDb);
+    // The spatial stage makes the S05 gap: held off, the two tones meet the
+    // -80 dB target and the pad loses 11 dB of its residual (the rest is the
+    // bass and Clarity stages' share; docs/13 S10 Status).
+    CHECK_NEAR (rowOf (w, "twoTones").worstDb, -87.30, 0.5);
+    CHECK_NEAR (rowOf (w, "pad").worstDb, -47.09, 0.5);
+    CHECK (rowOf (w, "twoTones").worstDb <= -80.0);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -76.3 dB on two panned tones (target -80 dB)")
+{
+    const auto r = steadyWith (synthwave(), kSteadyTwoTones, {}, false);
+    measured ("Synthwave two tones worst", rowOf (r, "twoTones").worstDb);
+    measured ("Synthwave two tones S", rowOf (r, "twoTones").side.residualDb);
+    // KNOWN_GAP: target <= -80 dB per docs/13 S05.
+    CHECK_NEAR (rowOf (r, "twoTones").worstDb, -76.31, 0.5);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -34.6 dB on a wide pad (target -60 dB)")
+{
+    const auto r = steadyWith (synthwave(), kSteadyPad, {}, false);
+    measured ("Synthwave pad worst", rowOf (r, "pad").worstDb);
+    measured ("Synthwave pad S", rowOf (r, "pad").side.residualDb);
+    // KNOWN_GAP: target <= -60 dB per docs/13 S05. The audit read -33.0 dB on
+    // its own pad (docs/13 S10 Status: the 1.6 dB is not reconciled).
+    CHECK_NEAR (rowOf (r, "pad").worstDb, -34.56, 0.5);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: a 50 + 63 Hz bass interval at -12 dBFS reads -37.1 dB (target -50 dB)")
+{
+    const auto r = steadyWith (signature(), kSteadyBass, {}, false);
+    measured ("Signature bass interval -12 dBFS IMD", rowOf (r, "bassInterval", -12.0).imdDb);
+    measured ("Signature bass interval -6 dBFS IMD", rowOf (r, "bassInterval", -6.0).imdDb);
+    // KNOWN_GAP: target <= -50 dB (bass interval at -12 dBFS) per docs/13 S06.
+    // The audit's verifier read -37.8 dB over seven products (24 .. 113 Hz);
+    // this row counts every product m 50 +- k 63 up to order 5 in band (the
+    // auditor's own reading was -37.1 dB).
+    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -37.06, 0.5);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: dense chords read -32.2 / -30.3 dB at -24 / -18 dBFS (target -45 dB)")
+{
+    const auto r = steadyWith (signature(), kSteadyChords, {}, false, { -24.0, -18.0 });
+    REQUIRE (r.rows.size() == 2u);
+    measured ("Signature chords -24 dBFS", rowOf (r, "chords", -24.0).worstDb);
+    measured ("Signature chords -18 dBFS", rowOf (r, "chords", -18.0).worstDb);
+    // KNOWN_GAP: target <= -45 dB at -24 / -18 dBFS per docs/13 S06 (the audit: -32 / -30 / -29 dB at -24 / -18 / -12 dBFS).
+    CHECK_NEAR (rowOf (r, "chords", -24.0).worstDb, -32.18, 0.5);
+    CHECK_NEAR (rowOf (r, "chords", -18.0).worstDb, -30.26, 0.5);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interval at -12 dBFS reads -43.1 dB (target -50 dB)")
+{
+    const auto r = steadyWith (synthwave(), kSteadyBass, {}, false, { -12.0 });
+    REQUIRE (r.rows.size() == 1u);
+    measured ("Synthwave bass interval -12 dBFS IMD", rowOf (r, "bassInterval", -12.0).imdDb);
+    // KNOWN_GAP: target <= -50 dB per docs/13 S06.
+    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -43.11, 0.5);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords read -42.3 / -35.0 dB at -24 / -18 dBFS (target -45 dB)")
+{
+    const auto r = steadyWith (synthwave(), kSteadyChords, {}, false, { -24.0, -18.0 });
+    REQUIRE (r.rows.size() == 2u);
+    measured ("Synthwave chords -24 dBFS", rowOf (r, "chords", -24.0).worstDb);
+    measured ("Synthwave chords -18 dBFS", rowOf (r, "chords", -18.0).worstDb);
+    // KNOWN_GAP: target <= -45 dB at -24 / -18 dBFS per docs/13 S06.
+    CHECK_NEAR (rowOf (r, "chords", -24.0).worstDb, -42.25, 0.5);
+    CHECK_NEAR (rowOf (r, "chords", -18.0).worstDb, -35.01, 0.5);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature just after a note starts: -45.3 dB in the worst 1 s window starting 1 .. 2 s after the onset (Tighten; target -90 dB); the bass stage alone settles as late")
+{
+    const auto r = steadyWith (signature(), kSteadySine, {}, true);
+    const auto& s = rowOf (r, "sine997");
+    measured ("Signature 997 Hz onset (1-3 s)", s.onsetDb);
+    // KNOWN_GAP: target <= -90 dB right after a note starts per docs/13 S06.
+    // The audit's 1 s grid read -53.7 (1-2 s) and -50.6 dB (2-3 s); the
+    // 1.5-2.5 s window between them reads -45.3 dB.
+    CHECK_NEAR (s.onsetDb, -45.27, 0.5);
+
+    // The bass stage alone (every other module held off) is the slow one.
+    const auto b = steadyWith (signature(), kSteadySine,
+                               { param::GateOn, param::EqOn, param::DynEqOn, param::ClarityOn, param::SaturationOn, param::SpatialOn,
+                                 param::CompressorOn, param::MaximizerOn },
+                               true);
+    measured ("Signature's bass stage alone: settle time", rowOf (b, "sine997").settleSeconds, "s");
+    measured ("Signature's bass stage alone: onset", rowOf (b, "sine997").onsetDb);
+    CHECK_NEAR (rowOf (b, "sine997").settleSeconds, s.settleSeconds, 1.0e-9);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S11) - a 5.5 dB bass shelf at 55 Hz with its protection: -37.3 dB on a bass interval at -6 dBFS (target -45 dB), -73.7 dB at -12 dBFS")
+{
+    const auto r = steadyWith (valuesFor ({ "--mode", "music", "--set", "bass.boost=5.5", "bass.freq=55", "bass.protect=-4" }), kSteadyBass, {}, false);
+    measured ("shelf, bass interval -6 dBFS IMD", rowOf (r, "bassInterval", -6.0).imdDb);
+    measured ("shelf, bass interval -12 dBFS IMD", rowOf (r, "bassInterval", -12.0).imdDb);
+    // KNOWN_GAP: target <= -45 dB from the protection stage per docs/13 S11
+    // (the audit: -37.3 at -6 dBFS, -73.7 at -12 dBFS).
+    CHECK_NEAR (rowOf (r, "bassInterval", -6.0).imdDb, -37.30, 0.5);
+    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -73.7, 0.5);
+}
+
+TEST_CASE ("Per-stage readings attribute a residual to the stage that makes it: the saturator at 12 dB drive alone reads it, the EQ alone and the chain without the saturator do not")
+{
+    const auto values = valuesFor ({ "--set", "gate.on=off", "dyneq.on=off", "bass.on=off", "clarity.on=off", "spatial.on=off", "virt.on=off",
+                                     "comp.on=off", "max.on=off", "eq.on=on", "sat.on=on", "sat.drive=12" });
+    SteadyOptions o;
+    o.families = kSteadySine;
+    o.stagePink = false;
+    StageReport st;
+    std::string error;
+    REQUIRE (measureStages (values, o, st, error));
+    REQUIRE (st.stages.size() == 10u);
+    const auto& eq = stageOf (st, "eq");
+    const auto& mx = stageOf (st, "saturator");
+    CHECK (eq.active);
+    CHECK (mx.active);
+    for (const auto& s : st.stages)
+        if (s.name != "eq" && s.name != "saturator")
+            CHECK (! s.active);
+    const double whole = rowOf (eq.without, "sine997").worstDb;
+    measured ("every stage held off", rowOf (st.none, "sine997").worstDb);
+    measured ("the EQ alone", rowOf (eq.solo, "sine997").worstDb);
+    measured ("the saturator alone", rowOf (mx.solo, "sine997").worstDb);
+    measured ("the chain without the EQ", whole);
+    measured ("the chain without the saturator", rowOf (mx.without, "sine997").worstDb);
+    CHECK (rowOf (st.none, "sine997").worstDb <= -140.0);
+    CHECK (rowOf (eq.solo, "sine997").worstDb <= -120.0);
+    CHECK (rowOf (mx.without, "sine997").worstDb <= -120.0);
+    CHECK (rowOf (mx.solo, "sine997").worstDb >= -60.0);
+    CHECK_NEAR (rowOf (mx.solo, "sine997").worstDb, whole, 1.0);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the loop holds Signature at 44 % (target >= 80 %); its residual on pink comes from the maximizer stage")
+{
+    io::AudioFileData in;
+    in.sampleRate = kFs;
+    in.numChannels = 2;
+    const auto x = steadyPink();
+    in.channels = { x, x };
+    const auto values = signature();
+    const auto governor = [&] (const std::vector<int>& heldOff, RenderStats& st) {
+        std::vector<std::vector<float>> out;
+        int latency = 0;
+        std::string error;
+        const bool ok = renderPassHolding (in, values, 512, heldOff, out, latency, error, &st, ProtectionStrength::Normal);
+        if (! ok)
+            std::cerr << "    " << error << "\n";
+        REQUIRE (ok);
+    };
+    RenderStats all, noMax;
+    governor ({}, all);
+    governor ({ param::MaximizerOn }, noMax);
+    measured ("Signature, Normal: governor min", 100.0 * all.governorScaleMin, "%");
+    measured ("Signature, Normal: audible residual max", all.governorDriveResidualMaxDb);
+    measured ("Signature, Normal, the maximizer held off: governor min", 100.0 * noMax.governorScaleMin, "%");
+    measured ("Signature, Normal, the maximizer held off: audible residual max", noMax.governorDriveResidualMaxDb);
+    // KNOWN_GAP: target >= 80 % per docs/13 S10 (or the offending stage fixed).
+    CHECK_NEAR (all.governorScaleMin, 0.443, 0.03);
+    CHECK_NEAR (all.governorDriveResidualMaxDb, -34.9, 0.3);
+    // The offending stage: with the maximizer held off the same loop keeps 80 % or more.
+    CHECK (noMax.governorScaleMin >= 0.8f);
+}

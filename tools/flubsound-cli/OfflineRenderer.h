@@ -209,4 +209,13 @@ bool renderPass (const io::AudioFileData& input, const std::vector<float>& value
                  const std::atomic<bool>* abort = nullptr, RenderStats* stats = nullptr,
                  ProtectionStrength protection = ProtectionStrength::Off, bool smartMacros = false,
                  bool neuralVoiceCleanup = false);
+
+/** renderPass with modules held off by the chain's audition bypass
+    (ProcessingChain::setAuditionBypass, the app's module ear: the macros and
+    the latency stay as in the full chain): `heldOff` lists their enable
+    parameter ids. `quality --stages` measures each stage on its own with it
+    (SteadyQuality.h, docs/13 S10). */
+bool renderPassHolding (const io::AudioFileData& input, const std::vector<float>& values, int blockSize, const std::vector<int>& heldOff,
+                        std::vector<std::vector<float>>& outStereo, int& latencySamples, std::string& error, RenderStats* stats = nullptr,
+                        ProtectionStrength protection = ProtectionStrength::Off, bool smartMacros = false);
 } // namespace flub::cli

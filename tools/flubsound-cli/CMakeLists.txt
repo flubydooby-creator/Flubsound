@@ -28,6 +28,8 @@ set(FLUB_CLI_SOURCES
     OfflineRenderer.h
     Soak.cpp
     Soak.h
+    SteadyQuality.cpp
+    SteadyQuality.h
     Utf8Windows.h)
 
 add_executable(flubsound-cli ${FLUB_CLI_SOURCES})

@@ -2,6 +2,7 @@
 
 #include "FactoryPresets.h"
 #include "Soak.h"
+#include "SteadyQuality.h"
 
 #include "flub/common/Math.h"
 #include "flub/engine/MacroMap.h"
@@ -1505,8 +1506,17 @@ int runQuality (const CliOptions& o)
     logSettings (log, params, o.render);
     QualityReport report;
     HygieneReport hygiene;
+    // The settled rows and, with --stages, each stage's own reading (docs/13 S10).
+    SteadyOptions steadyOptions;
+    steadyOptions.blockSize = o.render.blockSize;
+    steadyOptions.protection = o.render.protection;
+    steadyOptions.smartMacros = params.smart;
+    SteadyReport steady;
+    StageReport stages;
     if (! measureQuality (params.values, o.render.blockSize, report, error, {}, o.render.protection, params.smart)
-        || ! measureHygiene (params.values, o.rate, o.render.blockSize, hygiene, error, o.render.protection, params.smart))
+        || ! measureHygiene (params.values, o.rate, o.render.blockSize, hygiene, error, o.render.protection, params.smart)
+        || ! measureSteady (params.values, steadyOptions, steady, error)
+        || (o.stages && ! measureStages (params.values, steadyOptions, stages, error)))
     {
         log.error (error);
         return kExitFailure;
@@ -1517,12 +1527,16 @@ int runQuality (const CliOptions& o)
         v.set ("preset", params.presetDescription);
         auto q = qualityToJson (report);
         q.set ("hygiene", hygieneToJson (hygiene));
+        q.set ("steady", steadyToJson (steady));
+        if (o.stages)
+            q.set ("stages", stagesToJson (stages));
         v.set ("quality", std::move (q));
         printJson (v);
     }
     else
     {
-        std::fputs (formatQuality (report, &hygiene).c_str(), stdout); // the result, printed even with --quiet
+        // The result, printed even with --quiet.
+        std::fputs ((formatQuality (report, &hygiene) + formatSteady (steady) + (o.stages ? formatStages (stages) : std::string())).c_str(), stdout);
     }
     return kExitOk;
 }

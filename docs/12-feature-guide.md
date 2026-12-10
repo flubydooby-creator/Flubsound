@@ -731,7 +731,7 @@ Each card has a power switch, its key controls, an ear (hold to hear without, [Â
 
 ### `flubsound-cli quality` and `soak`
 
-- **What it is:** `quality` measures a setting on pinned stimuli (THD+N, IMD, MTND, ducking, kick timing, aliasing, DC and ultrasonic energy) against the numeric targets of the regression suite ([E59](11-enhancement-report.md#e59)); `soak` runs a long seeded session with parameter automation and counts glitches (the same programme for a seed on every compiler; `--band-check` as for `analyze --glitches`).
+- **What it is:** `quality` measures a setting on pinned stimuli (THD+N, IMD, MTND, ducking, kick timing, aliasing, DC and ultrasonic energy) against the numeric targets of the regression suite ([E59](11-enhancement-report.md#e59)). Those readings are taken 1 s after a cold start. The *Settled* lines measure the way a studio does ([S10](13-studio-grade-roadmap.md#s10--measure-the-sound-the-way-a-studio-does-effort-s-to-m)): after 8 s, over 4 s, 20 Hz - 20 kHz, on left, right and (for stereo signals) mid and side separately, with distortion and noise in their own columns. The signals are a 997 Hz tone, two panned tones, a wide pad, a 50 + 63 Hz bass interval at -12 / -6 dBFS and dense chords at -24 / -18 / -12 dBFS; each line also says when the reading settled. `--stages` adds a table with each processing stage on its own and the chain without it, each stage's settling time, and the residual the protection loop measures on pink noise (about a minute). `soak` runs a long seeded session with parameter automation and counts glitches (the same programme for a seed on every compiler; `--band-check` as for `analyze --glitches`).
 - **Demo pairs:** none (measurements; no audio to judge)
 
 ### `flubsound-cli demo`

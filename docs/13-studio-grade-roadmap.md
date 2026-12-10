@@ -358,7 +358,35 @@ Status (2026-12-09): not started.
 
 #### S10 · Measure the sound the way a studio does (effort S to M)
 
-Status (2026-12-09): not started.
+Status (2026-12-09, local, Windows, MSVC 19.51): built; the protection loop's 80 % is a `KNOWN_GAP` (its cause is found, the fix is your decision).
+
+- **Built:** `flubsound-cli quality` now ends with *Settled* lines (`quality.steady` in `--json`): every reading after 8 s, over the next 4 s, 20 Hz - 20 kHz, on left, right and (stereo signals) mid and side, with an exact DFT (each tone on a bin, so the floor is the render's own float rounding). The 997 Hz row has distortion (THD, harmonics 2-10) and noise in their own columns; every row has near-tone (wobble) and far (IMD, noise) columns, a settling curve and the time it settled. Signals: 997 Hz at -6 dBFS, two panned tones (300 Hz left and 470 Hz right, each 20 dB lower in the other channel), a wide pad, a 50 + 63 Hz bass interval at -12 / -6 dBFS (IMD over every product up to order 5) and the 31-tone dense chords at -24 / -18 / -12 dBFS. `quality --stages` adds each stage alone and the chain without it, each stage's settling time and the loop's audible residual on pink (about a minute). `quality` on Signature now takes 6.3 s in all (its earlier families about 1.5 s of it).
+- **The audit's numbers, reproduced:**
+  - Signature 997 Hz: -106.8 dB settled (audit -107.0), -53.5 dB in the 1-2 s window after a cold start (audit -53.7), settled after 4.5 s.
+  - Matched bypass: -75.0 dB in the 1-2 s window (audit -76), -151.5 dB settled (audit -149.6; this analysis reaches the render's float rounding, as on the plain path, -152.7 to -154.5 dB on every row).
+  - Two tones: L -42.1, R -42.7, M -84.5, S -38.8 dB (audit the same). Pad: -36.1 dB (audit -36.6, another random-phase pad).
+  - Bass interval at -12 dBFS: -37.1 dB (the audit's verifier -37.8 over seven products, its auditor -37.1); chords -32.2 / -30.3 / -28.7 dB (audit -32 / -30 / -29).
+  - The S11 shelf: -37.3 / -73.8 dB at -6 / -12 dBFS (audit -37.3 / -73.7). Audiophile Subtle: bass interval -76.3, 997 Hz -117.2 dB (audit -76 / -116.9).
+  - Not reconciled: Synthwave's pad reads -34.6 dB, the audit -33.0 (its pad is not recorded).
+  - The onset row is the worst 1 s window that starts 1 to 2 s after a note starts: -45.3 dB in Signature. The audit's 1 s grid read -53.7 (1-2 s) and -50.6 dB (2-3 s); the 1.5-2.5 s window between them reads -45.3 dB.
+- **Per stage, Signature** (each stage alone; `quality --stages`):
+  - Settling: the bass stage 4.5 s (Tighten; it alone sets the chain's 4.5 s), the dynamic EQ 1.5 s, the others 0.5 s.
+  - The width (S05) is the spatial stage: alone it leaves -41.7 dB on the two tones and -35.9 dB on the pad; without it the chain reads -87.3 / -47.1 dB.
+  - The bass interval and chords (S06) are the bass stage and Clarity together: alone -40.1 / -37.0 dB on the bass interval at -12 dBFS and -35.7 / -35.0 dB on the chords at -24 dBFS. The settled 997 Hz figure is Clarity's (-106.9 dB alone).
+- **Recorded rows** (`steady.*` in `tests/quality_targets.json`, checked on every build; each gap also a `KNOWN_GAP` case in `tests/test_steady_quality.cpp`):
+  - Met: the plain path -154.5, the default chain -145.7, the matched bypass -151.5 dB (target -125 dB or lower); Signature -106.8 dB (-106).
+  - S05 gaps (-80 dB two tones, -60 dB pad): Signature -42.1 / -36.1, Synthwave -76.3 / -34.6 dB.
+  - S06 gaps (-50 dB bass interval, -45 dB chords at -24 / -18 dBFS, -90 dB after a note starts): Signature -37.1, -32.2 / -30.3, -45.3 dB; Synthwave -43.1, -42.3 / -35.0 dB.
+  - S11 gap (-45 dB): the shelf at -6 dBFS -37.3 dB.
+- **The protection loop at Normal (a `KNOWN_GAP`):**
+  - It holds Signature at 44 % (target 80 % or more): its audible residual on pink peaks at -34.9 dB against the -35 dB budget.
+  - On pink with protection Off the whole chain reads -30.8 dB, every stage held off -160 dB, the maximizer alone -37.4 dB, and the chain without it -46.9 dB.
+  - The maximizer's share is its multiband glue (0.15 in Signature; with Boost 0 and the glue at 0 the maximizer alone reads -160 dB). The loop does not govern the glue: it turns the bass boost, harmonics and drives down instead, which barely move what it measures. With the maximizer held off, the same loop keeps 89 %.
+  - Not changed: a loop that turns down only the stage that contributes needs a governed glue, which changes the sound at Normal (question below). Protection stays Off by default, so no preset render moves (strict render diff: 0 moved values).
+- **Tests:** 33 new cases (20 in `tests/test_steady_quality.cpp`, 13 ratchet cases in `tests/test_cli_quality.cpp`), the slowest 1.4 s here; the ratchet checks every recorded row on every build.
+- **CI:** pending on `wip/studio-measure`.
+- **Not checked:** gcc, clang and Apple Clang values come from CI (MSVC values are recorded for all; the margin is 0.5 dB); Synthwave's stages; nothing by ear (these are measurements).
+- **You:** should Protection Normal govern the maximizer's glue (or should the glue ride more slowly), so the loop keeps Signature's bass boost?
 
 - **What:**
   - Measure after the processing has settled, as studios do, not 1 s after a cold start.

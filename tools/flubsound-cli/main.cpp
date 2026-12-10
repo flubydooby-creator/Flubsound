@@ -6,7 +6,7 @@
 //   flubsound-cli process -i in.wav -o out.wav [render options]
 //   flubsound-cli batch   -i <in dir> -o <out dir> [render options] [--jobs N]
 //   flubsound-cli analyze -i file.wav [--bands] [--events] [--glitches] [--spatial] [--focus-ild] [--json]
-//   flubsound-cli quality [chain options] [--json]
+//   flubsound-cli quality [chain options] [--stages] [--json]
 //   flubsound-cli soak    [chain options] [--minutes M] [--seed N] [--json]
 //   flubsound-cli params  [--json]
 //   flubsound-cli presets [--dir <dir>] [--json]
@@ -51,7 +51,7 @@ Usage:
   flubsound-cli process -i in.wav -o out.wav [render options]
   flubsound-cli batch   -i <in dir> -o <out dir> [render options] [--jobs N] [--recursive]
   flubsound-cli analyze -i file.wav [--bands] [--events] [--glitches] [--spatial] [--focus-ild] [--json]
-  flubsound-cli quality [preset / mode / macro / --set options] [--json]
+  flubsound-cli quality [preset / mode / macro / --set options] [--stages] [--json]
   flubsound-cli soak    [preset / mode / macro / --set options] [--minutes M] [--json]
   flubsound-cli params  [--json]
   flubsound-cli presets [--dir <dir>] [--json]
@@ -238,7 +238,7 @@ the source's ILD (left over right) and how far each rendering moves it,
 with the largest and the mean deviation over 1 - 8 kHz.
 )";
 
-const char* const kQualityHelp = R"(flubsound-cli quality [preset / mode / macro / --set options] [--json]
+const char* const kQualityHelp = R"(flubsound-cli quality [preset / mode / macro / --set options] [--stages] [--json]
 
 Measures the sound quality of a setting on pinned test stimuli (docs/11
 E59): the stimuli are generated (48 kHz, fixed seeds), rendered through the
@@ -265,11 +265,34 @@ The settings options are those of `process` (--preset, --mode, --boost,
            -6 dBFS peak (dBc), output DC of 0.35 sin 100 Hz + 0.35 cos 200 Hz,
            and at 88.2 kHz and above the multitone's power >= 22 kHz
 
+The families above read 1 s after a cold start (seconds 1 - 2 of a 2 s
+render). The settled rows (docs/13 S10) read the way a studio measures: 12 s
+renders, the last 4 s after 8 s of settling, an exact DFT of the window
+(every tone on a bin), 20 Hz - 20 kHz (AES17's band), on left, right and,
+for the stereo stimuli, mid and side, each dB re that channel's power:
+  997 Hz   -6 dBFS peak: THD+N, THD (harmonics 2 - 10) and N in their own
+           columns, the side of a mono source, the worst THD+N 1 - 3 s
+           after the onset
+  two panned tones  300 Hz left, 470 Hz right, -6 dBFS peak, each 20 dB
+           lower in the other channel
+  wide pad saws at 220 / 262 / 330 Hz left, 0.5 Hz higher right, -18 dBFS
+           RMS, over a centred 55 Hz sine
+  bass     50 + 63 Hz at -12 and -6 dBFS peak: also the IMD products
+  chords   the 31-tone multitone at -24 / -18 / -12 dBFS RMS
+Every row: residual (all but the tones), near (within 2 Hz of a tone: a
+slow gain ride), far (more than 10 Hz from every tone), and the time the
+row settled (its residual within 1 dB of the last reading).
+  --stages  also each stage on its own (every other module held off, as the
+           app's module ear does) and the chain without it, on the same
+           rows, with its settling time and the protection loop's audible
+           residual on pink noise (much slower: about 10 s per stage)
+
 Examples:
   flubsound-cli quality --mode music --boost 100
   flubsound-cli quality --preset "Flubsound Signature" --json
   flubsound-cli quality --set max.drive=12 --json
   flubsound-cli quality --mode music --macro warmth=100 --profile low-latency --rate 44100
+  flubsound-cli quality --preset "Synthwave" --stages
 )";
 
 const char* const kSoakHelp = R"(flubsound-cli soak [preset / mode / macro / --set options] [--minutes M | --seconds S]

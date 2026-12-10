@@ -221,10 +221,12 @@ bool checkRenderable (const io::AudioFileData& input, std::string& error)
     return true;
 }
 
-bool renderPass (const io::AudioFileData& input, const std::vector<float>& values, int blockSize,
-                 std::vector<std::vector<float>>& outStereo, int& latencySamples, std::string& error,
-                 const std::atomic<bool>* abort, RenderStats* stats, ProtectionStrength protection, bool smartMacros,
-                 bool neuralVoiceCleanup)
+namespace
+{
+bool renderPassImpl (const io::AudioFileData& input, const std::vector<float>& values, int blockSize,
+                     std::vector<std::vector<float>>& outStereo, int& latencySamples, std::string& error,
+                     const std::atomic<bool>* abort, RenderStats* stats, ProtectionStrength protection, bool smartMacros,
+                     bool neuralVoiceCleanup, const std::vector<int>& heldOff)
 {
     if (! checkRenderable (input, error))
         return false;
@@ -248,6 +250,8 @@ bool renderPass (const io::AudioFileData& input, const std::vector<float>& value
     auto chain = std::make_unique<ProcessingChain> (*store);
     chain->setProtectionStrength (protection);
     chain->setSmartMacros (smartMacros);
+    for (int id : heldOff)
+        chain->setAuditionBypass (id, true); // renderPassHolding (docs/13 S10)
     if (neuralVoiceCleanup)
     {
         NeuralSlotConfig neural;
@@ -318,6 +322,24 @@ bool renderPass (const io::AudioFileData& input, const std::vector<float>& value
     if (stats != nullptr)
         *stats = accumulator.finish();
     return true;
+}
+} // namespace
+
+bool renderPass (const io::AudioFileData& input, const std::vector<float>& values, int blockSize,
+                 std::vector<std::vector<float>>& outStereo, int& latencySamples, std::string& error,
+                 const std::atomic<bool>* abort, RenderStats* stats, ProtectionStrength protection, bool smartMacros,
+                 bool neuralVoiceCleanup)
+{
+    return renderPassImpl (input, values, blockSize, outStereo, latencySamples, error, abort, stats, protection, smartMacros,
+                           neuralVoiceCleanup, {});
+}
+
+bool renderPassHolding (const io::AudioFileData& input, const std::vector<float>& values, int blockSize, const std::vector<int>& heldOff,
+                        std::vector<std::vector<float>>& outStereo, int& latencySamples, std::string& error, RenderStats* stats,
+                        ProtectionStrength protection, bool smartMacros)
+{
+    return renderPassImpl (input, values, blockSize, outStereo, latencySamples, error, nullptr, stats, protection, smartMacros, false,
+                           heldOff);
 }
 
 bool renderFile (const io::AudioFileData& input, const std::vector<float>& baseValues, const RenderSettings& settings,

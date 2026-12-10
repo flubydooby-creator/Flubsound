@@ -139,6 +139,7 @@ enum class Opt
     BandCheck,
     Spatial,
     FocusIld,
+    Stages,
     Seconds,
     Only,
     Minutes,
@@ -189,6 +190,7 @@ constexpr OptionSpec kOptions[] = {
     { Opt::BandCheck, "--band-check", nullptr, false, false, kAnalyze | kSoak },
     { Opt::Spatial, "--spatial", nullptr, false, false, kAnalyze },
     { Opt::FocusIld, "--focus-ild", nullptr, false, false, kAnalyze },
+    { Opt::Stages, "--stages", nullptr, false, false, kQuality },
     { Opt::Seconds, "--seconds", nullptr, true, false, kSoak | kDemo },
     { Opt::Only, "--only", nullptr, true, false, kDemo },
     { Opt::Minutes, "--minutes", nullptr, true, false, kSoak },
@@ -582,6 +584,7 @@ bool applyOption (const OptionSpec& spec, const std::string& value, CliOptions& 
         case Opt::Events: o.events = true; return true;
         case Opt::Glitches: o.glitches = true; return true;
         case Opt::BandCheck: o.bandCheck = true; return true;
+        case Opt::Stages: o.stages = true; return true;
         case Opt::Spatial: o.spatial = true; return true;
         case Opt::FocusIld: o.focusIld = true; return true;
         case Opt::Json: o.json = true; return true;
