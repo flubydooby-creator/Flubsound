@@ -119,6 +119,7 @@ Flubsound/
 │   │   │   ├── ToneTilt.h                  the Warmth tilt: a body bell and a high shelf with open-loop level compensation (docs/11 E14)
 │   │   │   ├── VoiceActivity.h             voice activity on the Chat strip's input: telephone-band share, flatness, syllable dips, hangover (docs/11 E22)
 │   │   │   ├── ChatDucker.h                the voice-keyed duck on Game / Music: footstep-protected 1 - 2.4 kHz dip, Voice & Score lift cancel, Game ceiling offset, the room for the chat (ChatRoomEnvelope, the −6 dB room floor; docs/11 E22)
+│   │   │   ├── CorrectionLoudness.h        the device correction's loudness at the listener's ear from a stored over-ear target shape: Compare's trim and the level change the contour counts (docs/13 S03)
 │   │   │   └── DeviceCorrection.h          output-device correction (docs/11 E15, MixEngine only): ≤ 16 RBJ sections per channel, crossfaded hand-off; headroom:: max-boost predictor and automatic preamp (E11)
 │   │   ├── analysis/                       L1 read-only meters
 │   │   │   ├── CallbackTiming.h            lock-free per-callback duration / interval histograms, read by another thread (docs/11 E45)
@@ -175,6 +176,7 @@ Flubsound/
 │       │   ├── ChatDucker.cpp
 │       │   ├── ClarityEnhancer.cpp
 │       │   ├── Compressor.cpp
+│       │   ├── CorrectionLoudness.cpp
 │       │   ├── DeviceCorrection.cpp
 │       │   ├── DynamicEq.cpp
 │       │   ├── Fft.cpp
@@ -249,6 +251,8 @@ Flubsound/
 │   │   ├── test_app_auto_profile.cpp       AutoProfileSwitcher; automatic profiles through EngineController with a scripted ForegroundApp; the routing panel list and add form
 │   │   ├── test_app_accessibility.cpp      WCAG contrast of both palettes, the live theme switch, the UI scale setting and minimum window sizes, Settings > General
 │   │   ├── test_app_device_correction.cpp  docs/11 E15: the correction per output endpoint through presets, A/B, BypassAll, auto profiles, rebuilds and restarts; off / compare / remove; Settings > Correction
+│   │   ├── test_app_correction_pointer.cpp docs/13 S01 / S03: the published-correction pointer on Settings > Correction and the banner, the Compare trim on the page; the host's headset recogniser (correction-6)
+│   │   ├── test_app_correction_contour.cpp docs/13 S03: the loudness contour counts the correction's level change at the ear; a reference stored before S03
 │   │   ├── test_app_settings.cpp           docs/11 E52: settings .corrupt-<ts> quarantine, .bak1-3 restore and rotation, schemaVersion and the one-time preset-reference migration
 │   │   ├── test_app_presets.cpp            docs/11 E52: preset ids are uuids (factory, user, copies), Save As / overwrite / rename, full-state user presets, import, warnings hook
 │   │   ├── test_app_host_io.cpp            docs/11 E27 / E01 / E45: ALSA 7.1 order per-channel tone test, round-trip channel check (backend maps, channel names), a 7.1 capture folded on a stereo strip, callback timing
@@ -300,6 +304,7 @@ Flubsound/
 │   ├── test_compressor.cpp                 Compressor
 │   ├── test_limiter.cpp                    TruePeakLimiter (incl. the LF-safe envelope of docs/11 E05 and the bypass reference's smooth take-over, E53)
 │   ├── test_device_correction.cpp          DeviceCorrection, ParametricEqText and the headroom predictor (docs/11 E15 / E11); MixEngine's correction stage
+│   ├── test_device_correction_ear.cpp      docs/13 S03: Compare at a simulated ear within 0.3 LU, the estimated level change at the ear, the trim's bounds
 │   ├── test_maximizer.cpp                  LoudnessMaximizer
 │   ├── test_transparency.cpp               top-octave transparency of the oversampled clipper and saturator
 │   ├── test_noise_gate.cpp                 SpectralNoiseGate

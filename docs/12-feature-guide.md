@@ -92,7 +92,7 @@ Louder almost always sounds better: brighter, fuller and "more detailed", even w
 ### Output device, re-plug, sleep and resume
 
 - **What it is:** Settings › Audio chooses the output. Flubsound remembers it by the endpoint's identity, so a wireless dongle moved to another USB port (Windows names it *2- …*) is the same device, and its headphone correction and preferred-output setting follow it ([E51](11-enhancement-report.md#e51)). If the chosen output is missing, Flubsound plays to another one with the **safe speaker profile** (below) and switches back when it returns. *Follow the system default output* (off by default) makes the output follow Windows' default instead.
-- **What it does to the sound:** on a fallback to speakers the safe speaker profile applies: virtualiser off, bass lift at most +3 dB, and −6 dB. The banner says *Output fallback: safe speaker profile*.
+- **What it does to the sound:** on a fallback to speakers the safe speaker profile applies: virtualiser off, bass lift at most +3 dB, and −6 dB. The banner says *Output fallback: safe speaker profile*. A fallback onto a headset that Flubsound recognises by name keeps the headphone sound, even when Windows calls it *Speakers* (the Stealth 600PC Gen 3's USB dongle shows up as "Speakers (Stealth 600PC Gen 3)"; [13](13-studio-grade-roadmap.md) correction-6).
 - **Listen for:** unplug the headset dongle during music: speakers take over quieter and with less bass, not blasting. Plug it back: the headset returns with your settings.
 - **Demo pairs:** `safe-speaker-cap`
 - **Limits (gated):** the dongle re-plug, hot-plug and sleep / resume have been tested on a fake device only; the owner's Windows 11 run with the Turtle Beach dongle is the real check.
@@ -463,6 +463,7 @@ Each card has a power switch, its key controls, an ear (hold to hear without, [�
 - **What it does to the sound:** at low listening levels the ear loses the bass and the extreme treble first (ISO 226:2023); the contour adds back the difference. Status: 50 Hz tracks ISO 226 within 0.78 dB from 0 to −40 dB; at −30 dB re the reference +12.1 dB at 50 Hz and +4.4 dB at 12.5 kHz with a −9.9 dB level trim, so it does not get louder. Measured through the app at −30 dB: 50 Hz re 1 kHz +11.90 dB (ISO +11.87). Demo pack (listening 30 dB down): after the match 31.5 / 63 Hz +2.5 / +1.7 dB, 1 / 4 kHz −5.1 / −8.0 dB (the mids sit back against the lows).
 - **Listen for:** play the pair quietly: with the contour the bass line and kick stay audible at a low volume.
 - **Demo pairs:** `contour`
+- **With a headphone correction ([S03](13-studio-grade-roadmap.md#s03--a-fair-compare-for-the-correction-and-a-contour-that-counts-it-effort-s-to-m)):** the contour counts the correction's level change at your ear, so a correction that plays 6 dB quieter, made up with 6 dB more system volume, leaves the bass lift where it was (through the app: the 50 Hz lift 15 dB below the reference 5.89 dB before and after; ISO 226 6.10 dB; before S03 it dropped to 3.54 dB). The *Listening level* line says *headphone correction … dB at the ear since the reference was set*. Set the reference volume again after you import a curve if you prefer.
 - **Limits (gated):** the system-volume reads on Windows and macOS have been compiled, not run, until the owner's PC and a Mac; the 10-listener comparison against Late Night is gated on the panel.
 
 ### Protection strength (Off, Normal, Strict)
@@ -571,11 +572,13 @@ Each card has a power switch, its key controls, an ear (hold to hear without, [�
 
 ### Headphone correction (Settings › Correction)
 
-- **What it is:** a correction curve for the open output device: **Import ParametricEQ.txt…** (AutoEQ or Equalizer APO / Peace files), **Compare** (the filters off, the preamp kept, so the comparison is fair), **Remove**, *Correction on for this output* ([E15](11-enhancement-report.md#e15)). It belongs to the device: presets and A/B never change it, and it follows the device through a re-plug. Flubsound ships no measurement data.
+- **What it is:** a correction curve for the open output device: **Import ParametricEQ.txt…** (AutoEQ or Equalizer APO / Peace files), **Compare** (the filters off, level-matched at your ear, below), **Remove**, *Correction on for this output* ([E15](11-enhancement-report.md#e15)). It belongs to the device: presets and A/B never change it, and it follows the device through a re-plug. Flubsound ships no measurement data.
+- **The published correction for your headset ([S01](13-studio-grade-roadmap.md#s01--one-click-headset-correction-for-the-stealth-600-gen-3-effort-s)):** when the output is a headset model with a published correction and no curve is imported yet, the page names it under the switch, as plain text you can select and copy (no links), and the device banner names it with a **Correction…** button. For the owner's headset ("Speakers (Stealth 600PC Gen 3)") it reads: *Turtle Beach Stealth 600 Gen 3* (AutoEq results > Rtings > Bruel & Kjaer 5128 over-ear; Harman over-ear target, 48000 Hz); get "Turtle Beach Stealth 600 Gen 3 ParametricEQ.txt" yourself from github.com/jaakkopasanen/AutoEq or autoeq.app; import it here with the headset as the output; and set the headset to its default EQ with its on-board enhancement (Superhuman Hearing) off, because the curve was measured that way. Once a curve is imported, the curve's status line takes its place.
+- **Compare, level-matched at your ear ([S03](13-studio-grade-roadmap.md#s03--a-fair-compare-for-the-correction-and-a-contour-that-counts-it-effort-s-to-m)):** a correction cuts where your headset is too loud and lifts its dips, so with the filters off the headset plays louder or quieter **at your ear** than with them, even when the signal level says the opposite. Compare therefore plays the uncorrected side with a trim, estimated from your curve against one stored over-ear target shape (K-weighted, pink programme). The page shows it: *Compare is level-matched at your ear: the uncorrected side plays −1.3 dB (trim). The correction changes the level at your ear by −7.8 dB (estimated).* (a synthetic curve with the Stealth 600 Gen 3 correction's main moves: −6.4 dB at 125 Hz, +5.3 dB near 400 Hz, −5.1 dB at 6.9 kHz, preamp −6.5 dB). On a simulated ear the two sides played 0.06 LU apart (before: 1.33 LU, the uncorrected side louder although it was 1.09 LU quieter on the wire); a bass-heavy and a treble curve 0.16 / 0.21 LU (before 1.67 / 2.34 LU). The trim never lifts the uncorrected side above the curve's largest gain.
 - **What it does to the sound:** the curve on the whole output, with an automatic preamp so it cannot clip; switching devices crossfades in 20 ms. Demo pack (an example curve: +6 dB low shelf at 105 Hz, −4 dB at 3 kHz, matched): 31.5 / 63 Hz +1.9 / +1.5 dB, 2 / 4 kHz −3.8 / −4.9 dB against the level.
 - **Listen for:** with your headset's own AutoEQ file, the headset should sound more neutral: less boom, less harshness, depending on its measurement.
 - **Demo pairs:** `device-correction`
-- **Limits (gated):** not yet run on Windows; two identical headsets on Linux / macOS share a curve.
+- **Limits (gated):** not yet tried on the owner's headset (the tests run on Windows with fake devices); two identical headsets on Linux / macOS share a curve. The trim is an estimate: it assumes your headset is near the target in its own response errors, which is what the curve corrects; a real ear with a real fit can differ by a fraction of a dB, so judge Compare by tone, not by level.
 
 ### The hearing guard: listening-level estimate, dose and cap (Settings › Hearing)
 
@@ -770,7 +773,7 @@ Each card has a power switch, its key controls, an ear (hold to hear without, [�
 
 ### Settings › Correction
 
-- **What it is:** the headphone / speaker correction for the open output ([§7](#headphone-correction-settings--correction)).
+- **What it is:** the headphone / speaker correction for the open output ([§7](#headphone-correction-settings--correction)): import, Compare (matched at the ear, with its trim on the page), remove, on / off, and for a recognised headset model the published correction's name, where to get it and how to import it.
 - **Demo pairs:** `device-correction`
 
 ### Settings › Processing

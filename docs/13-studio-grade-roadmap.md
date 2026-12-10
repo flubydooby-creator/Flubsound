@@ -109,9 +109,9 @@ None of Flubsound's own digital floors are audible through this headset: -107 dB
    - Why: this is the biggest tonal improvement available. On Rtings' unit the error from 20 Hz to 10 kHz drops from about 3.5 to about 0.7 dB rms: less boom around 125 Hz, more body near 400 Hz, a softer 6-9 kHz edge.
 2. **Raise the volume after importing.**
    - The correction makes everything 6.5-7 LU quieter at your ear, so raise the Windows volume by about 6 dB, if the Windows slider has that much room left.
-   - If the loudness contour is on with "Follow the system volume", raise its Reference volume by the same amount. The contour does not see the correction's level drop, and would otherwise give about 2.6 dB less bass lift at low volume.
+   - If the loudness contour is on with "Follow the system volume", raise its Reference volume by the same amount. The contour does not see the correction's level drop, and would otherwise give about 2.6 dB less bass lift at low volume. (Once S03 is in your build, the contour counts the correction itself, so skip this step.)
    - If the slider is already near its maximum, you cannot get all 6 dB back there. Making it up on the headset dial restores loudness, but the contour cannot see the dial.
-3. **Judge the correction by tone, over a whole chorus.** Its Compare button is not level-matched: for this curve the uncorrected side plays about 1.1-1.6 LU louder at your ear (item 3 fixes this).
+3. **Judge the correction by tone, over a whole chorus.** Its Compare button is not level-matched: for this curve the uncorrected side plays about 1.1-1.6 LU louder at your ear (item 3 fixes this; once S03 is in your build, Compare is matched at your ear and the page shows its trim).
 4. **Compare presets with the header A/B.**
    - Put the two presets in A and B, and play each for at least 4 s once without editing. From then on every flip is matched at once, from live readings on what is playing (to within about 0.7 LU).
    - The preset browser's Preview with Match loudness is fine for a quick look, but it relies on an estimate made on test music. That estimate is 0.6-1.3 LU off, and a preset's level difference moves by up to about 1.4 LU between songs.
@@ -164,7 +164,14 @@ Ranked by how much you would hear it, or how much better you could judge what yo
 
 #### S01 · One-click headset correction for the Stealth 600 Gen 3 (effort S)
 
-Status (2026-12-09): not started.
+Status (2026-12-09, local, Windows): the pointer is done; not yet seen on your screen, and the curve is still not shipped.
+- The device profile carries it: `publishedCorrections` in `presets/devices/device-profiles.json` (model, the name tokens "stealth 600pc gen 3" / "stealth 600 gen 3", file, source, target, the two locations, the headset's mode). Another headset's pointer is a data entry, no code.
+- "Speakers (Stealth 600PC Gen 3)" (also "2- …" on another port, and "Headphones (Stealth 600 Gen 3 Bluetooth)") names it. A hands-free link (16 kHz), the Stealth 700 / 600X and Realtek, USB or S/PDIF outputs name nothing.
+- Settings › Correction shows it under the switch as four lines of read-only text: you can select and copy it, it has no links, and it is reachable by keyboard and screen reader. The lines say what it is (AutoEq results > Rtings > Bruel & Kjaer 5128 over-ear; Harman over-ear target, 48000 Hz), where to get it (github.com/jaakkopasanen/AutoEq or autoeq.app), how to import it, and "Set the headset to its default EQ with its on-board enhancement (Superhuman Hearing) off". Its room is kept while the model has a pointer, so an import or a remove moves nothing on the page. Once a curve is imported, the curve's status line shows instead (preamp, max boost and the S03 Compare trim).
+- The banner names it after the enhancement question ("Published correction for the Turtle Beach Stealth 600 Gen 3: Settings > Correction says where it is and how to import it."), with a **Correction…** button that opens the page.
+- correction-6 fixed: a fallback onto an output that a device profile matches keeps the headphone voicing, even when its form factor says Speakers (`AudioEngineHost::setHeadsetRecogniser`). Before, "Speakers (Stealth 600PC Gen 3)" got the safe speaker profile (virtualiser off, bass capped, −6 dB); the test first shows that behaviour without the recogniser.
+- Tests: 2 `flub_tests` cases and 5 `flub_app_tests` cases (named in docs/TRACEABILITY R6.1 / R2.2). The pointer cases cannot build on the code before this change (no pointer API).
+- Not checked: the real file's status line ("preamp 0.0 dB, max boost -0.1 dB at 395 Hz") needs the download, which this session may not make. Pointer-only or bundled, and whether the app may show third-party locations, stay your decision.
 
 - **What:** when Flubsound recognises your headset, Settings › Correction and the headset banner name the public AutoEq correction and explain how to import it. They also show "set the headset to its default EQ, Superhuman Hearing off". The first step is a pointer only, with no data shipped. Bundling the curve waits for a licence review of the Rtings-derived data.
 - **Why:** the headset's tone is the largest error at your ear, and Flubsound already applies corrections exactly.
@@ -205,7 +212,22 @@ Status (2026-12-09): not started.
 
 #### S03 · A fair Compare for the correction, and a contour that counts it (effort S to M)
 
-Status (2026-12-09): not started.
+Status (2026-12-09, local, Windows): done in software; not yet heard.
+- **Compare.** `DeviceCorrection` adds a trim to the uncorrected side, from `earloudness::estimate` (`core/src/dsp/CorrectionLoudness.cpp`: one stored Harman-type over-ear target shape, K-weighting, pink programme, a 1/24-octave grid). Settings › Correction shows it, for example "Compare is level-matched at your ear: the uncorrected side plays −1.3 dB (trim). The correction changes the level at your ear by −7.8 dB (estimated)."
+- **Test curve.** A synthetic curve with the Stealth correction's main moves: −6.44 dB at 125 Hz, +5.27 dB at 400 Hz, −5.11 dB at 6.9 kHz, preamp −6.5 dB. No third-party curve is shipped, not even in the tests.
+- **Before → after, at a simulated ear** (Compare − corrected; pink noise through the correction and a simulated headphone, BS.1770):
+  - this curve: +1.33 → +0.06 LU (on the wire the corrected side is 1.09 LU louder without the trim, so matching on the signal would get it backwards);
+  - a bass-heavy curve: +1.67 → −0.16 LU;
+  - a +6 dB bell at 3 kHz: −2.34 → +0.21 LU.
+- **Level estimate.** The correction's estimated level change at the ear is −7.77 dB, against −7.83 LU simulated.
+- **Cap.** The trim is a weighted mean of the filters, so it never lifts Compare above the curve's largest gain (a cap guards it anyway).
+- **Contour.** With *Follow the system volume*, the listening level counts the correction's level change at the ear since the reference was set (`contour.referenceCorrectionDb`). On the app test (15 dB below the reference, then a −6 dB preamp made up with +6 dB of volume), the 50 Hz lift reads:
+  - before this change: 5.89 dB → 3.54 dB (2.35 dB short);
+  - now: 5.89 dB → 5.89 dB, against ISO 226's 6.10 dB.
+
+  A reference stored before S03 is taken as set with the first output's correction, so nothing moves on the update.
+- **Tests:** 7 new `flub_tests` cases and 3 new `flub_app_tests` cases; three existing Compare checks now expect the trim (core, E22 room, app render). The 3 at-ear cases and the contour case were seen failing on the code before the change (the "reference set with the correction on" case passed there too, as a guard). Strict render diff: 0 of 5123 values moved in 155 renders (no preset uses the correction; the demo never uses Compare; the corrected side is unchanged).
+- **Limits.** The simulated headphone is another Harman-type target built from filter sections, with ±1.5 dB of ripple, minus the curve. So the ±0.3 LU is a check of the model, not a measurement on a real ear and fit. Not run on the real AutoEq file. The reference keeps one correction value for every output.
 
 - **What:**
   - Correction › Compare plays both sides at the same estimated loudness at your ear, using one stored target curve, and shows the trim.
