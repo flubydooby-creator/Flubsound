@@ -21,6 +21,10 @@
 //     input is followed by L samples of silence and the first L output
 //     samples are discarded, so the output has exactly the input length and
 //     alignment (a bypassed render is the input, sample for sample).
+//   * Device correction (RenderSettings::correction, docs/13 S07; off unless
+//     given): a flub::DeviceCorrection after the chain, as the app's
+//     MixEngine runs it after the strip sum (the master limiter that follows
+//     it there is not part of an offline render). Zero latency.
 //
 // Loudness targeting (targetLufs): render, measure integrated loudness with
 // flub::LoudnessMeter, move one gain stage by the error and re-render, up to
@@ -58,6 +62,7 @@
 
 #include "Analysis.h"
 
+#include "flub/dsp/DeviceCorrection.h"
 #include "flub/engine/Protection.h"
 #include "flub/io/WavFile.h"
 
@@ -84,6 +89,14 @@ struct RenderSettings
     // render fails with the slot's reason when the model cannot run (only
     // 48 kHz input).
     bool neuralVoiceCleanup = false;
+    // A headphone / speaker correction (docs/13 S07, CorrectionFile.h): run
+    // after the chain through flub::DeviceCorrection with these settings
+    // (the CLI's correctionSettings: the app's for an imported curve that is
+    // on - its preamp and filters, the stage's automatic preamp), as the
+    // app's MixEngine runs it after the strip sum. Zero latency; the loudness
+    // target and the ceiling check measure the corrected output. Unset: no
+    // stage (the render is unchanged).
+    std::optional<DeviceCorrectionSettings> correction;
     // Optional: another thread sets it to stop the render between blocks
     // (renderFile / renderPass then fail with kAbortedError). The CLI leaves
     // it null; the app's Export / batch job uses it to quit without waiting.
@@ -203,10 +216,11 @@ bool writeRender (const std::string& path, io::SampleFormat format, RenderResult
     block (see RenderSettings::abort); a non-null `stats` receives the pass's
     statistics; `protection` is the chain's protection strength and
     `smartMacros` its Smart macros switch (docs/11 E34); `neuralVoiceCleanup`
-    installs the voice cleanup model (RenderSettings::neuralVoiceCleanup). */
+    installs the voice cleanup model (RenderSettings::neuralVoiceCleanup); a
+    non-null `correction` runs after the chain (RenderSettings::correction). */
 bool renderPass (const io::AudioFileData& input, const std::vector<float>& values, int blockSize,
                  std::vector<std::vector<float>>& outStereo, int& latencySamples, std::string& error,
                  const std::atomic<bool>* abort = nullptr, RenderStats* stats = nullptr,
                  ProtectionStrength protection = ProtectionStrength::Off, bool smartMacros = false,
-                 bool neuralVoiceCleanup = false);
+                 bool neuralVoiceCleanup = false, const DeviceCorrectionSettings* correction = nullptr);
 } // namespace flub::cli

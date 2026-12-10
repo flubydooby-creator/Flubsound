@@ -11,6 +11,8 @@
 // app's PresetManager): a preset cannot bypass a render, only --set bypass=on.
 #pragma once
 
+#include "CorrectionFile.h"
+
 #include "flub/engine/Parameters.h"
 #include "flub/engine/Protection.h"
 #include "flub/io/WavFile.h"
@@ -68,6 +70,10 @@ struct RenderOptions
     // Neural voice cleanup (--neural voice-cleanup, docs/03 §16): the
     // experimental model in the chain's neural slot, offline. process / batch.
     bool neuralVoiceCleanup = false;
+    // A headphone / speaker correction file (--correction, docs/13 S07):
+    // AutoEQ / Equalizer APO ParametricEQ.txt, run after the chain as the
+    // app's device correction (CorrectionFile.h). process / batch / demo.
+    std::string correctionPath;
     io::SampleFormat format = io::SampleFormat::Float32;
     int blockSize = 512;
 };
@@ -102,17 +108,36 @@ struct CliOptions
     double demoSeconds = 10.0;
     bool demoFormatSet = false;
     std::vector<std::string> demoOnly; // `demo --only`: pair names to render (empty = every pair)
+    // `demo --a "<settings>" --b "<settings>" [--blind [--seed N]]` (docs/13
+    // S07): your own pair. Each side is a `process` settings string as typed,
+    // parsed into demoSideA / demoSideB (parseSideOptions).
+    std::optional<std::string> demoA, demoB;
+    RenderOptions demoSideA, demoSideB;
+    bool demoBlind = false;
+    bool seedSet = false;     // --seed was given (`soak`, `demo --blind`)
+    bool demoSecondsSet = false; // `demo --seconds` was given (refused with --a / --b)
     RenderOptions render;
 };
 
 /** args excludes argv[0]. Returns false with a usage error message. */
 bool parseCommandLine (const std::vector<std::string>& args, CliOptions& out, std::string& error);
 
+/** One side of `demo --a / --b` (docs/13 S07): the settings options of
+    `process` - --preset, --mode, --boost, --macro, --set, --ceiling,
+    --profile, --protection, --smart, --neural, --correction - in one string,
+    words separated by spaces, "..." or '...' quoting a value with spaces.
+    Shorthand: a bare key=value word is a --set, other bare words name the
+    preset ("Late Night boost=60%" = --preset "Late Night" --set boost=60%).
+    An empty string, or the word "defaults", is the defaults. Returns false
+    with a usage error. */
+bool parseSideOptions (const std::string& text, RenderOptions& out, std::string& error);
+
 struct ResolvedParameters
 {
     std::vector<float> values;      // param::kNumParams base values for the store
     std::string presetDescription;  // "defaults", "factory preset 'X' (...)", ...
     bool smart = false;             // Smart macros: --smart, else the preset's "smart" flag (docs/11 E34)
+    std::optional<CorrectionFile> correction; // --correction, read and parsed (docs/13 S07)
     std::vector<std::string> notes; // informational adjustments worth printing
 };
 

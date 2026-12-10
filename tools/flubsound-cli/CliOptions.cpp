@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 namespace flub::cli
 {
@@ -148,7 +149,11 @@ enum class Opt
     Json,
     Dir,
     Quiet,
-    Help
+    Help,
+    Correction, // docs/13 S07: --correction <ParametricEQ.txt>
+    SideA,      // `demo --a "<settings>"`
+    SideB,      // `demo --b "<settings>"`
+    Blind       // `demo --blind`
 };
 
 struct OptionSpec
@@ -192,13 +197,18 @@ constexpr OptionSpec kOptions[] = {
     { Opt::Seconds, "--seconds", nullptr, true, false, kSoak | kDemo },
     { Opt::Only, "--only", nullptr, true, false, kDemo },
     { Opt::Minutes, "--minutes", nullptr, true, false, kSoak },
-    { Opt::Seed, "--seed", nullptr, true, false, kSoak },
+    { Opt::Seed, "--seed", nullptr, true, false, kSoak | kDemo },
     { Opt::Automation, "--automation", nullptr, true, false, kSoak },
     { Opt::Interval, "--interval", nullptr, true, false, kSoak },
     { Opt::Json, "--json", nullptr, false, false, kAll },
     { Opt::Dir, "--dir", "-d", true, false, kPresets },
     { Opt::Quiet, "--quiet", "-q", false, false, kChain | kDemo },
     { Opt::Help, "--help", "-h", false, false, kAll },
+    // docs/13 S07: a correction file, and your own A / B pair in `demo`.
+    { Opt::Correction, "--correction", nullptr, true, false, kRender | kDemo },
+    { Opt::SideA, "--a", nullptr, true, false, kDemo },
+    { Opt::SideB, "--b", nullptr, true, false, kDemo },
+    { Opt::Blind, "--blind", nullptr, false, false, kDemo },
 };
 
 const OptionSpec* findOption (const std::string& name)
@@ -504,6 +514,7 @@ bool applyOption (const OptionSpec& spec, const std::string& value, CliOptions& 
                     return false;
                 }
                 o.demoSeconds = d;
+                o.demoSecondsSet = true;
                 return true;
             }
             if (! parseNumber (v, d) || d * scale < 0.1 || d * scale > 7.0 * 24.0 * 3600.0)
@@ -547,8 +558,22 @@ bool applyOption (const OptionSpec& spec, const std::string& value, CliOptions& 
                 return false;
             }
             o.seed = static_cast<uint32_t> (d);
+            o.seedSet = true;
             return true;
         }
+
+        case Opt::Correction:
+            if (v.empty())
+            {
+                error = "--correction expects a ParametricEQ.txt file (AutoEQ / Equalizer APO)";
+                return false;
+            }
+            r.correctionPath = value;
+            return true;
+
+        case Opt::SideA: o.demoA = value; return true;
+        case Opt::SideB: o.demoB = value; return true;
+        case Opt::Blind: o.demoBlind = true; return true;
 
         case Opt::Automation:
         {
@@ -924,15 +949,183 @@ bool parseCommandLine (const std::vector<std::string>& args, CliOptions& out, st
                 return false;
             }
             break;
+        case Command::Demo:
+        {
+            // docs/13 S07: your own pair. Each side is parsed here, so a bad
+            // setting is a usage error before anything renders.
+            const bool ownPair = out.demoA.has_value() || out.demoB.has_value();
+            if (ownPair && (! out.demoA || ! out.demoB))
+            {
+                error = "--a and --b go together: give the settings of both sides (an empty \"\" side is the defaults)";
+                return false;
+            }
+            if (ownPair && out.input.empty())
+            {
+                error = "--a / --b render your own file: add --input <song.wav>";
+                return false;
+            }
+            if (ownPair && ! out.demoOnly.empty())
+            {
+                error = "--only picks built-in pairs; --a / --b render your own pair instead";
+                return false;
+            }
+            if (ownPair && out.demoSecondsSet)
+            {
+                error = "--seconds sets the built-in programmes' length; --a / --b render your whole file (cut the excerpt you want first)";
+                return false;
+            }
+            if (out.demoBlind && ! ownPair)
+            {
+                error = "--blind needs your own pair: --input <song.wav> --a \"<settings>\" --b \"<settings>\"";
+                return false;
+            }
+            if (out.seedSet && ! out.demoBlind)
+            {
+                error = "--seed only applies with --blind (it orders the blind files)";
+                return false;
+            }
+            if (ownPair)
+            {
+                if (! parseSideOptions (*out.demoA, out.demoSideA, error))
+                {
+                    error = "--a \"" + *out.demoA + "\": " + error;
+                    return false;
+                }
+                if (! parseSideOptions (*out.demoB, out.demoSideB, error))
+                {
+                    error = "--b \"" + *out.demoB + "\": " + error;
+                    return false;
+                }
+            }
+            break;
+        }
         case Command::Quality:
         case Command::Soak:
         case Command::Params:
         case Command::Presets:
-        case Command::Demo:
         case Command::None:
         case Command::Help:
         case Command::Version: break;
     }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+bool parseSideOptions (const std::string& text, RenderOptions& out, std::string& error)
+{
+    out = RenderOptions();
+
+    // Words: spaces separate them; "..." or '...' quote (the quotes go).
+    std::vector<std::string> words;
+    std::string word;
+    bool inWord = false;
+    char quote = 0;
+    for (const char c : text)
+    {
+        if (quote != 0)
+        {
+            if (c == quote)
+                quote = 0;
+            else
+                word += c;
+            continue;
+        }
+        if (c == '"' || c == '\'')
+        {
+            quote = c;
+            inWord = true;
+        }
+        else if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+        {
+            if (inWord)
+                words.push_back (word);
+            word.clear();
+            inWord = false;
+        }
+        else
+        {
+            word += c;
+            inWord = true;
+        }
+    }
+    if (quote != 0)
+    {
+        error = std::string ("a ") + quote + " quote is not closed";
+        return false;
+    }
+    if (inWord)
+        words.push_back (word);
+
+    // The settings options of `process`; file, output and run options belong to `demo` itself.
+    constexpr Opt kSideOptions[] = { Opt::Preset, Opt::Mode,       Opt::Boost, Opt::Macro,  Opt::Set,       Opt::Ceiling,
+                                     Opt::Profile, Opt::Protection, Opt::Smart, Opt::Neural, Opt::Correction };
+    const char* const kSideList = "--preset, --mode, --boost, --macro, --set, --ceiling, --profile, --protection, --smart, --neural and --correction";
+    const OptionSpec* setSpec = findOption ("--set");
+    CliOptions side;
+    std::string presetWords;
+    for (size_t i = 0; i < words.size(); ++i)
+    {
+        std::string arg = words[i];
+        const bool isOption = arg.size() >= 2 && arg[0] == '-' && ! std::isdigit (static_cast<unsigned char> (arg[1])) && arg[1] != '.';
+        if (! isOption)
+        {
+            // Shorthand: key=value is a --set, any other word part of the preset's name.
+            if (arg.find ('=') != std::string::npos)
+            {
+                if (! applyOption (*setSpec, arg, side, error))
+                    return false;
+            }
+            else
+                presetWords += (presetWords.empty() ? "" : " ") + arg;
+            continue;
+        }
+
+        std::string value;
+        bool hasValue = false;
+        if (arg.rfind ("--", 0) == 0)
+            if (const auto eq = arg.find ('='); eq != std::string::npos)
+            {
+                value = arg.substr (eq + 1);
+                arg.resize (eq);
+                hasValue = true;
+            }
+        const OptionSpec* spec = findOption (arg);
+        if (spec == nullptr || std::find (std::begin (kSideOptions), std::end (kSideOptions), spec->id) == std::end (kSideOptions))
+        {
+            error = (spec == nullptr ? "unknown option '" + arg + "'" : "option " + std::string (spec->longName) + " is not a side setting")
+                    + " (a side takes " + kSideList + ")";
+            return false;
+        }
+        if (! hasValue)
+        {
+            if (i + 1 >= words.size())
+            {
+                error = std::string ("option ") + spec->longName + " needs a value";
+                return false;
+            }
+            value = words[++i];
+        }
+        if (! applyOption (*spec, value, side, error))
+            return false;
+        if (spec->repeatableList)
+            while (i + 1 < words.size() && ! words[i + 1].empty() && words[i + 1][0] != '-' && words[i + 1].find ('=') != std::string::npos)
+                if (! applyOption (*spec, words[++i], side, error))
+                    return false;
+    }
+    // "defaults" (or "default") names no preset: the defaults. A side cannot be
+    // left empty in every shell (Windows PowerShell 5.1 drops a "" argument).
+    if (const std::string k = looseKey (presetWords); k == "defaults" || k == "default")
+        presetWords.clear();
+    if (! presetWords.empty())
+    {
+        if (! side.render.presetSpec.empty())
+        {
+            error = "one preset per side: '" + presetWords + "' and --preset '" + side.render.presetSpec + "'";
+            return false;
+        }
+        side.render.presetSpec = presetWords;
+    }
+    out = side.render;
     return true;
 }
 
@@ -1036,6 +1229,20 @@ bool buildParameters (const RenderOptions& o, ResolvedParameters& out, std::stri
 
     if (v[static_cast<size_t> (BypassAll)] >= 0.5f)
         out.notes.push_back ("bypass=on: the output is the latency-aligned dry signal (turned down to the processed loudness where it is louder, unless bypass.matched=off; never raised)");
+
+    // docs/13 S07: the correction file is read and parsed up front too.
+    if (! o.correctionPath.empty())
+    {
+        CorrectionFile file;
+        if (! loadCorrectionFile (o.correctionPath, file, error))
+        {
+            error = "--correction: " + error;
+            return false;
+        }
+        for (const auto& w : file.warnings)
+            out.notes.push_back ("warning: correction " + file.name + ": " + w);
+        out.correction = std::move (file);
+    }
     return true;
 }
 } // namespace flub::cli

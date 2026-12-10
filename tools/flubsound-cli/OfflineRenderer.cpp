@@ -224,7 +224,7 @@ bool checkRenderable (const io::AudioFileData& input, std::string& error)
 bool renderPass (const io::AudioFileData& input, const std::vector<float>& values, int blockSize,
                  std::vector<std::vector<float>>& outStereo, int& latencySamples, std::string& error,
                  const std::atomic<bool>* abort, RenderStats* stats, ProtectionStrength protection, bool smartMacros,
-                 bool neuralVoiceCleanup)
+                 bool neuralVoiceCleanup, const DeviceCorrectionSettings* correction)
 {
     if (! checkRenderable (input, error))
         return false;
@@ -265,6 +265,16 @@ bool renderPass (const io::AudioFileData& input, const std::vector<float>& value
     const int latency = chain->getLatencySamples();
     latencySamples = latency;
 
+    // The device correction after the chain (docs/13 S07) on the chain's
+    // stereo output, as the app's MixEngine runs it after the strip sum.
+    std::unique_ptr<DeviceCorrection> correctionStage;
+    if (correction != nullptr)
+    {
+        correctionStage = std::make_unique<DeviceCorrection>();
+        correctionStage->setSettingsNow (*correction);
+        correctionStage->prepare ({ input.sampleRate, blockSize, 2 });
+    }
+
     AudioBuffer io (chainChannels, blockSize);
     outStereo.assign (2, std::vector<float> (static_cast<size_t> (numFrames), 0.0f));
 
@@ -302,6 +312,8 @@ bool renderPass (const io::AudioFileData& input, const std::vector<float>& value
         }
 
         chain->process (io.block (chainChannels, n));
+        if (correctionStage != nullptr)
+            correctionStage->process (io.block (2, n));
         if (stats != nullptr && available > 0)
             accumulator.add (available);
 
@@ -344,7 +356,8 @@ bool renderFile (const io::AudioFileData& input, const std::vector<float>& baseV
         const auto t0 = Clock::now();
         int latency = 0;
         const bool ok = renderPass (input, values, settings.blockSize, out, latency, error, settings.abort, &currentStats, settings.protection,
-                                    settings.smartMacros, settings.neuralVoiceCleanup);
+                                    settings.smartMacros, settings.neuralVoiceCleanup,
+                                    settings.correction ? &*settings.correction : nullptr);
         renderSeconds += std::chrono::duration<double> (Clock::now() - t0).count();
         if (! ok)
             return false;

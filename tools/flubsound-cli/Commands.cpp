@@ -148,6 +148,8 @@ std::string describeSettings (const ResolvedParameters& p, const RenderOptions& 
         s += ", Smart macros on";
     if (o.neuralVoiceCleanup)
         s += ", neural voice cleanup (experimental)";
+    if (p.correction)
+        s += ", correction " + p.correction->name;
     if (o.targetLufs)
         s += ", target " + fmt ("%.1f LUFS", *o.targetLufs);
     s += ", output " + std::string (sampleFormatName (o.format)) + "\n";
@@ -195,6 +197,21 @@ json::Value renderInfoJson (const RenderResult& rr, const RenderOptions& o, cons
     r.set ("preset", p.presetDescription);
     r.set ("smartMacros", p.smart);
     r.set ("neuralVoiceCleanup", o.neuralVoiceCleanup);
+    // docs/13 S07: the device correction after the chain (null: none), as
+    // Settings > Correction's status line reads it at this sample rate.
+    if (p.correction)
+    {
+        const auto summary = summariseCorrection (p.correction->curve, sampleRate);
+        json::Value c;
+        c.set ("file", p.correction->path);
+        c.set ("filters", summary.filters);
+        c.set ("preampDb", std::round (static_cast<double> (summary.preampDb) * 100.0) / 100.0);
+        c.set ("maxBoostDb", std::round (summary.maxBoostDb * 100.0) / 100.0);
+        c.set ("maxBoostHz", std::round (summary.maxBoostHz * 10.0) / 10.0);
+        r.set ("correction", std::move (c));
+    }
+    else
+        r.set ("correction", json::Value());
     r.set ("passes", rr.passes);
     r.set ("latencySamples", rr.latencySamples);
     r.set ("latencyMs", std::round (1.0e5 * rr.latencySamples / sampleRate) / 100.0);
@@ -279,6 +296,8 @@ RenderSettings makeRenderSettings (const RenderOptions& o, const ResolvedParamet
     rs.protection = o.protection;
     rs.smartMacros = p.smart;
     rs.neuralVoiceCleanup = o.neuralVoiceCleanup;
+    if (p.correction)
+        rs.correction = correctionSettings (p.correction->curve); // docs/13 S07: after the chain, as the app's device correction
     if (o.ceilingDb || o.targetLufs)
         rs.verifyCeilingDb = p.values[static_cast<size_t> (param::MaxCeilingDb)];
     return rs;
@@ -559,6 +578,9 @@ int runProcess (const CliOptions& o)
               + (rr.outputGainDb != params.values[static_cast<size_t> (param::OutputGainDb)] ? ", output.gain " + fmt ("%.2f dB", rr.outputGainDb) : std::string())
               + (rr.renderSeconds > 0.0 && audioSeconds > 0.0 ? fmt (", %.1fx realtime", audioSeconds * rr.passes / rr.renderSeconds) : std::string()) + "\n");
     log.info ("Stats   : " + formatStats (rr.stats) + "\n");
+    if (params.correction)
+        log.info ("Curve   : headphone correction " + describeCorrection (params.correction->name, summariseCorrection (params.correction->curve, input.sampleRate))
+                  + ", after the chain (as the app's device correction)\n");
     logNotes (log, rr.notes);
 
     std::vector<BandLevel> inBands, outBands;

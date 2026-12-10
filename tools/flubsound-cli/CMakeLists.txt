@@ -16,10 +16,14 @@ set(FLUB_CLI_SOURCES
     CliOptions.h
     Commands.cpp
     Commands.h
+    CorrectionFile.cpp
+    CorrectionFile.h
     Ctl.cpp
     Ctl.h
     Demo.cpp
     Demo.h
+    DemoAb.cpp
+    DemoAb.h
     FactoryPresets.cpp
     FactoryPresets.h
     LatencyProbeCommand.cpp

@@ -1,6 +1,7 @@
 #include "Demo.h"
 
 #include "Commands.h"
+#include "DemoAb.h"
 #include "FactoryPresets.h"
 
 #include "flub/common/Denormals.h"
@@ -1411,6 +1412,31 @@ bool makeDemoPack (const DemoOptions& o, DemoResult& result, std::string& error,
     if (! nightNote.empty() && std::any_of (specs.begin(), specs.end(), [] (const DemoPairSpec& spec) { return spec.slug == "night"; }))
         result.notes.push_back (nightNote);
 
+    // docs/13 S07: --correction puts your own curve into the device-correction pair.
+    if (! o.correctionPath.empty())
+    {
+        CorrectionFile file;
+        if (! loadCorrectionFile (o.correctionPath, file, error))
+        {
+            error = "--correction: " + error;
+            return false;
+        }
+        const auto it = std::find_if (specs.begin(), specs.end(), [] (const DemoPairSpec& spec) { return spec.slug == "device-correction"; });
+        if (it == specs.end())
+        {
+            error = "--correction is heard in the device-correction pair, which --only leaves out (add device-correction to --only)";
+            return false;
+        }
+        for (const auto& w : file.warnings)
+            result.notes.push_back ("correction " + file.name + ": " + w);
+        it->title = "Music - Headphone correction off -> on (your curve: " + file.name + ")";
+        it->afterHost.correctionText = file.text;
+        it->listenFor = "Your correction curve (" + file.name + ") on the whole output, as Settings > Correction applies it: its "
+                        "preamp, its filters and the automatic preamp that keeps it from clipping. Listen on the headphones it was "
+                        "made for: after should sound more neutral - where the headphones boom, less boom; where they are "
+                        "thin or sharp, more body and a softer edge.";
+    }
+
     // ---- Programmes ----
     std::vector<Programme> programmes;
     io::AudioFileData user;
@@ -1811,6 +1837,20 @@ int runDemo (const CliOptions& options)
     d.blockSize = options.render.blockSize;
     if (options.demoFormatSet)
         d.format = options.render.format;
+    d.correctionPath = options.render.correctionPath;
+    if (options.demoA && options.demoB) // docs/13 S07: your own pair (DemoAb.h)
+    {
+        d.ownPair = true;
+        d.sideAText = *options.demoA;
+        d.sideBText = *options.demoB;
+        d.sideA = options.demoSideA;
+        d.sideB = options.demoSideB;
+        d.blind = options.demoBlind;
+        d.seed = options.seedSet ? options.seed : 0u;
+        if (options.output.empty())
+            d.outDir = "flubsound-ab";
+        return runAbPair (d, options.quiet);
+    }
 
     const bool quiet = options.quiet;
     std::mutex printMutex;

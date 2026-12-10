@@ -51,6 +51,10 @@
 //     correction, the master limiter at -1 dBTP and the hearing guard),
 //     instead of `process`'s single chain; its index gives the engine's
 //     readouts instead of render.stats.
+//   * Your own files (docs/13 S07): --correction <ParametricEQ.txt> puts
+//     your curve into the device-correction pair instead of the example
+//     one, and `--a "<settings>" --b "<settings>"` renders your --input file
+//     through two settings of your choice instead of the pack (DemoAb.h).
 #pragma once
 
 #include "Analysis.h"
@@ -61,6 +65,7 @@
 #include "flub/engine/Protection.h"
 #include "flub/io/WavFile.h"
 
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <string>
@@ -78,6 +83,17 @@ struct DemoOptions
     std::string presetDir;       // factory preset folder (Night reads Night Mode Gaming's dynamics)
     int blockSize = 512;
     std::vector<std::string> only; // pair slugs to render (empty = every pair), in list order
+    // docs/13 S07. --correction: in the pack, the device-correction pair's
+    // curve instead of the example one; in your own pair (DemoAb.h), both
+    // sides' unless a side names its own.
+    std::string correctionPath;
+    // Your own pair (DemoAb.h, `demo --input song.wav --a ... --b ...`):
+    // each side's settings as typed and as parsed (parseSideOptions).
+    bool ownPair = false;
+    std::string sideAText, sideBText;
+    RenderOptions sideA, sideB;
+    bool blind = false;  // --blind: the files by letter in a seeded order, the key in its own file
+    uint32_t seed = 0;   // --seed (0: drawn at random, written to the key)
 };
 
 /** A side's settings that are not parameters: what the app sets on its
