@@ -394,7 +394,10 @@ jobs:
           esac
           mkdir -p pluginval-bin pluginval-logs
           curl -fsSL --retry 3 -o pluginval-bin/pluginval.zip "https://github.com/Tracktion/pluginval/releases/latest/download/$asset"
-          unzip -q -o pluginval-bin/pluginval.zip -d pluginval-bin
+          # The windows-2022 image 20261207 has no unzip in Git Bash ("unzip:
+          # command not found", run 48528813644): PowerShell's Expand-Archive there.
+          if command -v unzip > /dev/null 2>&1; then unzip -q -o pluginval-bin/pluginval.zip -d pluginval-bin
+          else pwsh -NoProfile -NonInteractive -Command "Expand-Archive -Force -Path pluginval-bin/pluginval.zip -DestinationPath pluginval-bin"; fi
           [ "${{ runner.os }}" = Windows ] || chmod +x "pluginval-bin/$exe"
           vst3="$PWD/build/plugin/FlubsoundFX_artefacts/Release/VST3/Flubsound FX.vst3"
           logs="$PWD/pluginval-logs"
