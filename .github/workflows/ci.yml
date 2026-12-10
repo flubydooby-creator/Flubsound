@@ -29,7 +29,7 @@ jobs:
           - { os: ubuntu-24.04, compiler: gcc,   cc: gcc,   cxx: g++ }
           - { os: ubuntu-24.04, compiler: clang, cc: clang, cxx: clang++ }
           - { os: windows-2022, compiler: msvc,  cc: cl,    cxx: cl }
-          - { os: macos-14,     compiler: apple-clang, cc: clang, cxx: clang++ }
+          - { os: macos-15,     compiler: apple-clang, cc: clang, cxx: clang++ }
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
@@ -201,7 +201,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-14, ubuntu-24.04]
+        os: [windows-2022, macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
@@ -394,7 +394,7 @@ jobs:
           esac
           mkdir -p pluginval-bin pluginval-logs
           curl -fsSL --retry 3 -o pluginval-bin/pluginval.zip "https://github.com/Tracktion/pluginval/releases/latest/download/$asset"
-          unzip -q -o pluginval-bin/pluginval.zip -d pluginval-bin
+          if command -v unzip >/dev/null 2>&1; then unzip -q -o pluginval-bin/pluginval.zip -d pluginval-bin; else python -m zipfile -e pluginval-bin/pluginval.zip pluginval-bin; fi
           [ "${{ runner.os }}" = Windows ] || chmod +x "pluginval-bin/$exe"
           vst3="$PWD/build/plugin/FlubsoundFX_artefacts/Release/VST3/Flubsound FX.vst3"
           logs="$PWD/pluginval-logs"
