@@ -1259,6 +1259,7 @@ void AudioEngineHost::prepareOffline (double sampleRate, int blockSize)
     JUCE_ASSERT_MESSAGE_THREAD
     jassert (! callbackRunning.load());
     configureEngine (sampleRate, blockSize, false);
+    masterMeter.prepare (sampleRate); // docs/13 S15 (no callback runs)
 }
 
 void AudioEngineHost::renderOffline (StripSignalSource& source, int numSamples, float* const* outputs, int numOutputs)
@@ -1277,6 +1278,10 @@ void AudioEngineHost::renderOffline (StripSignalSource& source, int numSamples, 
 
     flub::ScopedNoDenormals noDenormals;
     processBlock (nullptr, 0, outputs, outputs != nullptr ? numOutputs : 0, numSamples, &source);
+    // docs/13 S15: the MASTER meter reads what would leave for the device;
+    // without the caller's buffers there is nothing to read (and nothing to pay).
+    if (outputs != nullptr && numOutputs > 0)
+        masterMeter.process (outputs, std::min (numOutputs, 2), numSamples);
 }
 
 // =============================================================================
@@ -1607,6 +1612,8 @@ void AudioEngineHost::audioDeviceIOCallbackWithContext (const float* const* inpu
     // guard, the trim and a latency probe), for the soak's analysis.
     if (auto* tap = outputTap.load (std::memory_order_seq_cst))
         tap->write (outputChannelData, numOutputChannels, numSamples);
+    // docs/13 S15: the MASTER meter, at the same point (the device's first two channels).
+    masterMeter.process (outputChannelData, std::min (numOutputChannels, 2), numSamples);
 
     // docs/11 E45: the interval runs on one clock only, so a backend that
     // starts or stops giving host times begins a new run.
@@ -1686,6 +1693,8 @@ void AudioEngineHost::audioDeviceAboutToStart (juce::AudioIODevice* device)
     readDeviceChannelMap (*device);
     deviceSampleRate.store (sampleRate, std::memory_order_relaxed);
     callbackTiming.restartIntervals();
+    // docs/13 S15: before this device's first callback; the same rate keeps the measurement.
+    masterMeter.prepare (sampleRate);
     // docs/11 E53: a device started under another name than the pin (JUCE's
     // own fallback) plays silence from its first callback; the timer closes it.
     pinBlocked.store (outputPin.isNotEmpty() && device->getName() != outputPin, std::memory_order_release);
@@ -2387,7 +2396,69 @@ LatencyInfo AudioEngineHost::getLatencyInfo() const
         }
 
     info.totalMs = info.deviceInputMs + info.deviceOutputMs + info.engineMs + info.graphQuantumMs;
+
+    // docs/13 S15: the paths into the device, each with only its own parts.
+    // WASAPI's shared buffer holds more than the one period JUCE reports
+    // (kWasapiSharedBufferPeriods); the other types report their own buffer.
+    const auto* device = deviceManager.getCurrentAudioDevice();
+    info.osBufferMs = LatencyInfo::estimateOsBufferMs (device != nullptr ? device->getTypeName() : juce::String(), currentBlockSize, currentSampleRate);
+    info.osBufferEstimated = info.osBufferMs > 0.0;
+    const auto map = getDeviceInputMap();
+    const auto addPath = [&info] (LatencyInfo::Path::Source source, int strip, double sourceMs)
+    {
+        if (info.numPaths >= static_cast<int> (info.paths.size()))
+            return;
+        auto& p = info.paths[static_cast<size_t> (info.numPaths++)];
+        p.source = source;
+        p.strip = strip;
+        p.sourceMs = sourceMs;
+        p.engineMs = info.strips[static_cast<size_t> (strip)].outputMs;
+        p.outputMs = info.deviceOutputMs;
+        p.graphMs = info.graphQuantumMs;
+        p.osBufferMs = info.osBufferMs;
+    };
+    for (int s = 0; s < info.numStrips; ++s)
+        if (map[static_cast<size_t> (s)] >= 0)
+        {
+            info.deviceInputUsed = true;
+            addPath (LatencyInfo::Path::Source::DeviceInput, s, info.deviceInputMs);
+        }
+    for (int s = 0; s < info.numStrips; ++s)
+    {
+        double bufferMs = -1.0;
+        for (const auto& slot : captureSlots)
+            if (slot.capture != nullptr && slot.strip.load (std::memory_order_relaxed) == s)
+            {
+                const auto stats = slot.fifo.getStats();
+                bufferMs = std::max (bufferMs, static_cast<double> (stats.targetMs + stats.resamplerDelayMs));
+            }
+        if (bufferMs >= 0.0)
+            addPath (LatencyInfo::Path::Source::AppCapture, s, bufferMs);
+    }
     return info;
+}
+
+double LatencyInfo::estimateOsBufferMs (const juce::String& deviceType, int blockSize, double sampleRate) noexcept
+{
+    if (blockSize <= 0 || ! (sampleRate > 0.0) || (deviceType != "Windows Audio" && deviceType != "Windows Audio (Low Latency Mode)"))
+        return 0.0;
+    return 1000.0 * static_cast<double> (blockSize) / sampleRate * (kWasapiSharedBufferPeriods - 1.0);
+}
+
+const LatencyInfo::Path* LatencyInfo::longestPath() const noexcept
+{
+    const Path* longest = nullptr;
+    for (int i = 0; i < numPaths && i < static_cast<int> (paths.size()); ++i)
+        if (longest == nullptr || paths[static_cast<size_t> (i)].totalMs() > longest->totalMs())
+            longest = &paths[static_cast<size_t> (i)];
+    return longest;
+}
+
+double LatencyInfo::readoutMs() const noexcept
+{
+    if (const auto* p = longestPath())
+        return p->totalMs();
+    return engineMs + deviceOutputMs + graphQuantumMs + osBufferMs;
 }
 
 flub::platform::NativeAudioNodeStatus AudioEngineHost::getNativeNodeStatus() const
@@ -2405,7 +2476,7 @@ juce::String AudioEngineHost::formatTotalLatency (const LatencyInfo& info)
 {
     if (! info.valid)
         return "--";
-    return juce::String (info.totalMs + info.captureBufferMs, 1) + (info.estimated ? " ms (est.)" : " ms");
+    return juce::String (info.readoutMs(), 1) + (info.estimated ? " ms (est.)" : " ms"); // docs/13 S15: the longest path
 }
 
 EngineStatus AudioEngineHost::getStatus() const

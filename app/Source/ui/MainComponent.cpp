@@ -45,7 +45,7 @@ MainComponent::MainComponent (EngineController& c)
     if (! screenshotRun)
         tooltips = std::make_unique<juce::TooltipWindow> (this, 650);
 
-    for (auto* child : std::initializer_list<juce::Component*> { &header, &routing, &boost, &analyzer, &rack, &levels, &loudness, &history })
+    for (auto* child : std::initializer_list<juce::Component*> { &header, &routing, &boost, &analyzer, &rack, &levels, &loudness, &history, &masterMeter })
         addAndMakeVisible (child);
 
     // ---- Wiring ----
@@ -75,6 +75,7 @@ MainComponent::MainComponent (EngineController& c)
     takePresetNotices(); // warnings of the presets restored at start-up
     levels.onResetRequested = [this] { requestLoudnessReset(); };
     loudness.onResetRequested = [this] { requestLoudnessReset(); };
+    masterMeter.onResetRequested = [this] { controller.getHost().resetMasterMeter(); }; // docs/13 S15
     loudness.hearingSource = [this] { return LoudnessPanel::hearingReadoutOf (controller); }; // docs/11 E32 (c): the dose row
     loudness.setTooltip ("Click the integrated loudness to reset it (also resets the true-peak hold).\n"
                          "IN>OUT: short-term loudness out minus in. LIM: share of about the last 10 s with the limiter more than 1 dB down. "
@@ -226,7 +227,7 @@ void MainComponent::saveVisualiserWindowState()
 // =============================================================================
 std::vector<juce::Component*> MainComponent::getAdvancedOnlyComponents()
 {
-    return { &routing, &analyzer, &rack, &levels, &loudness, &history };
+    return { &routing, &analyzer, &rack, &levels, &loudness, &history, &masterMeter };
 }
 
 void MainComponent::openBlindTest()
@@ -311,6 +312,7 @@ void MainComponent::frame (double timestampSeconds)
 
     snapshot.read (chain.meters());
     snapshot.masterGainReductionDb = controller.getMasterGainReductionDb();
+    snapshot.master = controller.getHost().getMasterMeter().read(); // docs/13 S15
     snapshot.active = controller.isStripActive (strip);
     snapshot.autoPreampDb = chain.getAutoPreampDb();
     snapshot.predictedBoostDb = chain.getPredictedBoostDb();
@@ -339,6 +341,8 @@ void MainComponent::frame (double timestampSeconds)
     history.advance();
     levels.update (snapshot, dt);
     loudness.update (snapshot, dt);
+    if (! isSimple)
+        masterMeter.update (snapshot.master, dt); // docs/13 S15
     boost.update (snapshot);
     if (isSimple)
         simple.update (snapshot, dt);
@@ -637,12 +641,19 @@ void MainComponent::resized()
         return;
     }
 
-    // Short windows: no waveform history (docs/11 E39).
+    const int rightW = narrow ? juce::jlimit (220, 252, juce::roundToInt (w * 0.23)) : juce::jlimit (252, 320, juce::roundToInt (w * 0.19));
+
+    // Short windows: no waveform history and no master meter (docs/11 E39).
     history.setVisible (! shortWindow);
+    masterMeter.setVisible (! shortWindow);
     if (! shortWindow)
     {
-        history.setBounds (r.removeFromBottom (juce::jlimit (76, 128, r.getHeight() / 8)));
+        auto bottom = r.removeFromBottom (juce::jlimit (76, 128, r.getHeight() / 8));
         r.removeFromBottom (gap);
+        // docs/13 S15: the MASTER meter under the right column, in the history's row.
+        masterMeter.setBounds (bottom.removeFromRight (rightW));
+        bottom.removeFromRight (gap);
+        history.setBounds (bottom);
     }
 
     // Narrow windows: the routing panel is a drawer over the analyser.
@@ -655,7 +666,7 @@ void MainComponent::resized()
         r.removeFromLeft (gap);
     }
 
-    auto right = r.removeFromRight (narrow ? juce::jlimit (220, 252, juce::roundToInt (w * 0.23)) : juce::jlimit (252, 320, juce::roundToInt (w * 0.19)));
+    auto right = r.removeFromRight (rightW);
     r.removeFromRight (gap);
     // The loudness panel's content has a fixed height (~420 px with its
     // PROTECTION section): on tall windows the level meters take the spare

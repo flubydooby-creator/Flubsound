@@ -17,8 +17,9 @@
 //   |  apps)    +----------------------------------------+               |
 //   |           | ModuleRack (scrolling cards)           |               |
 //   +-----------+----------------------------------------+---------------+
-//   | WaveformHistory (output envelope + short-term LUFS)                |
-//   +--------------------------------------------------------------------+
+//   | WaveformHistory (output envelope + short-term   | MasterMeterPanel |
+//   | LUFS of the selected strip)                     | (the device mix) |
+//   +-------------------------------------------------+------------------+
 //
 // Simple view (docs/11 E39, the default; AppSettings::getMainView keeps the
 // last choice): the header and banners as above, then the BoostPanel in its
@@ -54,7 +55,8 @@
 // reflows (HeaderBar::kNarrowWidth) and the routing panel leaves the row; it
 // opens as a drawer over the analyser from the header's overflow menu
 // (Escape or the same item closes it). Below 700 px of height the waveform
-// history is left out. The right column narrows to 220 px.
+// history and the master meter are left out. The right column narrows to
+// 220 px.
 //
 // Comparisons (docs/11 E37): the header's A/B is loudness matched
 // (BankComparison), the rack's ears too (ListenMatch, sharing the header's
@@ -80,6 +82,7 @@
 #include "HeaderBar.h"
 #include "LevelMeters.h"
 #include "LoudnessPanel.h"
+#include "MasterMeterPanel.h"
 #include "MeterSnapshot.h"
 #include "ModuleRack.h"
 #include "NoticeBanners.h"
@@ -163,6 +166,8 @@ public:
     vis::VisualiserWindow* getVisualiserWindow() noexcept { return visualiserWindow.get(); }
     AnalyzerPanel& getAnalyzerPanel() noexcept { return analyzer; }
     LoudnessPanel& getLoudnessPanel() noexcept { return loudness; }
+    MasterMeterPanel& getMasterMeterPanel() noexcept { return masterMeter; } // docs/13 S15
+    WaveformHistory& getHistory() noexcept { return history; }
     RoutingPanel& getRoutingPanel() noexcept { return routing; }
 
     void paint (juce::Graphics& g) override;
@@ -206,6 +211,7 @@ private:
     LevelMeters levels;
     LoudnessPanel loudness;
     WaveformHistory history;
+    MasterMeterPanel masterMeter; // docs/13 S15: the device mix, under the right column in the history's row
     SimpleStatusPanel simple;
     View view = View::Advanced;
     std::unique_ptr<AbxPanel> abx;

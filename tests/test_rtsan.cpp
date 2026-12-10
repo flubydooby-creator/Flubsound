@@ -21,6 +21,7 @@
 
 #include "flub/analysis/CallbackTiming.h"
 #include "flub/analysis/Discontinuity.h"
+#include "flub/analysis/MasterMeter.h"
 #include "flub/analysis/StreamTap.h"
 #include "flub/common/Realtime.h"
 #include "flub/dsp/BackgroundTracker.h"
@@ -123,6 +124,10 @@ static_assert (std::is_same_v<decltype (&TimingHistogram::bucketFor), int (*) (u
 // The real-device soak's copy of the final device output (docs/11 E53),
 // written once per callback by the app's AudioEngineHost while a soak runs.
 static_assert (std::is_same_v<decltype (&StreamTap::write), void (StreamTap::*) (const float* const*, int, int) noexcept FLUB_NONBLOCKING>);
+// The MASTER meter (docs/13 S15): run by the app's AudioEngineHost on the
+// device buffer once per callback; its reset is requested from the GUI.
+static_assert (std::is_same_v<decltype (&MasterMeter::process), void (MasterMeter::*) (const float* const*, int, int) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&MasterMeter::requestReset), void (MasterMeter::*)() noexcept FLUB_NONBLOCKING>);
 // MixEngine's idle freeze (docs/11 E45): its switches, set between process()
 // calls on the audio thread (the freeze and wake themselves run inside
 // MixEngine::process, asserted above; tests/test_idle_freeze.cpp checks that

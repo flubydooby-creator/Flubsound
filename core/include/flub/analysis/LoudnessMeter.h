@@ -18,6 +18,13 @@
 //                memory for arbitrarily long programmes.
 //   LRA (EBU Tech 3342): short-term values with absolute gate -70 and relative
 //                gate -20 LU; LRA = P95 - P10, same histogram technique.
+//   max momentary / max short-term (docs/13 S15): the loudest 400 ms / 3 s
+//                window ending at any 10 ms hop (each 100 ms sub-block split
+//                into ten hops, the same samples), so a 400 ms burst that
+//                straddles the 100 ms grid reads within 0.06 LU (EBU Tech
+//                3341 cases 13 / 14; the 100 ms grid read up to 0.46 LU low).
+//                The live readings, the gating and LRA stay on the 100 ms
+//                grid, bit for bit as before.
 // process() only reads the block (const input), never modifies it.
 #pragma once
 
@@ -50,10 +57,20 @@ public:
     float getMaxMomentaryLufs() const noexcept;
     float getMaxShortTermLufs() const noexcept;
 
+    /** Seconds of programme since the measurement (integrated, LRA, the
+        maxima) started: prepare(), reset() or resetIntegrated(). */
+    double getMeasuredSeconds() const noexcept;
+    /** EBU Tech 3341 v3: LRA is not yet stable in its first 60 s; meters
+        show it as provisional until then (docs/13 S15). */
+    static constexpr double kProvisionalRangeSeconds = 60.0;
+    static bool isRangeProvisional (double measuredSeconds) noexcept { return ! (measuredSeconds >= kProvisionalRangeSeconds); }
+
 private:
     // ---- implementation-defined below this line ----
     static constexpr int kMomentarySubBlocks = 4;   // 400 ms
     static constexpr int kShortTermSubBlocks = 30;  // 3 s (also the ring length)
+    static constexpr int kHopsPerSubBlock = 10;     // 10 ms hops for the maxima
+    static constexpr int kMaxHops = kShortTermSubBlocks * kHopsPerSubBlock; // 3 s of hops (the hop ring)
 
     /** Gating histogram from -70 LUFS (the absolute gate) to +30 LUFS, louder
         blocks clamped into the top bin. Two levels: 0.1 LU coarse bins keep
@@ -103,12 +120,27 @@ private:
     };
 
     void completeSubBlock() noexcept;
+    void completeHop() noexcept;
     void resetMeasurement() noexcept;
+    /** subBlockPos at which hop `index` of a sub-block ends (rounded tenths). */
+    int hopBoundary (int index) const noexcept;
 
     double fs = 48000.0;
     int channels = 2;
     int subBlockLength = 0;       // samples per 100 ms sub-block (0 = not prepared)
     int subBlockPos = 0;          // samples accumulated in the current sub-block
+
+    // The maxima's 10 ms hops (docs/13 S15): every sub-block is split into
+    // hopsPerSubBlock hops (1 when a sub-block is under 10 samples).
+    int hopsPerSubBlock = kHopsPerSubBlock;
+    int hopIndex = 0;             // hop of the current sub-block
+    int hopEnd = 0;               // subBlockPos where it ends
+    std::array<double, kMaxChannels> channelHopEnergy {}; // running sum of squares, current hop
+    std::array<double, kMaxHops> hopEnergy {};            // ring of weighted hop energies
+    std::array<int, kMaxHops> hopLength {};               // ... and their lengths in samples
+    int hopRingPos = 0;
+    int measuredHops = 0;         // complete hops since the measurement (re)started, capped at the ring length
+    std::int64_t measuredSamples = 0; // samples since the measurement (re)started
 
     BiquadCoeffs stage1Coeffs, stage2Coeffs;
     std::array<BiquadState, kMaxChannels> stage1State {}, stage2State {};

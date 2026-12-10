@@ -512,7 +512,20 @@ juce::String HeaderBar::formatLatencyReadout (const LatencyInfo& info)
 {
     if (! info.valid)
         return "--";
-    return (info.estimated ? "~" : "") + juce::String (info.totalMs + info.captureBufferMs, 1) + " ms";
+    return (info.estimated ? "~" : "") + juce::String (info.readoutMs(), 1) + " ms"; // docs/13 S15: the longest path
+}
+
+juce::String HeaderBar::describeLatencyPath (const LatencyInfo::Path& path, const juce::String& stripName)
+{
+    const auto ms = [] (double v) { return juce::String (v, 1); };
+    juce::String t;
+    t << stripName << (path.source == LatencyInfo::Path::Source::AppCapture ? " from app capture: capture buffer " : " from the device input: device in ")
+      << ms (path.sourceMs) << " + engine " << ms (path.engineMs) << " + device out " << ms (path.outputMs);
+    if (path.graphMs > 0.0)
+        t << " + audio graph " << ms (path.graphMs);
+    if (path.osBufferMs > 0.0)
+        t << " + Windows' buffer ~" << ms (path.osBufferMs);
+    return t << " = " << ms (path.totalMs()) << " ms";
 }
 
 juce::String HeaderBar::describeLatency (const LatencyInfo& info, const juce::StringArray& stripNames)
@@ -521,16 +534,36 @@ juce::String HeaderBar::describeLatency (const LatencyInfo& info, const juce::St
     if (! info.valid)
         return "Latency: no audible path (no device running, or its output is held at silence)";
 
+    // docs/13 S15: one line per path into the device, each with only its own
+    // parts (a captured app never passes the device input); the readout is
+    // the longest.
+    const auto stripName = [&stripNames] (int strip)
+    { return strip >= 0 && strip < stripNames.size() ? stripNames[strip] : "Strip " + juce::String (strip + 1); };
     juce::String t;
-    t << "Latency" << (info.estimated ? " (estimated)" : "") << ": device in " << ms (info.deviceInputMs) << " + engine " << ms (info.engineMs)
-      << " + device out " << ms (info.deviceOutputMs);
-    if (info.graphQuantumMs > 0.0)
-        t << " + audio graph " << ms (info.graphQuantumMs);
-    if (info.captureBufferMs > 0.0)
-        t << " + app capture " << ms (info.captureBufferMs);
-    t << " = " << ms (info.totalMs + info.captureBufferMs);
+    t << "Latency" << (info.estimated ? " (estimated)" : "") << ", per path into the device (ms):";
+    for (int i = 0; i < info.numPaths && i < static_cast<int> (info.paths.size()); ++i)
+    {
+        const auto& path = info.paths[static_cast<size_t> (i)];
+        t << "\n" << describeLatencyPath (path, stripName (path.strip));
+    }
+    if (info.numPaths == 0)
+    {
+        const auto num = [] (double v) { return juce::String (v, 1); };
+        t << "\nNo source feeds a strip: engine " << num (info.engineMs) << " + device out " << num (info.deviceOutputMs);
+        if (info.graphQuantumMs > 0.0)
+            t << " + audio graph " << num (info.graphQuantumMs);
+        if (info.osBufferMs > 0.0)
+            t << " + Windows' buffer ~" << num (info.osBufferMs);
+        t << " = " << ms (info.readoutMs());
+    }
+    if (! info.deviceInputUsed && info.deviceInputMs > 0.0)
+        t << "\nThe device input (" << ms (info.deviceInputMs) << ") is open but feeds no strip, so it is on no path.";
     if (info.estimated)
-        t << "\nEstimated: the device figures are what the driver reports; Bluetooth codec delay and the OS mixer are not included.";
+        t << "\nEstimated: the device figures are what the driver reports"
+          << (info.osBufferMs > 0.0 ? juce::String (", Windows' shared buffer beyond them is estimated (about "
+                                                      + juce::String (LatencyInfo::kWasapiSharedBufferPeriods, 1) + " periods in all, one reported)")
+                                    : juce::String())
+          << "; wireless links, Bluetooth codecs and the app's own buffering are not included.";
 
     // A strip in a sync group is padded to the group's slowest strip (none
     // by default: MixEngine StripConfig::syncGroup).

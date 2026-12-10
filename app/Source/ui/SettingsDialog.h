@@ -24,7 +24,10 @@
 //               default; picking a size in the selector's buffer list turns
 //               it off) with the buffer and the latency the device reports,
 //               and "Measure latency..." (device only / through Flubsound /
-//               both) with its progress and result.
+//               both) with its progress and result. Last, SIGNAL PATH
+//               (SignalPathPanel.h, docs/13 S15, read only): per endpoint
+//               the OS's mix format, whether it resamples, its effects and
+//               spatial sound.
 //   Correction  the output device's headphone / speaker correction (docs/11
 //               E15): import an AutoEQ or Equalizer APO / Peace
 //               ParametricEQ.txt, switch it on / off, hold a level-fair
@@ -112,7 +115,8 @@
 
 namespace flub::app::ui
 {
-class HearingPage; // HearingPage.h (docs/11 E32 (c), E33)
+class HearingPage;      // HearingPage.h (docs/11 E32 (c), E33)
+class SignalPathPanel;  // SignalPathPanel.h (docs/13 S15)
 
 /** Access to the application's HotkeyManager (owned by FlubsoundApplication). */
 struct HotkeyHooks
@@ -230,6 +234,9 @@ public:
     juce::Rectangle<int> getAudioDeviceSelectorBounds() const;
     juce::Rectangle<int> getAudioDeviceTypeNoteBounds() const;
     juce::Rectangle<int> getAudioLatencyPanelBounds() const;
+    /** docs/13 S15: the Audio page's SIGNAL PATH panel (under LATENCY; tests). */
+    juce::Rectangle<int> getAudioSignalPathBounds() const;
+    SignalPathPanel* getAudioSignalPathPanel();
 
     /** The Audio page's feedback-loop guard text (docs/11 E51): whether the
         output is muted for a loopback pair and which pair, or that the
@@ -249,6 +256,12 @@ public:
     /** The open device's active input channels (16 without a device): the
         choices of each input-map row. */
     static int inputMapChannelCount (EngineController& controller);
+
+    /** Settings > Processing's latency lines (docs/13 S15): one per path into
+        the device, "Music (app capture) 48.0 ms = capture 20.6 + engine 5.4
+        + out 10.0 + Windows ~12.0", or the engine + output line when no
+        source feeds a strip. stripNames[i] names strip i. */
+    static juce::String describeLatencyPaths (const LatencyInfo& info, const juce::StringArray& stripNames);
 
     /** The Diagnostics page's export (docs/11 E54): writes the diagnostics
         zip for this controller, with the logs and crash reports of

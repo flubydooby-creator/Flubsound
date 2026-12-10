@@ -697,17 +697,26 @@ TEST_CASE ("App: header latency readout marks an estimate, shows -- without an a
     info.numStrips = 2;
     info.strips[0] = { 148, 1204, 1352, 3.1, 25.1, 28.2 }; // Game in Low Latency, padded to Music in Quality (one sync group)
     info.strips[1] = { 1352, 0, 1352, 28.2, 0.0, 28.2 };
-    CHECK (ui::HeaderBar::formatLatencyReadout (info) == "~40.0 ms");
+    // docs/13 S15: the readout is the longest path into the device, each path
+    // with only its own parts (before: device in + engine + device out + app
+    // capture = 40.0 ms, a path no audio takes).
+    info.deviceInputUsed = true;
+    info.numPaths = 2;
+    info.paths[0] = { LatencyInfo::Path::Source::DeviceInput, 0, 5.3, 28.2, 5.3, 0.0, 0.0 };
+    info.paths[1] = { LatencyInfo::Path::Source::AppCapture, 1, 1.2, 28.2, 5.3, 0.0, 0.0 };
+    CHECK (ui::HeaderBar::formatLatencyReadout (info) == "~38.8 ms");
     const auto tip = ui::HeaderBar::describeLatency (info, { "Game", "Music" });
-    CHECK (tip.startsWith ("Latency (estimated): device in 5.3 ms + engine 28.2 ms + device out 5.3 ms + app capture 1.2 ms = 40.0 ms"));
+    CHECK (tip.startsWith ("Latency (estimated), per path into the device (ms):\n"
+                           "Game from the device input: device in 5.3 + engine 28.2 + device out 5.3 = 38.8 ms\n"
+                           "Music from app capture: capture buffer 1.2 + engine 28.2 + device out 5.3 = 34.7 ms"));
     CHECK (tip.contains ("\nEstimated: the device figures are what the driver reports"));
     CHECK (tip.contains ("\nGame: 28.2 ms in the engine (its own 3.1 ms + 25.1 ms to stay in sync with its sync group)"));
     CHECK (tip.contains ("\nMusic: 28.2 ms in the engine"));
     CHECK (! tip.contains ("Music: 28.2 ms in the engine (")); // no padding, no breakdown
 
     info.estimated = false; // a measured path (docs/11 E42d) drops the marks
-    CHECK (ui::HeaderBar::formatLatencyReadout (info) == "40.0 ms");
-    CHECK (ui::HeaderBar::describeLatency (info, { "Game", "Music" }).startsWith ("Latency: device in"));
+    CHECK (ui::HeaderBar::formatLatencyReadout (info) == "38.8 ms");
+    CHECK (ui::HeaderBar::describeLatency (info, { "Game", "Music" }).startsWith ("Latency, per path into the device (ms):\nGame from the device input"));
 }
 
 TEST_CASE ("App: a loopback pair or device error turns the header's bottom line into a DEVICE warning, broadcast as Change::Device")

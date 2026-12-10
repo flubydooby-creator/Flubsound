@@ -4,6 +4,7 @@
 #include "HearingPage.h"
 #include "HotkeyCapture.h"
 #include "LatencyPanel.h"
+#include "SignalPathPanel.h"
 #include "ParameterBinding.h"
 #include "diagnostics/CrashHandler.h"
 #include "diagnostics/DiagnosticLog.h"
@@ -122,13 +123,14 @@ class SettingsDialog::AudioPage : public juce::Component, private juce::ComboBox
 {
 public:
     explicit AudioPage (EngineController& c)
-        : controller (c), latencyPanel (c)
+        : controller (c), latencyPanel (c), signalPathPanel (c)
     {
         // Up to 16 inputs: one 7.1 strip plus three stereo strips via JACK / PipeWire monitors.
         selector = std::make_unique<juce::AudioDeviceSelectorComponent> (controller.getDeviceManager(), 0, 16, 1, 2, false, false, true, false);
         selector->setItemHeight (26);
         addAndMakeVisible (*selector);
         addAndMakeVisible (latencyPanel); // docs/11 E42c / E42d, under the selector and its type note (R1.2)
+        addAndMakeVisible (signalPathPanel); // docs/13 S15, under LATENCY (read only)
         deviceText = describeOutputDevice (controller);
 
         // Feedback-loop guard override (docs/11 E51).
@@ -175,6 +177,7 @@ public:
     }
 
     LatencyPanel& getLatencyPanel() noexcept { return latencyPanel; }
+    SignalPathPanel& getSignalPathPanel() noexcept { return signalPathPanel; }
 
     void refresh()
     {
@@ -182,6 +185,9 @@ public:
         const int panelHeight = latencyPanel.getHeight();
         latencyPanel.refresh();
         if (latencyPanel.getHeightForWidth (getWidth()) != panelHeight)
+            placeLatencyPanel();
+        signalPathPanel.refresh();
+        if (signalPathPanel.getHeightForWidth (getWidth()) != signalPathPanel.getHeight())
             placeLatencyPanel();
 
         const auto text = describeOutputDevice (controller);
@@ -327,6 +333,7 @@ public:
     juce::Rectangle<int> getSelectorBounds() const { return selector->getBounds(); }
     juce::Rectangle<int> getNoteBounds() const { return noteArea; }
     juce::Rectangle<int> getLatencyPanelBounds() const { return latencyPanel.getBounds(); }
+    juce::Rectangle<int> getSignalPathPanelBounds() const { return signalPathPanel.getBounds(); }
 
 private:
     static constexpr int kInset = 10, kBoxPadX = 12, kBoxPadY = 8, kToggleH = 26;
@@ -369,12 +376,14 @@ private:
     {
         const int top = (noteArea.isEmpty() ? selector->getBottom() : noteArea.getBottom()) + 10;
         latencyPanel.setBounds (0, top, getWidth(), latencyPanel.getHeightForWidth (getWidth()));
+        // docs/13 S15: SIGNAL PATH last, so its endpoints coming and going move nothing above it.
+        signalPathPanel.setBounds (0, latencyPanel.getBottom() + 10, getWidth(), signalPathPanel.getHeightForWidth (getWidth()));
         fitHeight();
     }
 
     void fitHeight()
     {
-        const int h = latencyPanel.getBottom() + 12;
+        const int h = signalPathPanel.getBottom() + 12;
         if (h != getHeight())
             setSize (getWidth(), h);
     }
@@ -441,6 +450,7 @@ private:
     EngineController& controller;
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
     LatencyPanel latencyPanel;                         // docs/11 E42c / E42d
+    SignalPathPanel signalPathPanel;                   // docs/13 S15
     juce::Component::SafePointer<juce::ComboBox> bufferList; // the selector's buffer size list (hookBufferList)
     juce::String deviceText, guardText, typeNote;
     juce::TextLayout introLayout, deviceLayout, guardLayout, noteLayout;
@@ -925,12 +935,15 @@ public:
         const auto status = controller.getStatus();
         juce::String t;
         t << (status.deviceOpen ? status.deviceName + "  (" + status.deviceTypeName + ")" : juce::String ("No audio device open (offline)")) << "\n";
-        t << juce::String (li.sampleRate / 1000.0, 1) << " kHz, " << li.blockSize << " samples per block\n";
-        t << "Device in " << juce::String (li.deviceInputMs, 1) << " ms  +  engine " << juce::String (li.engineMs, 1) << " ms  +  device out "
-          << juce::String (li.deviceOutputMs, 1) << " ms";
-        if (li.captureBufferMs > 0.0)
-            t << "  +  app capture " << juce::String (li.captureBufferMs, 1) << " ms";
-        t << "  =  " << juce::String (li.totalMs + li.captureBufferMs, 1) << " ms (reported)\n";
+        t << juce::String (li.sampleRate / 1000.0, 1) << " kHz, " << li.blockSize << " samples per block";
+        if (! li.deviceInputUsed && li.deviceInputMs > 0.0)
+            t << "; the device input (" << juce::String (li.deviceInputMs, 1) << " ms) feeds no strip";
+        t << "\n";
+        // docs/13 S15: one line per path into the device, with only its own parts.
+        juce::StringArray stripNames;
+        for (int i = 0; i < controller.getNumStrips(); ++i)
+            stripNames.add (controller.getStripName (i));
+        t << describeLatencyPaths (li, stripNames) << "\n";
         t << describeCpuLine (status, controller.getOverloadState());
         // docs/11 E42d: the latest measurement this session (Settings > Audio).
         const auto& measured = controller.getLatencyMeasurement();
@@ -948,8 +961,9 @@ public:
             captures = "No per-app capture streams. Endpoint routing and device inputs do not use one.";
         if (t != latencyText || captures != captureText)
         {
-            // The capture block wraps its text; the latency block grows by the measured line.
-            const bool relayout = captures != captureText || t.contains ("\nMeasured") != latencyText.contains ("\nMeasured");
+            // The capture block wraps its text; the latency block grows by the
+            // measured line and by a path (docs/13 S15: one line each).
+            const bool relayout = captures != captureText || juce::StringArray::fromLines (t).size() != juce::StringArray::fromLines (latencyText).size();
             latencyText = t;
             captureText = captures;
             if (relayout)
@@ -976,7 +990,7 @@ public:
         g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
         g.setColour (Palette::text.withAlpha (0.85f));
         g.setFont (Theme::font (12.0f));
-        g.drawFittedText (latencyText, latencyArea.reduced (12, 8), juce::Justification::topLeft, 5, 1.0f);
+        g.drawFittedText (latencyText, latencyArea.reduced (12, 8), juce::Justification::topLeft, juce::StringArray::fromLines (latencyText).size(), 1.0f);
 
         // Per-app capture streams: DriftCompensatedFifo statistics (R1.5).
         drawSectionTitle (g, captureTitle, "Per-app capture streams");
@@ -1003,7 +1017,7 @@ public:
         contourTextArea = { contourView.getX(), contourView.getBottom() + 3, r.getWidth() - kCaptionWidth, 2 * kTextLine + 2 };
         const int formBottom = displayForm.layout (r.withTop (contourTextArea.getBottom() + 14));
         latencyTitle = { r.getX(), formBottom + 14, r.getWidth(), 22 };
-        latencyArea = { r.getX(), latencyTitle.getBottom() + 6, r.getWidth(), (latencyText.contains ("\nMeasured") ? 5 : 4) * kTextLine + 16 };
+        latencyArea = { r.getX(), latencyTitle.getBottom() + 6, r.getWidth(), juce::jmax (4, juce::StringArray::fromLines (latencyText).size()) * kTextLine + 16 };
         captureTitle = { r.getX(), latencyArea.getBottom() + 14, r.getWidth(), 22 };
         juce::AttributedString text;
         text.setWordWrap (juce::AttributedString::byWord);
@@ -2500,6 +2514,16 @@ juce::Rectangle<int> SettingsDialog::getAudioDeviceTypeNoteBounds() const
     return audioPage != nullptr ? audioPage->getNoteBounds() : juce::Rectangle<int>();
 }
 
+juce::Rectangle<int> SettingsDialog::getAudioSignalPathBounds() const
+{
+    return audioPage != nullptr ? audioPage->getSignalPathPanelBounds() : juce::Rectangle<int>();
+}
+
+SignalPathPanel* SettingsDialog::getAudioSignalPathPanel()
+{
+    return audioPage != nullptr ? &audioPage->getSignalPathPanel() : nullptr;
+}
+
 juce::Rectangle<int> SettingsDialog::getAudioLatencyPanelBounds() const
 {
     return audioPage != nullptr ? audioPage->getLatencyPanelBounds() : juce::Rectangle<int>();
@@ -2530,6 +2554,35 @@ int SettingsDialog::inputMapChannelCount (EngineController& controller)
         if (const int active = device->getActiveInputChannels().countNumberOfSetBits(); active > 0)
             return active;
     return 16;
+}
+
+juce::String SettingsDialog::describeLatencyPaths (const LatencyInfo& info, const juce::StringArray& stripNames)
+{
+    const auto num = [] (double v) { return juce::String (v, 1); };
+    const auto parts = [&num] (double engineMs, double outputMs, double graphMs, double osMs)
+    {
+        juce::String t;
+        t << "engine " << num (engineMs) << " + out " << num (outputMs);
+        if (graphMs > 0.0)
+            t << " + graph " << num (graphMs);
+        if (osMs > 0.0)
+            t << " + Windows ~" << num (osMs);
+        return t;
+    };
+    const auto tag = info.estimated ? juce::String (" (estimated)") : juce::String();
+    juce::StringArray lines;
+    for (int i = 0; i < info.numPaths && i < static_cast<int> (info.paths.size()); ++i)
+    {
+        const auto& p = info.paths[static_cast<size_t> (i)];
+        const bool capture = p.source == LatencyInfo::Path::Source::AppCapture;
+        const auto name = p.strip >= 0 && p.strip < stripNames.size() ? stripNames[p.strip] : "Strip " + juce::String (p.strip + 1);
+        lines.add (name + (capture ? " (app capture) " : " (device input) ") + num (p.totalMs()) + " ms = " + (capture ? "capture " : "in ")
+                   + num (p.sourceMs) + " + " + parts (p.engineMs, p.outputMs, p.graphMs, p.osBufferMs) + tag);
+    }
+    if (lines.isEmpty())
+        lines.add ("No source feeds a strip: " + num (info.readoutMs()) + " ms = "
+                   + parts (info.engineMs, info.deviceOutputMs, info.graphQuantumMs, info.osBufferMs) + tag);
+    return lines.joinIntoString ("\n");
 }
 
 juce::String SettingsDialog::describeInputMap (EngineController& controller)

@@ -2551,6 +2551,7 @@ void ProcessingChain::publishMeters (const AudioBlock& out, int) noexcept
     m.shortTermLufs.store (outLoudness.getShortTermLufs(), rl);
     m.integratedLufs.store (outLoudness.getIntegratedLufs(), rl);
     m.loudnessRangeLu.store (outLoudness.getLoudnessRangeLu(), rl);
+    m.loudnessSeconds.store (static_cast<float> (outLoudness.getMeasuredSeconds()), rl); // docs/13 S15
     m.correlation.store (outLevel.getCorrelation(), rl);
     m.effectiveWidth.store (spatial.getEffectiveWidth(), rl);
     // A fully bypassed slot is not processed, so its module's readings would

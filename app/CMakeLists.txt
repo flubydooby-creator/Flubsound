@@ -91,6 +91,7 @@ set(FLUB_APP_SOURCES
     Source/ui/LevelMeters.cpp
     Source/ui/LoudnessPanel.cpp
     Source/ui/MainComponent.cpp
+    Source/ui/MasterMeterPanel.cpp
     Source/ui/MeterSnapshot.cpp
     Source/ui/ModuleCard.cpp
     Source/ui/ModuleRack.cpp
@@ -106,6 +107,7 @@ set(FLUB_APP_SOURCES
     Source/ui/QuickControls.cpp
     Source/ui/RoutingPanel.cpp
     Source/ui/SettingsDialog.cpp
+    Source/ui/SignalPathPanel.cpp
     Source/ui/SimpleStatusPanel.cpp
     Source/ui/Spectrogram.cpp
     Source/ui/SpectrumAnalyzer.cpp

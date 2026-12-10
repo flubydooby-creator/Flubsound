@@ -161,12 +161,18 @@ public:
     static CpuReadout formatCpuReadout (const EngineStatus& status, const OverloadWatchdog::State& overload,
                                         const DeviceSafetyState& safety = {});
 
-    /** The top line: "--" (!valid), "~12.3 ms" (estimated) or "12.3 ms". */
+    /** The top line: "--" (!valid), "~12.3 ms" (estimated) or "12.3 ms", the
+        longest path into the device (LatencyInfo::readoutMs, docs/13 S15). */
     static juce::String formatLatencyReadout (const LatencyInfo& info);
-    /** The latency part of the tooltip: the total's parts, whether it is an
-        estimate, and one line per strip with its own latency and the padding
-        another strip's profile adds (stripNames[i] names strip i). */
+    /** The latency part of the tooltip: one line per path into the device
+        with its parts (describeLatencyPath; docs/13 S15), an open device
+        input no strip uses, whether it is an estimate, and one line per
+        strip with its own latency and the padding another strip's profile
+        adds (stripNames[i] names strip i). */
     static juce::String describeLatency (const LatencyInfo& info, const juce::StringArray& stripNames);
+    /** "Music from app capture: capture buffer 20.6 + engine 5.4 + device
+        out 10.0 + Windows' buffer ~12.0 = 48.0 ms" (docs/13 S15). */
+    static juce::String describeLatencyPath (const LatencyInfo::Path& path, const juce::String& stripName);
     /** The device warning's tooltip line; empty for Kind::None. */
     static juce::String describeDeviceSafety (const DeviceSafetyState& safety);
 

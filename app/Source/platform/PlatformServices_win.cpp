@@ -14,7 +14,8 @@
 //   avrt      AvSetMmThreadCharacteristicsW / AvSetMmThreadPriority (MMCSS)
 //   mmdevapi  ActivateAudioInterfaceAsync (MSVC: Mmdevapi.lib, MinGW: -lmmdevapi)
 //   advapi32  RegCreateKeyExW / RegSetValueExW / RegDeleteValueW (start with Windows)
-//             and OpenSCManagerW / QueryServiceStatus (docs/11 E55: anti-cheat services)
+//             and OpenSCManagerW / QueryServiceStatus (docs/11 E55: anti-cheat services),
+//             RegOpenKeyExW / RegQueryValueExW (docs/13 S15: an endpoint's effects, read only)
 // NOT needed: uuid (every IID comes from __uuidof or a local GUID constant) and
 // runtimeobject/combase (the optional WinRT entry points of the undocumented
 // routing adapter are resolved at run time from combase.dll) and powrprof
@@ -71,6 +72,15 @@
     #define FLUB_HAVE_SDK_ACTIVATION_PARAMS 1
 #else
     #define FLUB_HAVE_SDK_ACTIVATION_PARAMS 0
+#endif
+
+// docs/13 S15: ISpatialAudioClient (Windows SDK 10.0.15063+), only to read
+// whether a spatial sound format is on; without the header that reads Unknown.
+#if __has_include(<spatialaudioclient.h>)
+    #include <spatialaudioclient.h>
+    #define FLUB_HAVE_SPATIAL_AUDIO_CLIENT 1
+#else
+    #define FLUB_HAVE_SPATIAL_AUDIO_CLIENT 0
 #endif
 
 #include <algorithm>
@@ -2350,6 +2360,329 @@ EndpointVolume AudioEndpoints::queryOutputVolume (const std::string& deviceName)
     result.volumeDb = std::isfinite (db) ? std::max (db, EndpointVolume::kSilentDb) : EndpointVolume::kSilentDb;
     result.muted = SUCCEEDED (volume->GetMute (&mute)) && mute != FALSE;
     return result;
+}
+
+// =============================================================================
+// AudioEndpoints: signal path (docs/13 S15). Read only: property store reads
+// with STGM_READ, IAudioClient::GetMixFormat without Initialize (no stream),
+// ISpatialAudioClient::GetMaxDynamicObjectCount (no stream) and registry
+// reads with KEY_QUERY_VALUE. Nothing is written or changed.
+// =============================================================================
+namespace
+{
+// PKEY_AudioEngine_DeviceFormat (mmdeviceapi.h): the device format behind the
+// mix (Sound control panel > Advanced > Default Format), a WAVEFORMATEX blob.
+const PROPERTYKEY kAudioEngineDeviceFormatKey = { { 0xf19f064d, 0x082c, 0x4e27, { 0xbc, 0x73, 0x68, 0x82, 0xa1, 0xbb, 0x8e, 0x4c } }, 0 };
+// PKEY_AudioEndpoint_Disable_SysFx (mmdeviceapi.h): 1 = "Audio enhancements: Off".
+const PROPERTYKEY kDisableSysFxKey = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 5 };
+// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT (ksmedia.h), defined locally.
+const GUID kSubtypeIeeeFloat = { 0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
+
+struct ParsedWaveFormat
+{
+    bool ok = false;
+    double rate = 0.0;
+    int channels = 0, bits = 0, validBits = 0;
+    bool isFloat = false;
+};
+
+ParsedWaveFormat parseWaveFormat (const void* data, size_t size)
+{
+    ParsedWaveFormat f;
+    if (data == nullptr || size < 16) // PCMWAVEFORMAT: the fields read below
+        return f;
+    WAVEFORMATEX wf {};
+    std::memcpy (&wf, data, std::min (size, sizeof (WAVEFORMATEX)));
+    f.rate = static_cast<double> (wf.nSamplesPerSec);
+    f.channels = static_cast<int> (wf.nChannels);
+    f.bits = static_cast<int> (wf.wBitsPerSample);
+    f.validBits = f.bits;
+    f.isFloat = wf.wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+    if (wf.wFormatTag == WAVE_FORMAT_EXTENSIBLE && size >= sizeof (WAVEFORMATEXTENSIBLE))
+    {
+        WAVEFORMATEXTENSIBLE ext {};
+        std::memcpy (&ext, data, sizeof (ext));
+        if (ext.Samples.wValidBitsPerSample > 0)
+            f.validBits = static_cast<int> (ext.Samples.wValidBitsPerSample);
+        f.isFloat = IsEqualGUID (ext.SubFormat, kSubtypeIeeeFloat) != FALSE;
+    }
+    f.ok = f.rate > 0.0 && f.channels > 0;
+    return f;
+}
+
+/** The endpoint's FxProperties key (where Windows keeps its effects (APOs)
+    and PKEY_AudioEndpoint_Disable_SysFx; the endpoint property store does
+    not expose them): HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\
+    MMDevices\Audio\<Render | Capture>\{guid}\FxProperties, {guid} being the
+    part of the endpoint id after "}.". storeDisabled is
+    PKEY_AudioEndpoint_Disable_SysFx as the endpoint property store gives it
+    (the documented way), -1 when the store has no value. */
+void readEndpointEffects (const std::wstring& endpointIdText, bool capture, int storeDisabled, EndpointSignalPath& path)
+{
+    const auto dot = endpointIdText.find (L"}.{");
+    if (dot == std::wstring::npos)
+        return;
+    const std::wstring keyPath = std::wstring (L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\")
+                                 + (capture ? L"Capture\\" : L"Render\\") + endpointIdText.substr (dot + 2) + L"\\FxProperties";
+    HKEY key = nullptr;
+    const LSTATUS opened = RegOpenKeyExW (HKEY_LOCAL_MACHINE, keyPath.c_str(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
+    if (opened == ERROR_FILE_NOT_FOUND)
+    {
+        path.effects = EndpointSignalPath::Effects::None;
+        return;
+    }
+    if (opened != ERROR_SUCCESS)
+        return;
+
+    const auto readString = [key] (const wchar_t* name)
+    {
+        DWORD type = 0, bytes = 0;
+        if (RegQueryValueExW (key, name, nullptr, &type, nullptr, &bytes) != ERROR_SUCCESS || (type != REG_SZ && type != REG_MULTI_SZ)
+            || bytes < sizeof (wchar_t) || bytes > 4096)
+            return std::wstring();
+        std::wstring text (bytes / sizeof (wchar_t) + 1, L'\0');
+        if (RegQueryValueExW (key, name, nullptr, &type, reinterpret_cast<BYTE*> (text.data()), &bytes) != ERROR_SUCCESS)
+            return std::wstring();
+        text.resize (wcsnlen (text.c_str(), text.size())); // the first string of a REG_MULTI_SZ
+        return text;
+    };
+
+    // PKEY_FX_PreMix / PostMix / Stream / Mode / EndpointEffectClsid (1, 2, 5,
+    // 6, 7) and the composite Stream / Mode / Endpoint lists (13, 14, 15).
+    static const wchar_t* const kEffectClsidValues[] = {
+        L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},1",  L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2",
+        L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5",  L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6",
+        L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7",  L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13",
+        L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},14", L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15",
+    };
+    std::wstring clsids;
+    for (const auto* name : kEffectClsidValues)
+    {
+        const auto clsid = readString (name);
+        if (clsid.size() < 3 || clsid == L"{00000000-0000-0000-0000-000000000000}" || clsids.find (clsid) != std::wstring::npos)
+            continue;
+        clsids += (clsids.empty() ? L"" : L", ") + clsid;
+    }
+
+    // PKEY_AudioEndpoint_Disable_SysFx: 1 = "Audio enhancements: Off". The
+    // property store's value when it has one; else the FxProperties value, a
+    // REG_DWORD or a serialised PROPVARIANT (REG_BINARY: vt, 1, value) as
+    // Windows stores the other non-string FX properties.
+    DWORD disabled = storeDisabled > 0 ? 1u : 0u;
+    if (storeDisabled < 0)
+    {
+        DWORD type = 0;
+        BYTE raw[16] = {};
+        DWORD bytes = sizeof (raw);
+        if (RegQueryValueExW (key, L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5", nullptr, &type, raw, &bytes) == ERROR_SUCCESS)
+        {
+            if (type == REG_DWORD && bytes >= sizeof (DWORD))
+                std::memcpy (&disabled, raw, sizeof (DWORD));
+            else if (type == REG_BINARY && bytes >= 12 && raw[0] == VT_UI4)
+                std::memcpy (&disabled, raw + 8, sizeof (DWORD));
+        }
+    }
+
+    path.effectsName = toUtf8 (readString (L"{b725f130-47ef-101a-a5f1-02608c9eebac},10")); // PKEY_ItemNameDisplay
+    if (path.effectsName.empty())
+        path.effectsName = toUtf8 (clsids);
+    path.effects = clsids.empty()   ? EndpointSignalPath::Effects::None
+                   : disabled != 0  ? EndpointSignalPath::Effects::Off
+                                    : EndpointSignalPath::Effects::Allowed;
+    if (clsids.empty())
+        path.effectsName.clear();
+    RegCloseKey (key);
+}
+
+EndpointSignalPath readSignalPath (IMMDevice* device)
+{
+    EndpointSignalPath path;
+    if (device == nullptr)
+    {
+        path.error = "no endpoint";
+        return path;
+    }
+    const auto idText = endpointId (device);
+    path.id = toUtf8 (idText);
+    path.name = toUtf8 (endpointFriendlyName (device));
+    ComPtr<IMMEndpoint> endpoint;
+    EDataFlow flow = eRender;
+    if (SUCCEEDED (device->QueryInterface (__uuidof (IMMEndpoint), endpoint.putVoid())))
+        endpoint->GetDataFlow (&flow);
+    path.capture = flow == eCapture;
+
+    // The device format behind the mix, and whether the effects are switched off.
+    int storeDisabled = -1;
+    ComPtr<IPropertyStore> store;
+    if (SUCCEEDED (device->OpenPropertyStore (STGM_READ, store.put())))
+    {
+        PROPVARIANT sysFx;
+        PropVariantInit (&sysFx);
+        if (SUCCEEDED (store->GetValue (kDisableSysFxKey, &sysFx)) && sysFx.vt == VT_UI4)
+            storeDisabled = sysFx.ulVal != 0 ? 1 : 0;
+        PropVariantClear (&sysFx);
+
+        PROPVARIANT value;
+        PropVariantInit (&value);
+        if (SUCCEEDED (store->GetValue (kAudioEngineDeviceFormatKey, &value)) && value.vt == VT_BLOB)
+        {
+            const auto f = parseWaveFormat (value.blob.pBlobData, value.blob.cbSize);
+            if (f.ok)
+            {
+                path.deviceRate = f.rate;
+                path.deviceChannels = f.channels;
+                path.deviceBits = f.bits;
+                path.deviceValidBits = f.validBits;
+                path.deviceFloat = f.isFloat;
+            }
+        }
+        PropVariantClear (&value);
+    }
+
+    // The shared-mode mix format (an inactive client: no stream is opened).
+    ComPtr<IAudioClient> client;
+    HRESULT hr = device->Activate (__uuidof (IAudioClient), CLSCTX_ALL, nullptr, client.putVoid());
+    WAVEFORMATEX* mix = nullptr;
+    if (SUCCEEDED (hr))
+        hr = client->GetMixFormat (&mix);
+    if (SUCCEEDED (hr) && mix != nullptr)
+    {
+        const auto f = parseWaveFormat (mix, sizeof (WAVEFORMATEX) + mix->cbSize);
+        CoTaskMemFree (mix);
+        if (f.ok)
+        {
+            path.mixRate = f.rate;
+            path.mixChannels = f.channels;
+            path.mixBits = f.validBits;
+            path.mixFloat = f.isFloat;
+        }
+    }
+    else
+        path.error = "cannot read the mix format: " + hresultToString (hr);
+
+    readEndpointEffects (idText, path.capture, storeDisabled, path);
+
+#if FLUB_HAVE_SPATIAL_AUDIO_CLIENT
+    // A spatial sound format (Windows Sonic, Dolby Atmos, DTS) offers dynamic
+    // objects; with none on the count is 0 (owner's PC, 2026-12-09: 0 on all
+    // five outputs, spatial sound off).
+    if (! path.capture)
+    {
+        ComPtr<ISpatialAudioClient> spatial;
+        UINT32 objects = 0;
+        if (SUCCEEDED (device->Activate (__uuidof (ISpatialAudioClient), CLSCTX_INPROC_SERVER, nullptr, spatial.putVoid()))
+            && SUCCEEDED (spatial->GetMaxDynamicObjectCount (&objects)))
+            path.spatial = objects > 0 ? EndpointSignalPath::Spatial::On : EndpointSignalPath::Spatial::Off;
+    }
+#endif
+    path.known = path.mixRate > 0.0;
+    return path;
+}
+
+/** The active endpoints of one direction as JUCE's WASAPI types list them:
+    the default (eMultimedia) first, then the OS's order; duplicate names are
+    told apart by AppAudioRouter::matchOutputDeviceName (" (2)", ...). */
+ComPtr<IMMDevice> findEndpointByDeviceName (IMMDeviceEnumerator* enumerator, const std::string& deviceName, EDataFlow flow)
+{
+    ComPtr<IMMDeviceCollection> devices;
+    UINT count = 0;
+    if (FAILED (enumerator->EnumAudioEndpoints (flow, DEVICE_STATE_ACTIVE, devices.put())) || FAILED (devices->GetCount (&count)))
+        return {};
+    std::wstring defaultId;
+    {
+        ComPtr<IMMDevice> device;
+        if (SUCCEEDED (enumerator->GetDefaultAudioEndpoint (flow, eMultimedia, device.put())))
+            defaultId = endpointId (device.get());
+    }
+    std::vector<AppAudioRouter::OutputEndpoint> list;
+    for (UINT i = 0; i < count; ++i)
+    {
+        ComPtr<IMMDevice> device;
+        if (FAILED (devices->Item (i, device.put())))
+            continue;
+        const auto id = endpointId (device.get());
+        AppAudioRouter::OutputEndpoint entry { toUtf8 (id), toUtf8 (endpointFriendlyName (device.get())) };
+        if (! defaultId.empty() && id == defaultId)
+            list.insert (list.begin(), entry);
+        else
+            list.push_back (entry);
+    }
+    const auto id = AppAudioRouter::matchOutputDeviceName (list, deviceName);
+    ComPtr<IMMDevice> found;
+    if (! id.empty())
+        enumerator->GetDevice (toWide (id).c_str(), found.put());
+    return found;
+}
+} // namespace
+
+bool AudioEndpoints::canReadSignalPath() { return true; }
+
+EndpointSignalPath AudioEndpoints::querySignalPath (const std::string& deviceName, bool capture)
+{
+    EndpointSignalPath path;
+    path.name = deviceName;
+    path.capture = capture;
+    const ScopedComInit com;
+    if (! com.isUsable())
+    {
+        path.error = "COM is not usable on this thread: " + hresultToString (com.status());
+        return path;
+    }
+    auto enumerator = createDeviceEnumerator (path.error);
+    if (! enumerator)
+        return path;
+    auto device = findEndpointByDeviceName (enumerator.get(), deviceName, capture ? eCapture : eRender);
+    if (! device)
+    {
+        path.error = "not a Windows audio endpoint";
+        return path;
+    }
+    return readSignalPath (device.get());
+}
+
+EndpointSignalPath AudioEndpoints::querySignalPathById (const std::string& endpointIdText)
+{
+    EndpointSignalPath path;
+    path.id = endpointIdText;
+    const ScopedComInit com;
+    if (! com.isUsable())
+    {
+        path.error = "COM is not usable on this thread: " + hresultToString (com.status());
+        return path;
+    }
+    auto enumerator = createDeviceEnumerator (path.error);
+    if (! enumerator)
+        return path;
+    ComPtr<IMMDevice> device;
+    const auto wide = toWide (endpointIdText);
+    if (wide.empty() || FAILED (enumerator->GetDevice (wide.c_str(), device.put())) || ! device)
+    {
+        path.error = "endpoint not found";
+        return path;
+    }
+    return readSignalPath (device.get());
+}
+
+std::vector<EndpointSignalPath> AudioEndpoints::querySignalPaths (bool capture)
+{
+    std::vector<EndpointSignalPath> paths;
+    const ScopedComInit com;
+    std::string error;
+    if (! com.isUsable())
+        return paths;
+    auto enumerator = createDeviceEnumerator (error);
+    ComPtr<IMMDeviceCollection> devices;
+    UINT count = 0;
+    if (! enumerator || FAILED (enumerator->EnumAudioEndpoints (capture ? eCapture : eRender, DEVICE_STATE_ACTIVE, devices.put()))
+        || FAILED (devices->GetCount (&count)))
+        return paths;
+    for (UINT i = 0; i < count; ++i)
+    {
+        ComPtr<IMMDevice> device;
+        if (SUCCEEDED (devices->Item (i, device.put())))
+            paths.push_back (readSignalPath (device.get()));
+    }
+    return paths;
 }
 
 bool SystemTuning::disablePowerThrottling()

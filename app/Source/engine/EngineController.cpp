@@ -1942,7 +1942,10 @@ std::vector<EngineController::CaptureStream> EngineController::getCaptureStreams
         stream.stripName = getStripName (info.strip);
         for (const auto& app : routing->getApps())
             if (app.captureId == info.id && app.processId == info.processId)
+            {
                 stream.appName = app.displayName.isNotEmpty() ? app.displayName : app.executable;
+                stream.endpointId = app.endpointId;
+            }
         streams.push_back (stream);
     }
     return streams;

@@ -485,6 +485,7 @@ public:
     {
         AudioEngineHost::CaptureInfo info;
         juce::String appName, stripName;
+        juce::String endpointId; // docs/13 S15: the output endpoint the app plays to (its session's), empty when unknown
     };
     std::vector<CaptureStream> getCaptureStreams() const;
 

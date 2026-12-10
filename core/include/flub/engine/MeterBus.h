@@ -29,6 +29,9 @@ struct MeterBus
     // Loudness (LUFS / LU)
     std::atomic<float> inShortTermLufs { -160.0f };
     std::atomic<float> momentaryLufs { -160.0f }, shortTermLufs { -160.0f }, integratedLufs { -160.0f }, loudnessRangeLu { 0.0f };
+    // Seconds since the integrated / LRA measurement started (docs/13 S15:
+    // LRA is provisional for the first 60 s; LoudnessMeter::getMeasuredSeconds).
+    std::atomic<float> loudnessSeconds { 0.0f };
 
     // Stereo
     std::atomic<float> correlation { 1.0f }, effectiveWidth { 1.0f };

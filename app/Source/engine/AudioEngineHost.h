@@ -199,6 +199,17 @@
 //   return and says whether it did; when it did not (a stalled callback),
 //   close the device before destroying the source or the tap.
 //
+// MASTER METER (docs/13 S15; flub/analysis/MasterMeter.h)
+//   Every callback runs the master meter on the device buffer as the
+//   callback hands it over (the same point as the output tap: after the
+//   engine - strip gains with their comparison trims, the device correction,
+//   the master limiter, the hearing guard's cap - the loopback guard, the
+//   output trim and a latency probe; silence included). It is prepared at
+//   each device start (audioDeviceAboutToStart, before the device's first
+//   callback); a restart at the same rate keeps the measurement, a new rate
+//   starts one. renderOffline() meters only when the caller hands in output
+//   buffers (tests), so offline renders cost nothing extra.
+//
 // DEVICE BUFFER SIZE (docs/11 E42c; BufferPolicy.h)
 //   While "Automatic buffer size" is on (setAutomaticBufferSize, default on)
 //   the host asks the device for the latency profile's size
@@ -248,6 +259,7 @@
 #include "DriftCompensatedFifo.h"
 #include "LatencyMeasurement.h"
 #include "flub/analysis/CallbackTiming.h"
+#include "flub/analysis/MasterMeter.h"
 #include "flub/analysis/StreamTap.h"
 #include "flub/dsp/ActiveChannelDetector.h"
 #include "flub/dsp/Bs775Fold.h"
@@ -285,8 +297,9 @@ struct LatencyInfo
         rendering) or the loopback guard holds the output at silence: the
         numbers below describe no audible path, so show "--". */
     bool valid = false;
-    /** Always true today: device latencies are what the driver reports, and
-        Bluetooth codec delay and the OS mixer are not included. Nothing is
+    /** Always true today: device latencies are what the driver reports,
+        Windows' shared buffer beyond them is estimated (osBufferMs), and
+        wireless links and Bluetooth codec delay are not included. Nothing is
         measured end to end yet (docs/11 E42d). Label totals "estimated". */
     bool estimated = true;
 
@@ -299,6 +312,54 @@ struct LatencyInfo
     double totalMs = 0.0;         // device input + device output + engine + graph quantum
     int numStrips = 0;
     std::array<Strip, flub::MixEngine::kMaxStrips> strips {};
+
+    /** docs/13 S15: one path from a source through a strip to the device,
+        with its parts. A per-app capture path has no device input in it
+        (the capture never passes through it); a device-input path has no
+        capture buffer. */
+    struct Path
+    {
+        enum class Source : uint8_t
+        {
+            DeviceInput, // the device input feeds the strip (a virtual cable, a loopback or microphone input)
+            AppCapture   // per-app capture feeds the strip (its FIFO + resampler; the largest when several)
+        };
+        Source source = Source::DeviceInput;
+        int strip = -1;
+        double sourceMs = 0.0;   // device input (reported) or capture buffer (FIFO target + resampler delay)
+        double engineMs = 0.0;   // the strip's output latency in the engine (Strip::outputMs)
+        double outputMs = 0.0;   // device output (reported)
+        double graphMs = 0.0;    // the audio graph's quantum, when known (graphQuantumMs)
+        double osBufferMs = 0.0; // the OS's own output buffering the driver does not report (osBufferMs)
+        double totalMs() const noexcept { return sourceMs + engineMs + outputMs + graphMs + osBufferMs; }
+    };
+    std::array<Path, 2 * flub::MixEngine::kMaxStrips> paths {};
+    int numPaths = 0; // device-input paths (strip order), then capture paths (strip order)
+    /** A strip reads the device input (the host's device input map). When
+        none does, an open device input (e.g. a headset microphone) is on no
+        path, and deviceInputMs is left out of every figure but totalMs. */
+    bool deviceInputUsed = false;
+    /** docs/13 S15: what Windows' shared-mode output buffer holds beyond the
+        one period the driver reports, (kWasapiSharedBufferPeriods - 1)
+        periods, for the shared "Windows Audio" types; 0 for every other
+        type (exclusive mode, ASIO, CoreAudio, ALSA, JACK, PipeWire report
+        their own buffer). An estimate (osBufferEstimated). */
+    double osBufferMs = 0.0;
+    bool osBufferEstimated = false;
+    /** WASAPI's shared buffer in periods: 1056 frames for a 480-frame period
+        on the owner's endpoints (read-only query, docs/11 E42 Status
+        2026-10-07; docs/01 section 5). */
+    static constexpr double kWasapiSharedBufferPeriods = 2.2;
+    /** osBufferMs for a device of type `deviceType` with this period:
+        (kWasapiSharedBufferPeriods - 1) periods for "Windows Audio" and
+        "Windows Audio (Low Latency Mode)", else 0. */
+    static double estimateOsBufferMs (const juce::String& deviceType, int blockSize, double sampleRate) noexcept;
+
+    /** The longest path, or nullptr when no source feeds a strip. */
+    const Path* longestPath() const noexcept;
+    /** What the header shows: the longest path's total or, with no path,
+        the engine + device output + graph quantum + OS buffer. */
+    double readoutMs() const noexcept;
 };
 
 /** What a device-error banner shows (docs/11 E51). Message thread. */
@@ -674,6 +735,11 @@ public:
         into the old tap). */
     bool setOutputTap (flub::StreamTap* tap);
 
+    /** The MASTER meter (see MASTER METER): read() and requestReset() from
+        any thread. */
+    const flub::MasterMeter& getMasterMeter() const noexcept { return masterMeter; }
+    void resetMasterMeter() noexcept { masterMeter.requestReset(); }
+
     /** Device starts (audioDeviceAboutToStart) and device errors
         (audioDeviceError) since the host was created. Any thread. */
     uint32_t getDeviceStartCount() const noexcept { return deviceStarts.load (std::memory_order_acquire); }
@@ -837,8 +903,8 @@ public:
     // Telemetry (message thread)
     // =========================================================================
     LatencyInfo getLatencyInfo() const;
-    /** "12.3 ms" style total (device + engine + quantum + app capture) with
-        "est." when estimated, or "--" when !valid. */
+    /** "12.3 ms" style total of the longest path (LatencyInfo::readoutMs,
+        docs/13 S15) with "est." when estimated, or "--" when !valid. */
     static juce::String formatTotalLatency (const LatencyInfo& info);
     /** A known audio-graph quantum that sits above the device and is not in
         the device's reported latency (e.g. the PipeWire quantum when JUCE
@@ -1174,6 +1240,7 @@ private:
     uint32_t pinViolations = 0;
     std::atomic<StripSignalSource*> deviceSignalSource { nullptr };
     std::atomic<flub::StreamTap*> outputTap { nullptr };
+    flub::MasterMeter masterMeter; // MASTER METER: process() on the audio thread, prepare() before a device's first callback
     std::atomic<uint32_t> deviceStarts { 0 }, deviceErrors { 0 };
     void enforceOutputPin();
 

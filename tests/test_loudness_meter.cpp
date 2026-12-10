@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <utility>
@@ -267,6 +269,99 @@ TEST_CASE ("LoudnessMeter: EBU Tech 3341 case 6 (5.1: L/R -28, C -24, Ls/Rs -30 
                                               dbfs (-30.0), dbfs (-30.0), 0.0f, 0.0f };
     src.feedGains (m, g, 20.0);
     CHECK_NEAR (m.getIntegratedLufs(), -23.0, 0.1);
+}
+
+//==============================================================================
+// EBU Tech 3341 cases 10, 11, 13 and 14 (docs/13 S15): the maximum short-term
+// / momentary loudness of one 3 s / 400 ms burst must read its level within
+// 0.1 LU wherever the burst starts against the meter's grid. Each burst gets
+// a fresh meter: 1 s of silence plus the offset, the burst, 1 s of silence.
+namespace
+{
+struct BurstMaxima
+{
+    float maxM, maxS;
+};
+
+BurstMaxima measureBurst (double fs, double levelDb, double burstSeconds, double offsetSeconds)
+{
+    LoudnessMeter m;
+    m.prepare (fs, 2);
+    ToneSource src (fs, 2, 333); // a block size off every grid
+    const std::array<float, kMaxChannels> silence {};
+    src.feedGains (m, silence, 1.0 + offsetSeconds);
+    src.feed (m, levelDb, burstSeconds);
+    src.feedGains (m, silence, 1.0);
+    return { m.getMaxMomentaryLufs(), m.getMaxShortTermLufs() };
+}
+
+// Start offsets (ms) against the 100 ms grid, including the worst ones of
+// the old grid (40 - 60 ms) and offsets that are off the 10 ms grid too.
+constexpr double kBurstOffsetsMs[] = { 0.0, 5.0, 13.0, 20.0, 27.0, 40.0, 45.0, 50.0, 55.0, 60.0, 73.0, 80.0, 99.0 };
+} // namespace
+
+TEST_CASE ("LoudnessMeter: EBU Tech 3341 case 13 - max momentary of a 400 ms -23 dBFS burst at any start offset")
+{
+    // Before docs/13 S15 (100 ms grid, 48 kHz): -23.57 LUFS at 50 ms, -23.45 at
+    // 40 and 60 ms, -23.22 at 20 ms; every offset from 10 to 90 ms failed.
+    float worst = 0.0f;
+    for (const double fs : { 44100.0, 48000.0 })
+        for (const double offsetMs : kBurstOffsetsMs)
+        {
+            const auto r = measureBurst (fs, -23.0, 0.4, offsetMs * 0.001);
+            CHECK_NEAR (r.maxM, -23.0, 0.1);
+            worst = std::max (worst, std::abs (r.maxM + 23.0f));
+        }
+    std::printf ("    Tech 3341 case 13: worst max momentary error %.3f LU\n", static_cast<double> (worst));
+}
+
+TEST_CASE ("LoudnessMeter: EBU Tech 3341 case 14 - max momentary of 400 ms bursts at -38 .. -19 dBFS")
+{
+    for (int k = 0; k < 20; ++k)
+    {
+        const double level = -38.0 + k;
+        const double offset = kBurstOffsetsMs[static_cast<size_t> (k) % std::size (kBurstOffsetsMs)] * 0.001;
+        CHECK_NEAR (measureBurst (kFs, level, 0.4, offset).maxM, level, 0.1);
+    }
+}
+
+TEST_CASE ("LoudnessMeter: EBU Tech 3341 case 10 - max short-term of a 3 s -23 dBFS burst at any start offset")
+{
+    for (const double offsetMs : kBurstOffsetsMs)
+        CHECK_NEAR (measureBurst (kFs, -23.0, 3.0, offsetMs * 0.001).maxS, -23.0, 0.1);
+}
+
+TEST_CASE ("LoudnessMeter: EBU Tech 3341 case 11 - max short-term of 3 s bursts at -38 .. -19 dBFS")
+{
+    for (int k = 0; k < 20; ++k)
+    {
+        const double level = -38.0 + k;
+        const double offset = kBurstOffsetsMs[static_cast<size_t> (k) % std::size (kBurstOffsetsMs)] * 0.001;
+        CHECK_NEAR (measureBurst (kFs, level, 3.0, offset).maxS, level, 0.1);
+    }
+}
+
+TEST_CASE ("LoudnessMeter: measured seconds since the measurement started, and the provisional LRA (first 60 s)")
+{
+    LoudnessMeter m;
+    m.prepare (kFs, 2);
+    ToneSource src (kFs, 2, 480);
+    CHECK (m.getMeasuredSeconds() == 0.0);
+    CHECK (LoudnessMeter::isRangeProvisional (m.getMeasuredSeconds()));
+    src.feed (m, -20.0, 10.0);
+    CHECK_NEAR (m.getMeasuredSeconds(), 10.0, 1e-9);
+
+    m.resetIntegrated(); // a new measurement: the clock restarts with it
+    CHECK (m.getMeasuredSeconds() == 0.0);
+    src.feed (m, -20.0, 59.99);
+    CHECK (LoudnessMeter::isRangeProvisional (m.getMeasuredSeconds()));
+    src.feed (m, -20.0, 0.01);
+    CHECK_NEAR (m.getMeasuredSeconds(), 60.0, 1e-9);
+    CHECK (! LoudnessMeter::isRangeProvisional (m.getMeasuredSeconds()));
+    CHECK (LoudnessMeter::isRangeProvisional (std::numeric_limits<double>::quiet_NaN()));
+
+    m.reset();
+    CHECK (m.getMeasuredSeconds() == 0.0);
 }
 
 //==============================================================================
@@ -785,20 +880,35 @@ ReferenceResult referenceLoudness (const Planar& x, double fs)
     const int n = x.numSamples();
     const int len = static_cast<int> (std::lround (0.1 * fs));
 
-    std::vector<double> sub;
+    // docs/13 S15: the maxima are taken every 10 ms - each sub-block split
+    // into ten hops at its rounded tenths (every rate here has len >= 10).
+    const auto hopEnd = [len] (int k) { return k >= 9 ? len : static_cast<int> ((static_cast<long long> (k + 1) * len * 2 + 10) / 20); };
+
+    std::vector<double> sub, hop;
+    std::vector<int> hopLen;
     std::vector<BiquadState> s1 (static_cast<size_t> (nch)), s2 (static_cast<size_t> (nch));
-    std::vector<double> acc (static_cast<size_t> (nch), 0.0);
+    std::vector<double> acc (static_cast<size_t> (nch), 0.0), hopAcc (static_cast<size_t> (nch), 0.0);
+    int posInSub = 0, hopIndex = 0;
     for (int i = 0; i < n; ++i)
     {
         for (size_t c = 0; c < static_cast<size_t> (nch); ++c)
         {
             const double y = biquadTick (c2, s2[c], biquadTick (c1, s1[c], static_cast<double> (x.ch[c][static_cast<size_t> (i)])));
             acc[c] += y * y;
+            hopAcc[c] += y * y;
+        }
+        if (++posInSub == hopEnd (hopIndex))
+        {
+            hop.push_back (std::accumulate (hopAcc.begin(), hopAcc.end(), 0.0));
+            hopLen.push_back (hopEnd (hopIndex) - (hopIndex > 0 ? hopEnd (hopIndex - 1) : 0));
+            std::fill (hopAcc.begin(), hopAcc.end(), 0.0);
+            hopIndex = (hopIndex + 1) % 10;
         }
         if ((i + 1) % len == 0)
         {
             sub.push_back (std::accumulate (acc.begin(), acc.end(), 0.0));
             std::fill (acc.begin(), acc.end(), 0.0);
+            posInSub = 0;
         }
     }
 
@@ -844,8 +954,25 @@ ReferenceResult referenceLoudness (const Planar& x, double fs)
     std::sort (gl.begin(), gl.end());
     const double last = static_cast<double> (gl.size() - 1);
     r.lra = lufs (gl[static_cast<size_t> (std::llround (last * 0.95))]) - lufs (gl[static_cast<size_t> (std::llround (last * 0.10))]);
-    r.maxM = lufs (*std::max_element (blocks.begin(), blocks.end()));
-    r.maxS = lufs (*std::max_element (shortTerm.begin(), shortTerm.end()));
+    // Maxima: every 400 ms / 3 s window that ends on a 10 ms hop.
+    const auto hopMax = [&] (int count)
+    {
+        double best = 0.0;
+        for (size_t j = static_cast<size_t> (count - 1); j < hop.size(); ++j)
+        {
+            double e = 0.0;
+            long long samples = 0;
+            for (int k = count - 1; k >= 0; --k)
+            {
+                e += hop[j - static_cast<size_t> (k)];
+                samples += hopLen[j - static_cast<size_t> (k)];
+            }
+            best = std::max (best, e / static_cast<double> (samples));
+        }
+        return best;
+    };
+    r.maxM = lufs (hopMax (40));
+    r.maxS = lufs (hopMax (300));
     r.m = lufs (blocks.back());
     r.s = lufs (shortTerm.back());
     return r;
