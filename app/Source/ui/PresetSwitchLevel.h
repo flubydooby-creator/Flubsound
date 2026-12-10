@@ -100,6 +100,10 @@ public:
     static constexpr int kMinLiveReadings = 10;
     /** ...and the refinement ends (the change is frozen) once it has this many. */
     static constexpr int kRefineReadings = 30;
+    /** So the meters refine a switch from about this long after it (its first readings come at kLiveSettleSeconds)... */
+    static constexpr double kRefineFromSeconds = kLiveSettleSeconds + (kMinLiveReadings - 1) / static_cast<double> (kPollHz);
+    /** ...until about this long after it. */
+    static constexpr double kRefineUntilSeconds = kLiveSettleSeconds + (kRefineReadings - 1) / static_cast<double> (kPollHz);
     static constexpr size_t kRememberedSounds = 16; // per strip
     /** The programme a switch is rendered on: the strip's last seconds of input. */
     static constexpr double kSnapshotSeconds = PresetLoudnessEstimator::kProgrammeSeconds;

@@ -726,28 +726,46 @@ TEST_CASE ("App UI: a preset switch's match holds through edits and ends with Pl
     CHECK (rig.trim() == 0.0f);
 }
 
-TEST_CASE ("App UI: quick preset steps keep the level heard before them; an A/B switch and a layout change end the match (S02)")
+namespace
 {
-    Rig rig ("Flubsound Signature", -24.0f, true, nullptr, true);
-    rig.render (3.2);
-    rig.load ("Club Loud");
-    REQUIRE (rig.waitForProgramme());
-    const float clubTrim = rig.trim();
-    CHECK (clubTrim < -5.0f);
+/** Signature, then Club Loud matched to it (-24 LUFS, matching on). */
+struct MatchedClubLoud
+{
+    Rig rig { "Flubsound Signature", -24.0f, true, nullptr, true };
+    float clubTrim = 0.0f;
+    MatchedClubLoud()
+    {
+        rig.render (3.2);
+        rig.load ("Club Loud");
+        REQUIRE (rig.waitForProgramme());
+        clubTrim = rig.trim();
+        CHECK (clubTrim < -5.0f);
+    }
+};
+} // namespace
 
+TEST_CASE ("App UI: quick preset steps keep the level heard before them; an A/B switch and a layout change end the match (S02) - quick steps")
+{
+    MatchedClubLoud m;
+    auto& rig = m.rig;
     // Two steps faster than a render: measured from Club Loud as heard (matched to Signature).
     rig.load ("Late Night Low Volume");
     rig.load ("Podcast & Voice");
     CHECK (rig.reading().fromName == "Club Loud");
     REQUIRE (rig.waitForProgramme());
     const auto r = rig.reading();
-    CHECK (r.previousTrimDb == clubTrim);
-    CHECK_NEAR (rig.trim(), Level::matchTrimDb (clubTrim, r.changeLu), 0.001);
+    CHECK (r.previousTrimDb == m.clubTrim);
+    CHECK_NEAR (rig.trim(), Level::matchTrimDb (m.clubTrim, r.changeLu), 0.001);
     // Signature -> Podcast & Voice at -24 LUFS is +7.3 LU (the case above): Podcast plays at Signature's level.
     CHECK_NEAR (rig.trim(), -7.3, 1.0);
-    std::cerr << "    quick steps: Club Loud trimmed " << clubTrim << " dB, then Podcast & Voice " << r.changeLu << " LU over it, trimmed "
+    std::cerr << "    quick steps: Club Loud trimmed " << m.clubTrim << " dB, then Podcast & Voice " << r.changeLu << " LU over it, trimmed "
               << rig.trim() << " dB\n";
+}
 
+TEST_CASE ("App UI: quick preset steps keep the level heard before them; an A/B switch and a layout change end the match (S02) - an A/B switch")
+{
+    MatchedClubLoud m;
+    auto& rig = m.rig;
     // An A/B switch to a different sound: the header's A/B takes over.
     auto& store = rig.c.getParams (rig.strip);
     store.copyBank (Bank::A, Bank::B);
@@ -758,13 +776,13 @@ TEST_CASE ("App UI: quick preset steps keep the level heard before them; an A/B 
     rig.c.setActiveBank (Bank::A, rig.strip);
     rig.render (0.3);
     CHECK (rig.trim() == 0.0f);
+}
 
+TEST_CASE ("App UI: quick preset steps keep the level heard before them; an A/B switch and a layout change end the match (S02) - a layout change")
+{
+    MatchedClubLoud m;
+    auto& rig = m.rig;
     // A strip layout change clears the trims and starts over.
-    rig.load ("Flubsound Signature");
-    REQUIRE (rig.waitForProgramme());
-    rig.load ("Club Loud");
-    REQUIRE (rig.waitForProgramme());
-    CHECK (rig.trim() < -5.0f);
     flub::StripConfig music, game;
     music.name = "Music";
     music.inputChannels = 2;
@@ -818,9 +836,16 @@ TEST_CASE ("App UI: switching back is shown from the meters at once, the next pr
     Rig rig ("Flubsound Signature", -24.0f, false, nullptr);
     rig.render (Level::kLiveSettleSeconds + 1.1); // the meters read Signature from 3.5 s on
     rig.load ("Club Loud");
-    rig.render (Level::kLiveSettleSeconds + 1.1);
+    // The meters refine the change from about kRefineFromSeconds after the switch until about kRefineUntilSeconds.
+    rig.render (Level::kRefineFromSeconds - 0.15);
+    CHECK (rig.reading().source != Level::Source::Live);
+    rig.render (0.3);
+    CHECK (rig.reading().source == Level::Source::Live);
+    CHECK (! rig.reading().final);
+    rig.render (Level::kRefineUntilSeconds - Level::kRefineFromSeconds);
     const auto refined = rig.reading();
     CHECK (refined.source == Level::Source::Live);
+    CHECK (refined.final);
     CHECK (rig.trim() == 0.0f);
 
     // Back to Signature: both sides read by the meters a moment ago, shown at once.
@@ -833,6 +858,23 @@ TEST_CASE ("App UI: switching back is shown from the meters at once, the next pr
     CHECK (Level::describe (back).contains ("measured by the strip's meters"));
     CHECK (rig.trim() == 0.0f);
     std::cerr << "    Signature -> Club Loud: " << refined.changeLu << " LU from the meters; back " << back.changeLu << " LU at once\n";
+}
+
+TEST_CASE ("App UI: an edit and a save are no preset switch; the next switch names the sound as saved (S02)")
+{
+    Rig rig ("Flubsound Signature", -24.0f, false, nullptr);
+    rig.c.setBoost (0.8f, rig.strip);
+    rig.render (0.2); // the poll notices the edit
+    CHECK (rig.reading().serial == 0);
+    juce::String error;
+    REQUIRE (rig.c.saveUserPreset ("My Signature", "User", "", rig.strip, error).isNotEmpty());
+    CHECK (rig.c.getCurrentPresetName (rig.strip) == "My Signature");
+    CHECK (rig.reading().serial == 0);
+    rig.load ("Club Loud");
+    const auto r = rig.reading();
+    CHECK (r.serial == 1);
+    CHECK (r.fromName == "My Signature"); // not "Flubsound Signature (edited)"
+    CHECK (r.toName == "Club Loud");
 }
 
 TEST_CASE ("App UI: Match loudness on preset switch is off by default and set in Settings > Processing (S02)")

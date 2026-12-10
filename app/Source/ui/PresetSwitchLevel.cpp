@@ -421,7 +421,13 @@ bool PresetSwitchLevel::scanStrip (int s, bool presetBroadcast, double t)
         return any;
     }
     if (key == st.sound.key)
+    {
+        // A save as, a rename or a re-load of the same sound: no switch, but
+        // the next switch names it as the preset box does now.
+        if (presetBroadcast)
+            st.sound.name = soundName (s);
         return false;
+    }
     if (presetBroadcast)
     {
         switched (s, std::move (values), key, t);
@@ -1021,7 +1027,7 @@ juce::String PresetSwitchLevel::describe (const Reading& r)
         t << " (measured by the strip's meters on what is playing).";
     else if (r.source == Source::Programme)
         t << " (measured on the last " << juce::String (juce::roundToInt (kSnapshotSeconds)) << " s of what is playing; the meters refine it from "
-          << juce::String (kLiveSettleSeconds, 1) << " s after the switch).";
+          << juce::String (kRefineFromSeconds, 1) << " s after the switch).";
     else
         t << " (estimated on reference music at the strip's input level, " << juce::String (juce::roundToInt (r.levelLufs))
           << " LUFS; measured on what is playing as soon as it can be).";
