@@ -674,6 +674,14 @@ public:
         into the old tap). */
     bool setOutputTap (flub::StreamTap* tap);
 
+    /** docs/13 S02: a copy of a strip's input as it arrives (the device
+        input, captures or an offline source; before the strip's input gain
+        and Auto Level, its first two channels; only while the strip is fed,
+        its hang-over silence included), for the preset switch's level
+        change (ui::PresetSwitchLevel). nullptr ends it. Message thread.
+        Returns as setOutputTap does. */
+    bool setStripInputTap (int strip, flub::StreamTap* tap);
+
     /** Device starts (audioDeviceAboutToStart) and device errors
         (audioDeviceError) since the host was created. Any thread. */
     uint32_t getDeviceStartCount() const noexcept { return deviceStarts.load (std::memory_order_acquire); }
@@ -1174,6 +1182,7 @@ private:
     uint32_t pinViolations = 0;
     std::atomic<StripSignalSource*> deviceSignalSource { nullptr };
     std::atomic<flub::StreamTap*> outputTap { nullptr };
+    std::array<std::atomic<flub::StreamTap*>, kMaxStrips> stripInputTaps {}; // docs/13 S02 (setStripInputTap)
     std::atomic<uint32_t> deviceStarts { 0 }, deviceErrors { 0 };
     void enforceOutputPin();
 

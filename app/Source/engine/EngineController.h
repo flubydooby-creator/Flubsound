@@ -28,7 +28,8 @@
 // A/B listen   setAuditionBypass(strip, enableId, true / false): momentary
 //              "hear the strip without this module" (not a parameter).
 //              setComparisonTrimDb(): the loudness match of a comparison
-//              (matched A/B, module listen, blind A/B/X; docs/11 E37).
+//              (matched A/B, module listen, blind A/B/X; docs/11 E37) and of
+//              a preset switch (docs/13 S02).
 // Master       isEnabled()/setEnabled() = BypassAll on every strip (both
 //              banks); setStripBypassed() bypasses one strip on top of it.
 //              getMasterGainReductionDb() = master safety limiter.
@@ -276,18 +277,21 @@ public:
         to the strip's gain in the mix, after the chain, so the maximizer's
         loudness target never sees it; click-free through the MixEngine's
         smoothed gain. Per session (not persisted, not part of the user's
-        strip gain); a layout change clears it. Two slots, summed: the
-        banks' comparison (A/B and the blind test) and a module listen. */
+        strip gain); a layout change clears it. Three slots, summed: the
+        banks' comparison (A/B and the blind test), a module listen and the
+        match of a preset switch (docs/13 S02, ui::PresetSwitchLevel). */
     static constexpr float kMaxComparisonTrimDb = 20.0f;
     enum class ComparisonSlot
     {
         Banks,
-        Listen
+        Listen,
+        PresetSwitch
     };
+    static constexpr size_t kNumComparisonSlots = 3;
     void setComparisonTrimDb (int strip, float db, ComparisonSlot slot = ComparisonSlot::Banks);
     /** One slot's trim. */
     float getComparisonTrimDb (int strip, ComparisonSlot slot = ComparisonSlot::Banks) const noexcept;
-    /** Both slots together (what the strip's gain carries). */
+    /** Every slot together (what the strip's gain carries). */
     float getTotalComparisonTrimDb (int strip) const noexcept;
     void setStripMuted (int strip, bool muted);
     bool isStripMuted (int strip) const noexcept { return host->isStripMuted (strip); }
@@ -1053,7 +1057,7 @@ private:
     std::array<Latch, AudioEngineHost::kMaxStrips> focusLatches, nightLatches;
     std::array<bool, AudioEngineHost::kMaxStrips> stripBypassed {};
     std::array<float, AudioEngineHost::kMaxStrips> userGainDb {};
-    std::array<std::array<float, 2>, AudioEngineHost::kMaxStrips> comparisonTrimDb {}; // docs/11 E37, per session and slot
+    std::array<std::array<float, kNumComparisonSlots>, AudioEngineHost::kMaxStrips> comparisonTrimDb {}; // docs/11 E37, per session and slot
     float chatMix = 0.0f;
 
     // Automatic profiles (message thread)

@@ -751,6 +751,12 @@ public:
             refresh();
         };
 
+        // Preset switching (docs/13 S02): an app setting the header's
+        // PresetSwitchLevel follows (its poll reads compare.presetSwitch).
+        Style::set (presetMatchToggle, "switch");
+        presetMatchToggle.setTitle ("Match loudness on preset switch");
+        presetMatchToggle.onClick = [this] { controller.getSettings().setPresetSwitchMatched (presetMatchToggle.getToggleState()); };
+
         // Voice chat (docs/11 E22): the duck's switch and depth, as on the Chat row.
         Style::set (duckToggle, "switch");
         duckToggle.setTitle ("Duck game under voice chat");
@@ -802,6 +808,7 @@ public:
         for (auto* control :
              std::initializer_list<juce::Component*> { &contourToggle, &followToggle, &referenceSlider, &useVolumeButton, &contourView })
             addAndMakeVisible (control);
+        addAndMakeVisible (presetMatchToggle);
         addAndMakeVisible (duckToggle);
         addAndMakeVisible (duckDepth);
         addAndMakeVisible (neuralToggle);
@@ -846,6 +853,14 @@ public:
         form.row ({}, useVolumeButton, describeListeningLevel (controller.getListeningLevel()), 200);
         listeningRow = form.rows.size() - 1;
         // The contour's curve at that level sits under the form (resized).
+        displayForm.section ("Preset switching");
+        displayForm.row ({}, presetMatchToggle,
+                         "Every preset switch shows its level change under the preset name for a few seconds. Off (default): a "
+                         "preset plays at its own level, so a louder one sounds louder. On: a preset louder than what you heard "
+                         "before the switch is turned down to that level, measured on what is playing within a second and refined "
+                         "by the meters a few seconds later; a quieter one, such as Late Night, plays at its own level. The match "
+                         "holds through edits until the next preset switch, an A/B switch or the preset menu's Play at its own level.",
+                         520);
         displayForm.section ("Voice chat");
         displayForm.row ({}, duckToggle,
                          "While someone talks on the Chat strip, the Game and Music strips dip at 1 - 4 kHz so the voice stays clear; the "
@@ -872,6 +887,7 @@ public:
         }
 
         protectionBox.setSelectedId (static_cast<int> (controller.getProtectionStrength()) + 1, juce::dontSendNotification);
+        presetMatchToggle.setToggleState (controller.getSettings().getPresetSwitchMatched(), juce::dontSendNotification);
         duckToggle.setToggleState (controller.getChatDuck(), juce::dontSendNotification);
         {
             const juce::ScopedValueSetter<bool> guard (refreshing, true);
@@ -1060,6 +1076,7 @@ private:
     juce::ToggleButton autoReduceToggle { "Reduce processing load automatically when the CPU overloads" };
     juce::ToggleButton preampToggle { "Automatic preamp" }, preampHotToggle { "... also on hot programme" };
     juce::ToggleButton smartToggle { "Smart macros" }; // docs/11 E34
+    juce::ToggleButton presetMatchToggle { "Match loudness on preset switch" }; // docs/13 S02
     juce::ToggleButton duckToggle { "Duck game under voice chat" }; // docs/11 E22
     juce::Slider duckDepth;
     juce::ToggleButton neuralToggle { "Neural voice cleanup on the Chat strip (experimental)" }; // docs/03 §16

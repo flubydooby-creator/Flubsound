@@ -103,6 +103,7 @@ set(FLUB_APP_SOURCES
     Source/ui/PersonalProfileEditor.cpp
     Source/ui/PresetAudition.cpp
     Source/ui/PresetBrowser.cpp
+    Source/ui/PresetSwitchLevel.cpp
     Source/ui/QuickControls.cpp
     Source/ui/RoutingPanel.cpp
     Source/ui/SettingsDialog.cpp

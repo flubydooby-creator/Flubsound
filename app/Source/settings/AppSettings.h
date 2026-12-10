@@ -338,6 +338,11 @@ public:
         of a comparison is turned down to the quieter one. */
     bool getComparisonMatched() const;
     void setComparisonMatched (bool matched);
+    /** docs/13 S02: "Match loudness on preset switch" (Settings > Processing,
+        default off): a louder preset loaded into a strip plays at the level
+        heard before the switch (ui::PresetSwitchLevel). */
+    bool getPresetSwitchMatched() const;
+    void setPresetSwitchMatched (bool matched);
 
     /** The output device the user chose (e.g. a USB headset); restored when it
         reappears after being unplugged / powered off. */

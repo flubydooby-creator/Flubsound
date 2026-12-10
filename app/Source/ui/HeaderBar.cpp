@@ -218,6 +218,12 @@ HeaderBar::HeaderBar (EngineController& c)
     abB->setConnectedEdges (juce::Button::ConnectedOnLeft);
     abA->onClick = [this] { controller.setActiveBank (Bank::A); };
     abB->onClick = [this] { controller.setActiveBank (Bank::B); };
+
+    // ---- The level change of a preset switch (docs/13 S02) ----
+    // After the A/B's comparison: on a load it releases its trim first.
+    presetLevel = std::make_unique<PresetSwitchLevel> (controller, [this] { return getLoudnessEstimator(); });
+    presetLevel->onChanged = [this] { updatePresetLevel(); };
+    addChildComponent (presetLevelReadout);
     copyAB.onClick = [this] { controller.copyActiveToOtherBank(); };
     addAndMakeVisible (copyAB);
 
@@ -264,7 +270,8 @@ HeaderBar::HeaderBar (EngineController& c)
 
 HeaderBar::~HeaderBar()
 {
-    comparison.reset(); // before the estimator it listens to
+    presetLevel.reset(); // before the estimator they listen to
+    comparison.reset();
 }
 
 std::shared_ptr<PresetLoudnessEstimator> HeaderBar::getLoudnessEstimator()
@@ -409,7 +416,33 @@ void HeaderBar::refresh()
         bypassTip << " The processed sound " << (bypassed ? "was " : "is ") << formatProcessedDelta (processedDeltaLu)
                   << " against the input (short-term)" << (matched ? "; the bypass plays the input at the same loudness." : ".");
     Style::describe (*bypassButton, "Bypass all processing", bypassTip + " Right-click for options.");
+    updatePresetLevel();
     repaint();
+}
+
+void HeaderBar::updatePresetLevel()
+{
+    // The latest switch still shown (on another strip: named first), else
+    // the selected strip's held match, else nothing.
+    if (presetLevel == nullptr)
+        return;
+    const int strip = controller.getSelectedStrip();
+    if (const auto reading = presetLevel->getLatestShownReading(); reading.strip >= 0)
+    {
+        const bool other = reading.strip != strip;
+        // Announced once, when known (an estimate whose measurement is on its way waits for it, about 0.3 s).
+        const bool announce = reading.known && ! reading.improving && reading.serial != announcedSwitch;
+        if (announce)
+            announcedSwitch = reading.serial;
+        presetLevelReadout.show (PresetSwitchLevel::shortText (reading, other, false), PresetSwitchLevel::shortText (reading, other, true),
+                                 PresetSwitchLevel::describe (reading), false, announce);
+        return;
+    }
+    const float held = presetLevel->getHeldTrimDb (strip);
+    if (const auto hold = PresetSwitchLevel::holdText (held); hold.isNotEmpty())
+        presetLevelReadout.show (hold, hold, PresetSwitchLevel::describeHold (held, controller.getCurrentPresetName (strip)), true, false);
+    else
+        presetLevelReadout.clear();
 }
 
 juce::String HeaderBar::formatProcessedDelta (float lu)
@@ -712,6 +745,9 @@ void HeaderBar::showPresetMenu()
     menu.addItem (8, "Reset strip to defaults");
     menu.addSeparator();
     menu.addItem (9, "Export / batch process audio files...", onExportRequested != nullptr);
+    menu.addSeparator();
+    menu.addItem (11, "Match loudness on preset switch", true, presetLevel->isMatching());
+    menu.addItem (12, "Play at its own level", presetLevel->getHeldTrimDb (controller.getSelectedStrip()) < 0.0f);
 
     juce::Component::SafePointer<HeaderBar> safe (this);
     const auto currentCopy = current != nullptr ? *current : PresetInfo();
@@ -751,6 +787,8 @@ void HeaderBar::showPresetMenu()
                                         self.onExportRequested();
                                     break;
                                 case 10: self.showPresetBrowser(); break;
+                                case 11: self.presetLevel->setMatching (! self.presetLevel->isMatching()); break;
+                                case 12: self.presetLevel->releaseMatch (self.controller.getSelectedStrip()); break;
                                 default: break;
                             }
                         });
@@ -870,15 +908,19 @@ void HeaderBar::importPreset()
                               [safe] (const juce::FileChooser& chooser)
                               {
                                   const auto file = chooser.getResult();
-                                  if (safe == nullptr || file == juce::File())
-                                      return;
-                                  juce::String error;
-                                  const auto id = safe->controller.getPresetManager().importPresetFile (file, error);
-                                  if (id.isEmpty())
-                                      safe->showError ("Could not import the preset", error);
-                                  else if (! safe->controller.loadPreset (id, -1, error))
-                                      safe->showError ("Could not load the preset", error);
+                                  if (safe != nullptr && file != juce::File())
+                                      safe->importPresetFrom (file);
                               });
+}
+
+void HeaderBar::importPresetFrom (const juce::File& file)
+{
+    juce::String error;
+    const auto id = controller.getPresetManager().importPresetFile (file, error);
+    if (id.isEmpty())
+        showError ("Could not import the preset", error);
+    else if (! controller.loadPreset (id, -1, error))
+        showError ("Could not load the preset", error);
 }
 
 void HeaderBar::exportPreset (const PresetInfo& preset)
@@ -1256,5 +1298,13 @@ void HeaderBar::resized()
         p.removeFromRight (4);
     }
     presetBox.setBounds (p);
+
+    // The level change of a preset switch (docs/13 S02): the band under the
+    // preset box and its arrows, whatever it shows.
+    {
+        const int left = showArrows ? prevPreset.getX() : presetBox.getX();
+        const int right = showArrows ? nextPreset.getRight() : presetBox.getRight();
+        presetLevelReadout.setBounds (left, presetBox.getBottom(), juce::jmax (0, right - left), juce::jmax (0, getHeight() - presetBox.getBottom()));
+    }
 }
 } // namespace flub::app::ui

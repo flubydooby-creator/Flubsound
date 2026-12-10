@@ -14,7 +14,12 @@
 //   as, rename, delete, import, export, reveal folder, reset and "Export /
 //   batch process audio files..." (the ExportDialog: render audio files with
 //   these settings). A preset picked here or in the browser is recorded as
-//   recent (AppSettings::addRecentPreset).
+//   recent (AppSettings::addRecentPreset). Under the box, every preset
+//   switch on any path shows its level change for a few seconds
+//   (docs/13 S02, PresetSwitchLevel / PresetLevelReadout: "+6.6 LU vs
+//   Signature", "about -10 LU vs Signature"), then the held match while
+//   "Match loudness on preset switch" (the preset menu, Settings >
+//   Processing; off by default) turns a louder preset down.
 // * A/B: active bank of the selected strip + copy to the other bank. A
 //   switch is loudness matched (docs/11 E37, BankComparison: the louder bank
 //   is turned down to the quieter, from the first second, refined from the
@@ -50,6 +55,7 @@
 
 #include "Comparison.h"
 #include "PresetBrowser.h"
+#include "PresetSwitchLevel.h"
 #include "SettingsDialog.h"
 #include "Widgets.h"
 #include "engine/EngineController.h"
@@ -111,6 +117,14 @@ public:
     /** Sets the "Loudness-matched A/B" switch (persisted; also the module listen's). */
     void setComparisonMatched (bool matched);
     std::function<void (bool matched)> onComparisonMatchedChanged;
+
+    /** The level change of every preset switch and its optional match (docs/13 S02). */
+    PresetSwitchLevel& getPresetSwitchLevel() noexcept { return *presetLevel; }
+    /** The line under the preset box that shows it. */
+    PresetLevelReadout& getPresetLevelReadout() noexcept { return presetLevelReadout; }
+    /** Imports a preset file and loads it into the selected strip (the
+        preset menu's Import..., after its file chooser). */
+    void importPresetFrom (const juce::File& file);
 
     /** The line under Bypass while bypassed ("proc. +2.9 LU"; empty while
         not bypassed or unknown) and under A/B (BankComparison::shortText). */
@@ -194,6 +208,7 @@ private:
     void showOverflowMenu();
     void showTournamentMenu();
     void updateTournamentBadge();
+    void updatePresetLevel();
     void trackProcessedDelta();
     void saveAs();
     void renamePreset (const PresetInfo& preset);
@@ -224,6 +239,9 @@ private:
     std::unique_ptr<PresetBrowserOverlay> browserOverlay;
     std::shared_ptr<PresetLoudnessEstimator> loudnessEstimator; // kept between openings: its estimates are cached
     std::unique_ptr<BankComparison> comparison;                  // the matched A/B (docs/11 E37)
+    std::unique_ptr<PresetSwitchLevel> presetLevel;              // the level change of a preset switch (docs/13 S02)
+    PresetLevelReadout presetLevelReadout;                       // ... under the preset box
+    uint64_t announcedSwitch = 0;                                // the switch a screen reader last heard
 
     std::vector<juce::String> presetIds; // combo item id - 1 -> preset id
     juce::Rectangle<int> logoArea, modeArea, stripArea, presetArea, abArea, readoutArea;

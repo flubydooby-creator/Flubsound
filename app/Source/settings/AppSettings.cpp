@@ -34,6 +34,7 @@ constexpr const char* presetRecent = "presets.recent";
 constexpr const char* presetPreview = "presets.preview";
 constexpr const char* presetPreviewMatched = "presets.previewMatched";
 constexpr const char* comparisonMatched = "compare.matched";
+constexpr const char* presetSwitchMatched = "compare.presetSwitch";
 constexpr const char* preferredOutputDevice = "device.preferredOutput";
 constexpr const char* preferredOutputId = "device.preferredOutputId";
 constexpr const char* preferredOutputHardwareId = "device.preferredOutputHardwareId";
@@ -755,6 +756,8 @@ bool AppSettings::getPresetPreviewMatched() const { return properties->getBoolVa
 void AppSettings::setPresetPreviewMatched (bool matched) { properties->setValue (Keys::presetPreviewMatched, matched); }
 bool AppSettings::getComparisonMatched() const { return properties->getBoolValue (Keys::comparisonMatched, true); }
 void AppSettings::setComparisonMatched (bool matched) { properties->setValue (Keys::comparisonMatched, matched); }
+bool AppSettings::getPresetSwitchMatched() const { return properties->getBoolValue (Keys::presetSwitchMatched, false); }
+void AppSettings::setPresetSwitchMatched (bool matched) { properties->setValue (Keys::presetSwitchMatched, matched); }
 juce::String AppSettings::getPreferredOutputDevice() const { return properties->getValue (Keys::preferredOutputDevice); }
 void AppSettings::setPreferredOutputDevice (const juce::String& name) { properties->setValue (Keys::preferredOutputDevice, name); }
 
