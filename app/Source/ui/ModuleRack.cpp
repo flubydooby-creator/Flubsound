@@ -36,6 +36,13 @@ ModuleRack::ModuleRack (EngineController& c)
             listenMatch.listen (listenStrip, enableId, listen);
         };
         card->onListenHover = [this, enableId = d.enableId] { listenMatch.prepare (controller.getSelectedStrip(), enableId); };
+        // Δ: the module's own delta on the selected strip (docs/13 S08).
+        card->onDelta = [this, enableId = d.enableId] (bool on)
+        {
+            if (on)
+                deltaStrip = controller.getSelectedStrip();
+            controller.setModuleDeltaListen (deltaStrip, enableId, on);
+        };
         if (d.banding == ModuleDescriptor::Banding::Eq)
             card->onBandChanged = [this] (int band)
             {
@@ -136,6 +143,11 @@ void ModuleRack::updateFromEngine()
         s.smoothnessCutDb = std::isfinite (smoothCut) ? juce::jmin (0.0f, smoothCut) : 0.0f;
         s.maxStyle = style;
         s.tubeByWarmth = tube;
+        if (card->getDeltaButton().isListening())
+        {
+            const auto delta = controller.getDeltaReadout (deltaStrip);
+            s.deltaReadout = formatDeltaReadout (delta.rmsDb, delta.peakDb);
+        }
         card->setState (s);
     }
 }
@@ -143,7 +155,10 @@ void ModuleRack::updateFromEngine()
 void ModuleRack::releaseListening()
 {
     for (auto& card : cards)
+    {
         card->stopListening();
+        card->stopDelta();
+    }
     listenMatch.reset(); // the session's trim goes with it
 }
 

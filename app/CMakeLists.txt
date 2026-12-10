@@ -81,6 +81,7 @@ set(FLUB_APP_SOURCES
     Source/ui/AnalyzerPanel.cpp
     Source/ui/BoostPanel.cpp
     Source/ui/Comparison.cpp
+    Source/ui/DeltaListen.cpp
     Source/ui/DeviceAdviceBanner.cpp
     Source/ui/EqCurveEditor.cpp
     Source/ui/FlubLookAndFeel.cpp

@@ -329,7 +329,19 @@ Status (2026-12-09): not started.
 
 #### S08 · Delta listen: hear only what Flubsound adds (effort S)
 
-Status (2026-12-09): not started.
+Status (2026-12-09): done in software (local, Windows, MSVC 19.51: flub_tests 1184 / 1184, flub_app_tests 445 / 445, strict render diff 0 of 5123 values); not heard and not seen on the owner's screen.
+
+**Built:** a Δ right of *Bypass* in the header (every strip, as *Bypass*) and a Δ on every module card except the virtualiser's (that module alone, on the selected strip). Hold it with the mouse, or Space / Return while focused; a screen reader's press latches it (lit, value "On"). The readout (RMS over 300 ms and sample peak, dBFS) replaces the line under *Bypass* or leads the card's note line. Never saved; a strip switch, an engine change and the blind test end it. The level-matched variant (only what is not a level change) is not built; whether to build it is an owner decision (see the listening check below).
+
+**Per strip, not the master:** the time-aligned original (the bypass reference) exists only inside each strip's chain; the master stage (the sum, headphone correction, master limiter, hearing guard) has none. So the delta replaces each strip's output, after its meters and analyser taps, and plays through the master stage, which still holds it under the ceiling. The input gain, Auto Level, the fold and the virtualiser are on both sides, as for *Bypass*.
+
+**Measured** (`tests/test_delta_listen.cpp`): every module off, the delta is exactly 0 (the test's −240 dBFS floor; Balanced, Quality, Low Latency and a 7.1 strip). A +6 dB bell at 1 kHz (Q 1) plays its difference within 0.001 dB of an independent model at 250 Hz–4 kHz (−14.687 / −7.449 / −0.041 / −7.487 / −14.881 dB re each tone), phase 0.000°; the readout reads RMS −27.5 dBFS (model −27.5) and peak −12.1 (model −12.1). Host blocks of 64–4096 samples give the delta sample for sample. A card's delta is in time with the header's (difference −240 dBFS). Press and release add no click or dropout (the detector's events are the normal run's, at the same frames), and the 30 ms crossfades are the bypass's. The meters read the normal output (−13.3 LUFS short-term with or without it). No allocation in `process()`; the request survives `prepare()`, and a NaN block restarts it at 0. When not held, the output is the same bit for bit (render diff above).
+
+**The listening check, measured:** a synthetic synthwave bar (−19.5 dBFS rms) at Boost 100, Punch 100 and Warmth 100: the header's delta −15.0 rms / −6.4 pk dBFS; the cards: Loudness Maximizer −13.8, Bass Engine −23.4, Saturation −34.3, Clarity −36.0, Dynamic EQ −40.9, Stereo & Space −51.7 dBFS rms. At Boost 50: −18.5 / −7.4, Clarity −28.7 (Punch's attack is off above Boost 70 %, E04). A plain gain explains only 1.3 % of the delta's power at Boost 100 (15 % at Boost 50).
+
+**Tests seen to fail:** with the delta's mix taken out 13 of the 14 core cases fail; with no alignment 7; with no per-module alignment the timing case; mixed before the meters the meters case; switched without the ramp the click case (2 more clicks at the press). The app cases first failed on a real bug: a mouse hold ended from outside (strip switch, safety timer) restarted at once (fixed).
+
+**Not checked:** by ear; on the owner's screen; the CPU cost while held (one delay line of the strip's latency, a subtraction and a crossfade per sample; not measured). Not in the plug-in.
 
 - **What:** a hold-to-listen Δ button. It plays the processed sound minus the time-aligned original, with a level readout, so you can hear the limiter, the clipper or Warmth on their own.
 - **Numbers:**

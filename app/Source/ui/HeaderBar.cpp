@@ -232,6 +232,16 @@ HeaderBar::HeaderBar (EngineController& c)
     bypassButton->onPopupMenu = [this] { showBypassMenu(); };
     addAndMakeVisible (*bypassButton);
 
+    // ---- Delta listen (docs/13 S08) ----
+    deltaButton.setTooltip ("Delta listen: hold to hear only what Flubsound adds (the processed sound minus the time-aligned "
+                            "original, on every strip), with its level underneath. Keyboard: hold Space or Return. Never saved.");
+    deltaButton.onDelta = [this] (bool on)
+    {
+        controller.setDeltaListen (on);
+        updateDeltaCaption();
+    };
+    addAndMakeVisible (deltaButton);
+
     // ---- Tournament mode (docs/11 E55) ----
     tournamentBadge = std::make_unique<TournamentBadge>();
     tournamentBadge->onClick = [this] { showTournamentMenu(); };
@@ -264,6 +274,7 @@ HeaderBar::HeaderBar (EngineController& c)
 
 HeaderBar::~HeaderBar()
 {
+    deltaButton.stop(); // a held delta ends with the header
     comparison.reset(); // before the estimator it listens to
 }
 
@@ -605,9 +616,32 @@ void HeaderBar::showTournamentMenu()
                         });
 }
 
+juce::Rectangle<int> HeaderBar::getBypassBounds() const
+{
+    return bypassButton->getBounds();
+}
+
+void HeaderBar::updateDeltaCaption()
+{
+    // The delta's level while it plays (docs/13 S08): the loudest strip's.
+    juce::String caption;
+    if (deltaButton.isListening())
+    {
+        const auto r = controller.getDeltaReadout();
+        caption = formatDeltaReadout (r.rmsDb, r.peakDb);
+    }
+    deltaButton.setReadout (caption);
+    if (caption != deltaCaption)
+    {
+        deltaCaption = caption;
+        repaint();
+    }
+}
+
 void HeaderBar::updateStatus()
 {
     trackProcessedDelta();
+    updateDeltaCaption();
     updateTournamentBadge();
     if (const auto caption = getBypassCaption(); caption != bypassCaption)
         refresh();
@@ -1085,7 +1119,12 @@ void HeaderBar::paint (juce::Graphics& g)
             g.drawText (text, area, juce::Justification::centred, false);
         };
         line (abCaption, abArea);
-        line (bypassCaption, bypassButton->getBounds());
+        // While the delta plays, its level takes the line under Bypass and
+        // the Δ (docs/13 S08), a little wider than the two buttons.
+        if (deltaCaption.isNotEmpty())
+            line (deltaCaption, bypassButton->getBounds().getUnion (deltaButton.getBounds()).expanded (8, 0));
+        else
+            line (bypassCaption, bypassButton->getBounds());
     }
 
     // ---- Latency / CPU readout: caption left (hidden when compact), value right ----
@@ -1220,6 +1259,8 @@ void HeaderBar::resized()
         readoutArea = centred (r.removeFromRight ((compact ? 74 : 104) + (wideReadout ? 34 : 0)), 34);
         r.removeFromRight (compact ? 10 : 12);
     }
+    deltaButton.setBounds (centreY (r.removeFromRight (compact ? 30 : 32)));
+    r.removeFromRight (4);
     bypassButton->setBounds (centreY (r.removeFromRight (compact ? 76 : 84)));
     r.removeFromRight (compact ? 8 : 10);
     if (! narrow)

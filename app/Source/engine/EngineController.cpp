@@ -234,6 +234,7 @@ EngineController::EngineController (Options opts)
         applyHearingGuard();       // ... the hearing guard's settings, the personal profile and
         applyPersonalProfile();    // Smart macros (docs/11 E32 (c), E33, E34) where the new
         applySmartMacros();        // engine did not carry them over
+        applyDeltaListen();        // a held delta listen (docs/13 S08)
         notify (Change::Engine);
     };
     host->onDeviceError = [this] (const juce::String& message)
@@ -511,6 +512,72 @@ void EngineController::setAuditionBypass (int strip, int enableParamId, bool byp
     getChain (strip).setAuditionBypass (enableParamId, bypassed);
 }
 
+// =============================================================================
+// Delta listen (docs/13 S08)
+// =============================================================================
+void EngineController::setDeltaListen (bool on)
+{
+    if (on == deltaHeld)
+        return;
+    deltaHeld = on;
+    applyDeltaListen();
+}
+
+bool EngineController::setModuleDeltaListen (int strip, int enableParamId, bool on)
+{
+    if (! flub::ProcessingChain::supportsModuleDelta (enableParamId))
+        return false;
+    const int s = resolveStrip (strip);
+    if (on)
+    {
+        deltaModuleStrip = s;
+        deltaModuleId = enableParamId;
+    }
+    else if (s == deltaModuleStrip && enableParamId == deltaModuleId)
+    {
+        deltaModuleStrip = deltaModuleId = -1;
+    }
+    applyDeltaListen();
+    return true;
+}
+
+void EngineController::applyDeltaListen()
+{
+    // One relaxed atomic per chain, on the newest engine's chains: a module's
+    // own delta on its strip, else the header's on every strip (or off).
+    for (int s = 0; s < getNumStrips(); ++s)
+    {
+        auto& chain = getChain (s);
+        if (s == deltaModuleStrip && deltaModuleId >= 0)
+            chain.setModuleDeltaListen (deltaModuleId, true);
+        else
+            chain.setDeltaListen (deltaHeld);
+    }
+}
+
+EngineController::DeltaReadout EngineController::getDeltaReadout (int strip)
+{
+    DeltaReadout r;
+    const auto read = [&r] (const flub::ProcessingChain& chain)
+    {
+        if (chain.getDeltaListenRequest() == flub::ProcessingChain::kDeltaOff && chain.getDeltaListenMix() <= 0.0f)
+            return;
+        const float rms = chain.getDeltaRmsDb(), peak = chain.getDeltaPeakDb();
+        if (! r.running || rms > r.rmsDb)
+        {
+            r.rmsDb = rms;
+            r.peakDb = peak;
+        }
+        r.running = true;
+    };
+    if (strip >= 0)
+        read (getChain (strip));
+    else
+        for (int s = 0; s < getNumStrips(); ++s)
+            read (getChain (s));
+    return r;
+}
+
 void EngineController::setStripGainDb (int strip, float gainDb)
 {
     const int s = resolveStrip (strip);
@@ -568,6 +635,7 @@ void EngineController::setStripLayout (const std::vector<flub::StripConfig>& new
     releaseAllLatches (true);
     setChatMix (0.0f);
     stripBypassed.fill (false);
+    deltaModuleStrip = deltaModuleId = -1; // a module's delta listen ends with the layout (docs/13 S08)
     for (int i = 0; i < getNumStrips(); ++i) // the host's gains are read back below
         for (const auto slot : { ComparisonSlot::Banks, ComparisonSlot::Listen })
             setComparisonTrimDb (i, 0.0f, slot);
@@ -1960,6 +2028,8 @@ void EngineController::timerCallback()
     applyHearingGuard();    // docs/11 E32 (c)
     applyPersonalProfile(); // docs/11 E33
     applySmartMacros();     // docs/11 E34
+    if (deltaHeld || deltaModuleId >= 0)
+        applyDeltaListen(); // docs/13 S08: an engine built since
     applyChatNeuralCleanup(); // docs/03 §16: a Chat strip that appeared or moved (the host follows the buffer itself)
     if (! tournament.active) // docs/11 E55: no foreground poll in Tournament mode
         pollForegroundApp();

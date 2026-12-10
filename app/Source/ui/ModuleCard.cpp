@@ -4,6 +4,8 @@
 #include "ParamHints.h"
 #include "Theme.h"
 
+#include "flub/engine/ProcessingChain.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -153,6 +155,17 @@ ModuleCard::ModuleCard (const ModuleDescriptor& d, ParameterBinder& b)
     };
     addAndMakeVisible (listenButton);
 
+    // Δ (delta listen, docs/13 S08): what the module adds, alone.
+    deltaButton.setTooltip ("Delta: hold to hear only what " + descriptor.name
+                            + " adds (its output minus its input, in time). Keyboard: hold Space or Return.");
+    deltaButton.onDelta = [this] (bool on)
+    {
+        if (onDelta != nullptr)
+            onDelta (on);
+    };
+    addChildComponent (deltaButton);
+    deltaButton.setVisible (flub::ProcessingChain::supportsModuleDelta (descriptor.enableId));
+
     expandButton.setTooltip ("Show all " + descriptor.name + " parameters");
     expandButton.onClick = [this]
     {
@@ -201,6 +214,7 @@ ModuleCard::ModuleCard (const ModuleDescriptor& d, ParameterBinder& b)
 ModuleCard::~ModuleCard()
 {
     stopListening();
+    deltaButton.stop();
     gridView.reset();
     binder.unbind (power);
     for (auto& c : keyControls)
@@ -275,7 +289,7 @@ void ModuleCard::setState (const State& newState)
                          || newState.gateInactiveProfile != state.gateInactiveProfile
                          || newState.virtualizerNeedsSurround != state.virtualizerNeedsSurround
                          || std::abs (newState.smoothnessCutDb - state.smoothnessCutDb) >= 0.1f || newState.maxStyle != state.maxStyle
-                         || newState.tubeByWarmth != state.tubeByWarmth;
+                         || newState.tubeByWarmth != state.tubeByWarmth || newState.deltaReadout != state.deltaReadout;
     state = newState;
     if (! changed && hasState)
         return;
@@ -289,6 +303,7 @@ void ModuleCard::setState (const State& newState)
     // The ear works whenever the module is heard, also when only a macro
     // engages it (the engine's audition bypass overrides the macros).
     listenButton.setEnabled (state.effectiveOn);
+    deltaButton.setEnabled (state.effectiveOn); // an idle module adds nothing to hear
     repaint();
 }
 
@@ -377,6 +392,8 @@ int ModuleCard::getPreferredWidth() const
 
 juce::String ModuleCard::noteText() const
 {
+    if (state.deltaReadout.isNotEmpty()) // the Δ plays (docs/13 S08)
+        return state.deltaReadout;
     if (descriptor.id == "gate" && state.gateInactiveProfile)
         return "Active only in the Quality latency profile";
     if (descriptor.id == "virt" && state.virtualizerNeedsSurround)
@@ -476,6 +493,11 @@ void ModuleCard::resized()
         h.removeFromRight (2);
         listenButton.setBounds (h.removeFromRight (24).withSizeKeepingCentre (24, 24));
         h.removeFromRight (4);
+        if (deltaButton.isVisible())
+        {
+            deltaButton.setBounds (h.removeFromRight (24).withSizeKeepingCentre (24, 24));
+            h.removeFromRight (2);
+        }
         if (descriptor.banding != ModuleDescriptor::Banding::None && ! expanded)
         {
             auto sel = h.removeFromRight (100);

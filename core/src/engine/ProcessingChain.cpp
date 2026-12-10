@@ -378,6 +378,174 @@ bool ProcessingChain::isAuditionBypassed (int enableParamId) const noexcept
     return b >= 0 && (auditionMask.load (std::memory_order_relaxed) & (1u << static_cast<uint32_t> (b))) != 0;
 }
 
+// =============================================================================
+// Delta listen (docs/13 S08; see the header)
+// =============================================================================
+int ProcessingChain::deltaSlotOf (int enableParamId) noexcept
+{
+    switch (enableParamId)
+    {
+        case GateOn: return SGate;
+        case EqOn: return SEq;
+        case DynEqOn: return SDynEq;
+        case BassOn: return SBass;
+        case ClarityOn: return SClarity;
+        case SaturationOn: return SSat;
+        case SpatialOn: return SSpatial;
+        case CompressorOn: return SComp;
+        case MaximizerOn: return SMax;
+        default: return -1;
+    }
+}
+
+bool ProcessingChain::supportsModuleDelta (int enableParamId) noexcept
+{
+    return deltaSlotOf (enableParamId) >= 0;
+}
+
+void ProcessingChain::setDeltaListen (bool on) noexcept FLUB_NONBLOCKING
+{
+    deltaRequest.store (on ? kDeltaChain : kDeltaOff, std::memory_order_relaxed);
+}
+
+bool ProcessingChain::setModuleDeltaListen (int enableParamId, bool on) noexcept FLUB_NONBLOCKING
+{
+    const int slot = deltaSlotOf (enableParamId);
+    if (slot < 0)
+        return false;
+    const int source = kDeltaModule + slot;
+    if (on)
+    {
+        deltaRequest.store (source, std::memory_order_relaxed);
+    }
+    else
+    {
+        int expected = source; // only this module's delta ends
+        deltaRequest.compare_exchange_strong (expected, kDeltaOff, std::memory_order_relaxed);
+    }
+    return true;
+}
+
+void ProcessingChain::DeltaDelay::prepare (int maxDelay)
+{
+    size = std::max (0, maxDelay) + 1;
+    for (auto& l : line)
+        l.assign (static_cast<size_t> (size), 0.0f);
+    delay = writePos = 0;
+}
+
+void ProcessingChain::DeltaDelay::start (int delaySamples) noexcept FLUB_NONBLOCKING
+{
+    for (auto& l : line)
+        std::fill (l.begin(), l.end(), 0.0f);
+    delay = std::clamp (delaySamples, 0, size - 1);
+    writePos = 0;
+}
+
+void ProcessingChain::DeltaDelay::process (const AudioBlock& block) noexcept FLUB_NONBLOCKING
+{
+    if (delay == 0)
+        return;
+    int pos = writePos;
+    for (int c = 0; c < 2; ++c)
+    {
+        float* l = line[static_cast<size_t> (c)].data();
+        float* d = block.channel (c);
+        pos = writePos;
+        for (int i = 0; i < block.numSamples; ++i)
+        {
+            l[pos] = d[i];
+            int readPos = pos - delay;
+            if (readPos < 0)
+                readPos += size;
+            d[i] = l[readPos];
+            if (++pos == size)
+                pos = 0;
+        }
+    }
+    writePos = pos;
+}
+
+void ProcessingChain::updateDeltaListen() noexcept FLUB_NONBLOCKING
+{
+    const int request = deltaRequest.load (std::memory_order_relaxed);
+    if (request == deltaApplied)
+    {
+        if (deltaApplied != kDeltaOff)
+            deltaMix.setTarget (1.0f);
+        return;
+    }
+    // Another source (or off): the one playing fades out first, then the
+    // new one starts from silence in its alignment delay and fades in once
+    // that delay is full (deltaWarmup), so the crossfade never meets a step.
+    if (deltaApplied != kDeltaOff && (deltaMix.getCurrent() > 0.0f || deltaMix.isSmoothing()))
+    {
+        deltaMix.setTarget (0.0f);
+        return;
+    }
+    deltaApplied = request;
+    deltaMix.setImmediate (0.0f);
+    deltaWarmup = 0;
+    if (deltaApplied == kDeltaOff)
+    {
+        deltaMixPublished.store (0.0f, std::memory_order_relaxed);
+        deltaRmsDb.store (kMinusInfDb, std::memory_order_relaxed);
+        deltaPeakDb.store (kMinusInfDb, std::memory_order_relaxed);
+        return;
+    }
+    const int slot = deltaApplied - kDeltaModule;
+    const int delay = deltaApplied == kDeltaChain ? deltaChainDelay : deltaModuleDelay[static_cast<size_t> (slot)];
+    deltaDelay.start (delay);
+    deltaWarmup = delay;
+    for (auto& f : deltaRms)
+        f.reset();
+    deltaPeak = 0.0f;
+    deltaMix.setTarget (1.0f);
+}
+
+AudioBlock ProcessingChain::deltaSegment (int numSamples) noexcept
+{
+    return deltaBuffer.block (2, deltaOffset + numSamples).subBlock (deltaOffset, numSamples);
+}
+
+void ProcessingChain::mixDeltaListen (const AudioBlock& out) noexcept FLUB_NONBLOCKING
+{
+    // out = (1 - d) normal + d delta: exactly the normal output at d = 0 and
+    // exactly the delta at d = 1. The readout measures the delta itself, once
+    // its alignment delay is full.
+    const int n = out.numSamples;
+    const AudioBlock delta = deltaBuffer.block (2, n);
+    for (int i = 0; i < n; ++i)
+    {
+        float d = deltaMix.getCurrent();
+        if (deltaWarmup > 0)
+        {
+            --deltaWarmup;
+        }
+        else
+        {
+            d = deltaMix.next();
+            float peak = 0.0f;
+            for (int c = 0; c < 2; ++c)
+            {
+                const float x = delta.channel (c)[i];
+                deltaRms[static_cast<size_t> (c)].process (static_cast<double> (x) * x);
+                peak = std::max (peak, std::abs (x));
+            }
+            deltaPeak = std::max (peak, deltaPeak * deltaPeakFall);
+        }
+        for (int c = 0; c < 2; ++c)
+        {
+            float* o = out.channel (c);
+            o[i] = (1.0f - d) * o[i] + d * delta.channel (c)[i];
+        }
+    }
+    deltaMixPublished.store (deltaMix.getCurrent(), std::memory_order_relaxed);
+    const double ms = std::max (deltaRms[0].get(), deltaRms[1].get());
+    deltaRmsDb.store (powerToDb (static_cast<float> (ms)), std::memory_order_relaxed);
+    deltaPeakDb.store (gainToDb (deltaPeak), std::memory_order_relaxed);
+}
+
 float ProcessingChain::modeBandFrequency (ModeValue mode, int band) noexcept
 {
     const int i = band - kFirstModeBand;
@@ -624,6 +792,34 @@ void ProcessingChain::prepare (const ChainConfig& cfg)
         dryLimiter.prepare ({ sr, maxB, 2 });
     }
     dryDelay.prepare (2, std::max (0, totalLatency - dryLimiter.latencySamples()));
+    // Delta listen (docs/13 S08): the original leaves dryDelay ahead of the
+    // output by the dry limiter's share of the chain latency; a module's own
+    // delta by the latency of everything after it (the slots after it and
+    // the per-ear stage at AfterMaximizer). One ring delays whichever source
+    // plays; the request survives a prepare(), the source restarts.
+    {
+        deltaChainDelay = totalLatency - dryDelay.getDelay();
+        int upstream = 0;
+        for (int s = 0; s < kNumSlots; ++s)
+        {
+            if (inChain (s))
+                upstream += slots[static_cast<size_t> (s)].latencySamples();
+            deltaModuleDelay[static_cast<size_t> (s)] = std::max (0, totalLatency - upstream);
+        }
+        deltaBuffer.setSize (2, maxB);
+        deltaDelay.prepare (totalLatency);
+        deltaMix.reset (sr, kDeltaFadeMs, 0.0f);
+        deltaApplied = kDeltaOff;
+        deltaWarmup = 0;
+        deltaOffset = 0;
+        for (auto& f : deltaRms)
+            f.prepare (sr, kDeltaRmsMs);
+        deltaPeak = 0.0f;
+        deltaPeakFall = static_cast<float> (std::pow (10.0, -kDeltaPeakFallDbPerSecond / (20.0 * sr)));
+        deltaMixPublished.store (0.0f, std::memory_order_relaxed);
+        deltaRmsDb.store (kMinusInfDb, std::memory_order_relaxed);
+        deltaPeakDb.store (kMinusInfDb, std::memory_order_relaxed);
+    }
     foldScratch.setSize (config.inputChannels, maxB);
     virtMix.reset (sr, 20.0f, on (e, VirtualizerOn) && ! on (e, VirtOwnHrtf) ? 1.0f : 0.0f);
     passMix.reset (sr, kPassFadeMs, config.inputChannels > 2 && stereoFoldFor (e, ActiveChannelDetector::Fold::Surround) ? 1.0f : 0.0f);
@@ -807,6 +1003,7 @@ void ProcessingChain::resetSignalState() noexcept
     dryLimiter.reset();
     dryLimiterRunning = false;
     dryWarmup = 0;
+    deltaDelay.start (deltaDelay.delay); // the delta's sources restart from silence with the rest of the path (docs/13 S08)
     distortion.reset();
     governor.restartTickGrid(); // the maximizer's window grid restarts with its slot
     spanRunning = false;        // the governor's span measurements restart with the signal path
@@ -2001,13 +2198,19 @@ void ProcessingChain::process (const AudioBlock& io) noexcept FLUB_NONBLOCKING
     // whatever the host block size: a 4096-sample block no longer holds a
     // scale for 85 ms that a 64-sample host would have updated at the tick.
     blockReadings = {};
+    updateDeltaListen(); // docs/13 S08: the request, once per host block
     for (int start = 0; start < n;)
     {
         const int length = std::min (n - start, governor.samplesToNextTick());
+        deltaOffset = start;
         processSegment (io.subBlock (start, length), contaminated);
         start += length;
     }
     publishMeters (io.firstChannels (2), n);
+    // Delta listen after the meters and the analyser taps, which keep
+    // reading the normal output (docs/13 S08).
+    if (deltaApplied != kDeltaOff)
+        mixDeltaListen (io.firstChannels (2));
 }
 
 void ProcessingChain::accumulateReadings() noexcept
@@ -2317,7 +2520,7 @@ void ProcessingChain::processSegment (const AudioBlock& io, bool contaminated) n
     }
     // The loudness contour (docs/11 E32): untouched while it idles.
     contour.process (st);
-    bool smoothProcessed = false;
+    bool smoothProcessed = false, moduleDeltaTapped = false;
     for (int s = 0; s < kNumSlots; ++s)
         if (inChain (s))
         {
@@ -2372,7 +2575,27 @@ void ProcessingChain::processSegment (const AudioBlock& io, bool contaminated) n
             slots[static_cast<size_t> (s)].process (st);
             if (s == SComp)
                 startleGuard.apply (st);
+            // Delta listen of this module alone (docs/13 S08): its output
+            // minus its own input, in time, delayed by the latency after it.
+            if (deltaApplied == kDeltaModule + s)
+            {
+                const AudioBlock delta = deltaSegment (n);
+                const AudioBlock slotInput = slots[static_cast<size_t> (s)].getAlignedInput (n);
+                for (int c = 0; c < 2; ++c)
+                {
+                    float* d = delta.channel (c);
+                    const float* w = st.channel (c);
+                    const float* x = slotInput.channel (c);
+                    for (int i = 0; i < n; ++i)
+                        d[i] = w[i] - x[i];
+                }
+                deltaDelay.process (delta);
+                moduleDeltaTapped = true;
+            }
         }
+    // A module out of the chain (the gate outside Quality) adds nothing.
+    if (deltaApplied >= kDeltaModule && ! moduleDeltaTapped)
+        deltaSegment (n).clear();
     if (neuralInChain)
     {
         neuralMisses.store (neural->getDeadlineMisses(), std::memory_order_relaxed);
@@ -2463,6 +2686,23 @@ void ProcessingChain::processSegment (const AudioBlock& io, bool contaminated) n
         updateAttackCoupling (maxActive ? maximizer.getWindowGainReductionDb() : 0.0f, maxActive);
     if (couplingTick && smartApplied)
         updateSmartModulation (smartOn);
+
+    // ---- 7. Delta listen's source (docs/13 S08): the processed output
+    // before the comparison trim and the bypass crossfade, minus the original
+    // (the bypass reference before its match and limiter), in time ----
+    if (deltaApplied == kDeltaChain)
+    {
+        const AudioBlock delta = deltaSegment (n);
+        delta.copyFrom (dry);
+        deltaDelay.process (delta);
+        for (int c = 0; c < 2; ++c)
+        {
+            float* d = delta.channel (c);
+            const float* w = st.channel (c);
+            for (int i = 0; i < n; ++i)
+                d[i] = w[i] - d[i];
+        }
+    }
 
     // ---- 7. Global bypass (latency-aligned, optionally loudness matched) ----
     // The louder side is turned down, never the quieter one up (docs/11 E37).

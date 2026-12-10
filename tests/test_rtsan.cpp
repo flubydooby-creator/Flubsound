@@ -569,4 +569,13 @@ TEST_CASE ("RTSan: the neural worker's wake-up call is exempted on purpose (RTSa
 }
 #endif
 
+// Delta listen (docs/13 S08, tests/test_delta_listen.cpp): the request
+// setters (one relaxed atomic each, from any thread). The per-block work
+// (ProcessingChain::updateDeltaListen, mixDeltaListen and the alignment
+// ring DeltaDelay::start / process, all private and FLUB_NONBLOCKING) runs
+// inside ProcessingChain::process; test_delta_listen.cpp drives it with the
+// chain's and every module's delta under RTSan.
+static_assert (std::is_same_v<decltype (&ProcessingChain::setDeltaListen), void (ProcessingChain::*) (bool) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&ProcessingChain::setModuleDeltaListen), bool (ProcessingChain::*) (int, bool) noexcept FLUB_NONBLOCKING>);
+
 #endif // FLUB_RTSAN

@@ -234,6 +234,7 @@ void MainComponent::openBlindTest()
     if (abx != nullptr)
         return;
     rack.releaseListening();
+    header.getDeltaButton().stop(); // a latched delta listen (docs/13 S08) ends before the blind test
     abx = std::make_unique<AbxPanel> (controller, controller.getSelectedStrip(), header.getComparison().isEnabled());
     abx->onClose = [this]
     {

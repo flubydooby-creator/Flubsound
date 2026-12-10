@@ -50,7 +50,10 @@
 //              look-ahead (off by default)
 //    -> [slot] LoudnessMaximizer (glue + clipper + true-peak limiter)
 //    -> output gain -> global bypass crossfade (dry delayed by total latency,
-//       optionally loudness matched) -> meters / analyser taps -> out (2 ch)
+//       optionally loudness matched) -> meters / analyser taps
+//    -> delta listen (docs/13 S08; momentary, setDeltaListen: the output
+//       crossfaded to processed minus the aligned original, or to one
+//       module's own delta; idle and untouched while off) -> out (2 ch)
 //
 // Per block (RT): input sanitiser -> snapshot store -> MacroMap (Boost
 // Intensity + mode macros, governed; at protection strength Normal / Strict
@@ -331,6 +334,53 @@ public:
         Other ids are ignored. */
     void setAuditionBypass (int enableParamId, bool bypassed) noexcept;
     bool isAuditionBypassed (int enableParamId) const noexcept;
+
+    // ---- Delta listen (docs/13 S08; the app's hold-to-listen "Δ") ---------
+    /** While on, the chain plays only what it adds: its processed output
+        minus the time-aligned original. The original is the bypass
+        reference (the input after input gain, AutoLevel and the 5.1 / 7.1
+        fold, delayed by the chain latency) before its loudness match and
+        safety limiter; the processed side is the output before the bypass
+        crossfade and the comparison trim. So with Bypass off the delta is
+        exactly what Bypass (unmatched) takes away, and it plays whatever
+        Bypass is doing: a held delta overrides it. The meters, the loudness
+        measures and the analyser taps keep reading the normal output, and no
+        control loop sees the delta (it is mixed in after all of them).
+        Switching in and out crossfades over kDeltaFadeMs, the bypass's ramp
+        (after up to the chain latency of silence-free warm-up, see
+        prepare()), so neither edge clicks; off, the output is untouched, bit
+        for bit. Momentary: not a parameter, never stored, not in presets;
+        prepare() keeps the request. Any thread (one atomic), taken at the
+        next process() block. */
+    void setDeltaListen (bool on) noexcept FLUB_NONBLOCKING;
+    /** The delta of one module alone: its output minus its own input at its
+        place in the chain (each delayed so the two line up), delayed by the
+        latency after it so it plays in time with the rest. For the slotted
+        modules (GateOn, EqOn, DynEqOn, BassOn, ClarityOn, SaturationOn,
+        SpatialOn, CompressorOn - with the Startle Guard on its output -,
+        MaximizerOn); false (nothing changes) for any other id. A module that
+        is off, or out of the chain (the gate outside Quality), adds nothing:
+        its delta is silence. on = false ends it only while it is this
+        module's. Any thread (one atomic). */
+    bool setModuleDeltaListen (int enableParamId, bool on) noexcept FLUB_NONBLOCKING;
+    static bool supportsModuleDelta (int enableParamId) noexcept;
+    /** The request as last set: 0 off, kDeltaChain, or kDeltaModule + the
+        module's slot. Any thread. */
+    int getDeltaListenRequest() const noexcept { return deltaRequest.load (std::memory_order_relaxed); }
+    static constexpr int kDeltaOff = 0, kDeltaChain = 1, kDeltaModule = 2;
+    static constexpr float kDeltaFadeMs = 30.0f;  // the crossfade (= the bypass crossfade)
+    static constexpr float kDeltaRmsMs = 300.0f;  // the readout's RMS integration (as LevelMeter)
+    static constexpr float kDeltaPeakFallDbPerSecond = 20.0f; // the readout's sample-peak release
+    /** The delta's share of the output at the end of the last block (0 = the
+        normal output, 1 = the delta alone). Any thread. */
+    float getDeltaListenMix() const noexcept { return deltaMixPublished.load (std::memory_order_relaxed); }
+    /** The delta's level while it runs (whether or not it is heard yet):
+        RMS over kDeltaRmsMs and the sample peak (released at
+        kDeltaPeakFallDbPerSecond) of the louder channel, dBFS, measured on
+        the delta itself (not the crossfade); kMinusInfDb while the delta does
+        not run. Published once per block; any thread. */
+    float getDeltaRmsDb() const noexcept { return deltaRmsDb.load (std::memory_order_relaxed); }
+    float getDeltaPeakDb() const noexcept { return deltaPeakDb.load (std::memory_order_relaxed); }
 
     /** 5.1 / 7.1 strips (docs/11 E27): forget the input-channel detection,
         including a confirmed-surround latch, and start over ("Surround,
@@ -896,6 +946,40 @@ private:
     bool drySmoothTakeover = true; // setBypassReferenceSmoothTakeoverForTests()
     bool dryLimiterRunning = false;
     int dryWarmup = 0; // samples the crossfade waits after a cold start of dryLimiter (its latency)
+
+    // Delta listen (docs/13 S08, setDeltaListen): the delta of the host
+    // block (each segment writes its part at deltaOffset), the alignment
+    // delay that lines its source up with the output (the original's
+    // dryLimiter share of the chain latency, or the latency after a module),
+    // started from silence with the source, so the crossfade waits its
+    // length (deltaWarmup); the source in effect (deltaApplied, as
+    // deltaRequest) and the readout's followers.
+    struct DeltaDelay
+    {
+        std::array<std::vector<float>, 2> line;
+        int size = 1, delay = 0, writePos = 0;
+        void prepare (int maxDelay);
+        void start (int delaySamples) noexcept FLUB_NONBLOCKING;
+        void process (const AudioBlock& block) noexcept FLUB_NONBLOCKING;
+    };
+    std::atomic<int> deltaRequest { kDeltaOff };
+    int deltaApplied = kDeltaOff, deltaWarmup = 0, deltaOffset = 0;
+    std::array<int, kNumSlots> deltaModuleDelay {}; // per slot: the latency after it
+    int deltaChainDelay = 0;
+    AudioBuffer deltaBuffer;
+    DeltaDelay deltaDelay;
+    LinearSmoothedValue deltaMix;
+    std::array<MeanSquareFollower, 2> deltaRms;
+    float deltaPeak = 0.0f, deltaPeakFall = 1.0f;
+    std::atomic<float> deltaMixPublished { 0.0f }, deltaRmsDb { kMinusInfDb }, deltaPeakDb { kMinusInfDb };
+    /** The slot a module's enable parameter switches (delta listen), -1 if none. */
+    static int deltaSlotOf (int enableParamId) noexcept;
+    /** At a host block's start: the request -> deltaApplied, the crossfade's target. */
+    void updateDeltaListen() noexcept FLUB_NONBLOCKING;
+    /** processSegment's part: the source's delta for this segment. */
+    AudioBlock deltaSegment (int numSamples) noexcept;
+    /** At a host block's end, after the meters: the crossfade and the readout. */
+    void mixDeltaListen (const AudioBlock& out) noexcept FLUB_NONBLOCKING;
 
     // Metering
     LevelMeter inLevel, outLevel;

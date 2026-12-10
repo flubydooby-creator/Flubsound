@@ -24,7 +24,9 @@
 // colour Warmth chose: docs/11 E07 / E05 / E14). The
 // cards' ears (hold-to-bypass A/B) go to EngineController::setAuditionBypass,
 // loudness matched by a ListenMatch (docs/11 E37) once the owner has given
-// the rack an estimator (setEstimatorProvider).
+// the rack an estimator (setEstimatorProvider). The cards' Δ (hold to hear
+// only what the module adds, docs/13 S08) go to
+// EngineController::setModuleDeltaListen on the selected strip.
 #pragma once
 
 #include "Comparison.h"
@@ -95,5 +97,6 @@ private:
     EstimatorProvider estimatorProvider;
     ListenMatch listenMatch;
     int listenStrip = 0; // strip of the current ear holds (a strip switch releases them)
+    int deltaStrip = 0;  // strip of the current Δ hold (docs/13 S08; released the same way)
 };
 } // namespace flub::app::ui

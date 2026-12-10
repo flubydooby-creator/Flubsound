@@ -264,6 +264,30 @@ public:
         chains, which drops every audition. */
     void setAuditionBypass (int strip, int enableParamId, bool bypassed);
 
+    /** Delta listen (docs/13 S08, the header's hold-to-listen Δ): every strip
+        plays only what its chain adds, the processed sound minus the
+        time-aligned original (ProcessingChain::setDeltaListen; click-free).
+        Not a parameter: never stored, never marks the preset modified. Held
+        across a reconfiguration (the new chains get it). The caller must
+        release it. */
+    void setDeltaListen (bool on);
+    bool isDeltaListening() const noexcept { return deltaHeld; }
+    /** A module card's Δ: the strip plays only what that module adds
+        (ProcessingChain::setModuleDeltaListen); it takes precedence over the
+        header's Δ on that strip while held. false (nothing changes) for a
+        module without its own delta (the virtualiser). */
+    bool setModuleDeltaListen (int strip, int enableParamId, bool on);
+    /** The delta's level (ProcessingChain::getDeltaRmsDb / getDeltaPeakDb,
+        dBFS before the strip gain): one strip's, or with strip = -1 the
+        loudest of the strips whose delta runs. running = false while none
+        runs. */
+    struct DeltaReadout
+    {
+        bool running = false;
+        float rmsDb = -160.0f, peakDb = -160.0f;
+    };
+    DeltaReadout getDeltaReadout (int strip = -1);
+
     bool isStripActive (int strip) const noexcept { return host->isStripActive (strip); }
     /** The user's strip gain (persisted). The engine plays it (plus a
         comparison trim); ChatMix is a separate gain in the MixEngine (see
@@ -1071,6 +1095,12 @@ private:
     std::optional<AutoProfileRestorePoint> autoRestorePoint;
     juce::String autoAppliedPresetId, autoProfileError;
     juce::StringArray recentForegroundApps;
+
+    // Delta listen (docs/13 S08), message thread: what is held, handed to the
+    // newest engine's chains (setDeltaListen, onEngineConfigured, the timer).
+    void applyDeltaListen();
+    bool deltaHeld = false;
+    int deltaModuleStrip = -1, deltaModuleId = -1;
 
     // Tournament mode (docs/11 E55, message thread)
     void applyTournament();
