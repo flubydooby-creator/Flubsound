@@ -261,13 +261,17 @@ TEST_CASE ("App: MASTER meter - the master limiter holds the device's true peak;
     render (host, source, 2.0);
     const auto master = host.getMasterMeter().read();
     std::cerr << "    MASTER TP max " << master.truePeakMaxDb << " dBTP, I " << master.integratedLufs << " LUFS, PLR " << master.plrDb() << "\n";
-    // The master limiter's ceiling is -1 dBTP; its known true-peak overs on
-    // full-band material are +0.6 .. +0.9 dB (docs/13, "Measured, but not
-    // worth doing first"), still under 0 dBTP. The MASTER meter shows them.
-    CHECK_LE (master.truePeakMaxDb, 0.0f);
-    CHECK_GE (master.truePeakMaxDb, -3.0f);
+    // The master limiter's ceiling is -1 dBTP (its known true-peak overs, up
+    // to +0.9 dB, are on full-band material: docs/13, "Measured, but not
+    // worth doing first"); on this 1 kHz sine it holds it: -1.05 dBTP. The
+    // first build read -0.22 dBTP here: its reset cleared the true-peak
+    // interpolator, which rang on the limited sine (fixed 2026-12-10).
+    CHECK_LE (master.truePeakMaxDb, -0.9f);
+    CHECK_GE (master.truePeakMaxDb, -1.5f);
     CHECK_NEAR (master.plrDb(), master.truePeakMaxDb - master.integratedLufs, 1.0e-4);
-    CHECK_GE (master.plrDb(), 0.0f);
+    // A 1 kHz sine's peak equals its loudness (BS.1770's calibration), so its
+    // PLR is 0 within the 4x grid and the limiter's gain ripple (-0.004).
+    CHECK_NEAR (master.plrDb(), 0.0f, 0.05f);
 }
 
 TEST_CASE ("App: MASTER meter - the device callback meters the device buffer, a restart at the same rate keeps the measurement")

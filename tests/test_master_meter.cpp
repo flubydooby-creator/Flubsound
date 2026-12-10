@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 using namespace flub;
@@ -75,10 +76,16 @@ TEST_CASE ("MasterMeter: PLR is missing until there is an integrated reading, an
     CHECK_NEAR (r.integratedLufs, -10.0, 0.05);
     CHECK_NEAR (r.truePeakMaxDb, -10.0, 0.05);
 
+    // The programme drops to -30 dBFS well before the reset: a 20 dB step in
+    // a sine rings in the true waveform itself (up to -25.6 dBTP right after
+    // it), which a reset at the step would rightly measure.
+    feedSine (m, -30.0, 0.2);
+    const float integratedBefore = m.read().integratedLufs;
+
     // A reset is taken at the next process(): the hold and the integration
     // start over, the live momentary keeps running.
     m.requestReset();
-    CHECK_NEAR (m.read().integratedLufs, -10.0, 0.05); // not yet: the audio thread takes it
+    CHECK (m.read().integratedLufs == integratedBefore); // not yet: the audio thread takes it
     feedSine (m, -30.0, 0.01);
     r = m.read();
     CHECK (r.resets == resetsAtStart + 1);
@@ -92,6 +99,44 @@ TEST_CASE ("MasterMeter: PLR is missing until there is an integrated reading, an
     CHECK_NEAR (r.maxMomentaryLufs, -30.0, 0.05); // nothing of the -10 dBFS part
     CHECK_NEAR (r.truePeakMaxDb, -30.0, 0.05);
     CHECK_NEAR (r.plrDb(), 0.0, 0.1);
+}
+
+TEST_CASE ("MasterMeter: a reset during a loud sine leaves the true-peak hold at the sine's true peak")
+{
+    // Until the self-check of 2026-12-10 a reset also cleared the true-peak
+    // interpolator, which then rang on the step from 0 to the programme: a
+    // -1.5 dBFS sine read up to -0.42 dBTP (997 Hz) / -0.62 dBTP (5 kHz)
+    // after a reset, red on the panel. The reset lands at 48 phases of the
+    // sine and of the block grid.
+    const float level = dbfs (-1.5);
+    for (const double hz : { 997.0, 5000.0 })
+    {
+        float worst = -200.0f;
+        for (int k = 0; k < 48; ++k)
+        {
+            MasterMeter m;
+            std::vector<float> l (kBlock), r (kBlock);
+            int64_t n = 0;
+            const auto feed = [&] (int len)
+            {
+                for (int i = 0; i < len; ++i, ++n)
+                    l[static_cast<size_t> (i)] = r[static_cast<size_t> (i)]
+                        = level * static_cast<float> (std::sin (kTwoPi * hz * static_cast<double> (n) / kFs));
+                const float* ptrs[2] = { l.data(), r.data() };
+                m.process (ptrs, 2, len);
+            };
+            feed (1 + (k * 37) % (kBlock - 1));
+            for (int b = 0; b < 20; ++b)
+                feed (kBlock);
+            m.requestReset();
+            for (int b = 0; b < 10; ++b)
+                feed (kBlock);
+            worst = std::max (worst, m.read().truePeakMaxDb);
+        }
+        std::printf ("    %.0f Hz sine at -1.5 dBFS: worst true-peak hold after a reset %.3f dBTP\n", hz, static_cast<double> (worst));
+        CHECK_LE (worst, -1.45f);
+        CHECK_GE (worst, -1.55f);
+    }
 }
 
 TEST_CASE ("MasterMeter: a device restart at the same rate keeps the measurement, a new rate starts one")

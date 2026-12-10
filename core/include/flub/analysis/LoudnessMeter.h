@@ -22,7 +22,8 @@
 //                window ending at any 10 ms hop (each 100 ms sub-block split
 //                into ten hops, the same samples), so a 400 ms burst that
 //                straddles the 100 ms grid reads within 0.06 LU (EBU Tech
-//                3341 cases 13 / 14; the 100 ms grid read up to 0.46 LU low).
+//                3341 cases 13 / 14; the 100 ms grid read up to 0.57 LU low,
+//                a 400 ms burst 50 ms off the grid).
 //                The live readings, the gating and LRA stay on the 100 ms
 //                grid, bit for bit as before.
 // process() only reads the block (const input), never modifies it.

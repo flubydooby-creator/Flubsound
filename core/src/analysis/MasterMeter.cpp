@@ -1,6 +1,8 @@
 // Flubsound Pro - the MASTER meter (docs/13 S15). See MasterMeter.h.
 #include "flub/analysis/MasterMeter.h"
 
+#include "flub/common/Math.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -30,10 +32,12 @@ bool MasterMeter::prepare (double sampleRate)
         return false; // same rate: keep measuring
     rate = wanted;
     loudness.prepare (rate, 2);
-    truePeak.prepare (2);
+    truePeak.prepare (2); // a cleared history: the device starts a new stream
+    peakBlock = peakHold = 0.0f;
+    peakSkip = 0;
     resetRequested.store (false, std::memory_order_relaxed);
     resetCount.fetch_add (1, std::memory_order_relaxed);
-    publish (0);
+    publish();
     return true;
 }
 
@@ -47,9 +51,13 @@ void MasterMeter::process (const float* const* channels, int numChannels, int nu
     if (resetRequested.exchange (false, std::memory_order_acq_rel))
     {
         loudness.resetIntegrated(); // the live momentary / short-term keep running
-        truePeak.reset();
+        // The hold starts over; the interpolator keeps its history (see the
+        // header: cleared, it would ring on the step from 0 to the programme),
+        // and its next kDelay outputs, audio from before the reset, stay out.
+        peakBlock = peakHold = 0.0f;
+        peakSkip = TruePeakDetector::kDelay;
         resetCount.fetch_add (1, std::memory_order_relaxed);
-        publish (0);
+        publish();
     }
     if (channels == nullptr || numSamples <= 0)
         return;
@@ -66,11 +74,30 @@ void MasterMeter::process (const float* const* channels, int numChannels, int nu
         return;
 
     loudness.process (block);
-    truePeak.process (block);
-    publish (block.numChannels);
+
+    // True peak: the plain maximum of the detector's 4x grid (as TruePeakMeter),
+    // the louder channel; the hold leaves out the outputs still to skip.
+    const int skip = std::min (peakSkip, numSamples);
+    float blockMax = 0.0f, holdMax = 0.0f;
+    for (int c = 0; c < block.numChannels; ++c)
+    {
+        const float* x = block.channel (c);
+        for (int i = 0; i < skip; ++i)
+            blockMax = std::max (blockMax, truePeak.processSample (c, x[i]));
+        for (int i = skip; i < numSamples; ++i)
+        {
+            const float y = truePeak.processSample (c, x[i]);
+            blockMax = std::max (blockMax, y);
+            holdMax = std::max (holdMax, y);
+        }
+    }
+    peakSkip -= skip;
+    peakBlock = blockMax;
+    peakHold = std::max (peakHold, holdMax);
+    publish();
 }
 
-void MasterMeter::publish (int blockChannels) noexcept FLUB_NONBLOCKING
+void MasterMeter::publish() noexcept FLUB_NONBLOCKING
 {
     constexpr auto rl = std::memory_order_relaxed;
     momentary.store (loudness.getMomentaryLufs(), rl);
@@ -79,12 +106,8 @@ void MasterMeter::publish (int blockChannels) noexcept FLUB_NONBLOCKING
     range.store (loudness.getLoudnessRangeLu(), rl);
     maxMomentary.store (loudness.getMaxMomentaryLufs(), rl);
     maxShortTerm.store (loudness.getMaxShortTermLufs(), rl);
-    // The last block's peak: only the channels it had (0 after a reset or a prepare).
-    float blockPeak = kNoReading;
-    for (int c = 0; c < blockChannels; ++c)
-        blockPeak = std::max (blockPeak, truePeak.getBlockDb (c));
-    peak.store (blockPeak, rl);
-    peakMax.store (truePeak.getMaxDbAllChannels(), rl);
+    peak.store (gainToDb (peakBlock), rl); // kNoReading (-160) after a reset or a prepare
+    peakMax.store (gainToDb (peakHold), rl);
     seconds.store (loudness.getMeasuredSeconds(), rl);
 }
 

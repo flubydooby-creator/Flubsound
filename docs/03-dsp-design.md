@@ -3556,6 +3556,7 @@ The meters provide standards-based measurement for the GUI, the loudness-matched
 | `TruePeakMeter` | per-channel true peak, last block and hold since reset | BS.1770-4 Annex 2 (4× oversampling) |
 | `LevelMeter` | per-channel sample peak (last block), RMS (300 ms), L/R correlation (300 ms) | IEC 60268-10-like ballistics |
 | `LoudnessFollower` | cheap K-weighted running loudness (one-pole, default 3 s) | control loops only (section 14) |
+| `MasterMeter` | the app's MASTER meter ([13 S15](13-studio-grade-roadmap.md)): a `LoudnessMeter` and a `TruePeakMeter` on the device buffer's first two channels, PLR, published as relaxed atomics, reset taken at the next block | as the two meters it holds |
 
 All meters only *read* the block (`process()` takes it as const) and add no latency to the audio.
 
@@ -3609,7 +3610,7 @@ L(window)   = −0.691 + 10 log10( Σ E_sub / (count · subBlockLength) )     fl
 momentary   = newest 4 sub-blocks (400 ms);   short-term = all 30 (3 s)
 ```
 
-- Readings update at exactly 10 Hz on the stream's 100 ms grid.
+- Readings update at exactly 10 Hz on the stream's 100 ms grid (the maxima are taken every 10 ms: *Max values and resets* below).
 - Each reads −160 ("−∞") until its window has completely filled since `reset()`: 400 ms for momentary, 3 s for short-term.
 - Host blocks are split at sub-block boundaries, per-channel sums extend in stream order and windows are summed oldest to newest. Every reading is therefore bit-identical for any host block size.
 
@@ -3635,9 +3636,10 @@ momentary   = newest 4 sub-blocks (400 ms);   short-term = all 30 (3 s)
 - libebur128 hops 1 s instead of 100 ms. The finer hop only gives the statistics more samples.
 
 **Max values and resets.**
-- `maxMomentary` and `maxShortTerm` are the largest readings since the measurement started.
+- `maxMomentary` and `maxShortTerm` are the loudest 400 ms / 3 s windows since the measurement started, taken every 10 ms ([13 S15](13-studio-grade-roadmap.md)). The same squares are also summed per hop: each sub-block splits at its rounded tenths (480 samples at 48 kHz, 441 at 44.1 kHz; a sub-block under 10 samples is one hop), and at every hop boundary the newest 40 / 300 hops are summed oldest to newest over the samples they hold. A 400 ms burst reads within 0.048 LU wherever it starts (EBU Tech 3341 cases 13 / 14 at 13 offsets, 44.1 and 48 kHz; the worst case, 5 ms off the hop grid, is 395 of 400 ms); on the 100 ms grid it read up to 0.57 LU low (50 ms off the grid: −23.573 LUFS for −23). The live readings, the gating and LRA stay on the 100 ms grid, bit for bit.
+- `getMeasuredSeconds()`: the programme since the measurement started (`prepare()`, `reset()`, `resetIntegrated()`); `isRangeProvisional()` is true for its first 60 s, when meters mark LRA as provisional (EBU Tech 3342).
 - `reset()` clears everything.
-- `resetIntegrated()` starts a new measurement (histograms, I, LRA, max values) while momentary and short-term keep running. Only windows that lie entirely after the reset join it; a partly accumulated sub-block is skipped.
+- `resetIntegrated()` starts a new measurement (histograms, I, LRA, max values, the measured time) while momentary and short-term keep running. Only windows that lie entirely after the reset join it; a partly accumulated sub-block is skipped, and the maxima skip a partly accumulated hop.
 
 **True peak** (`TruePeakMeter`): the 4× `TruePeakDetector` of §0.7 (161-tap Kaiser β 5 prototype, 40 taps/phase, `kDelay` = 20; phases flat within −0.02 / +0.04 dB up to 0.4535 fs). Per channel it keeps the maximum of the last block and a hold since `reset()`.
 - The reading is the plain maximum of four 4× grid points, *without* the limiter's parabolic refinement. A short transient whose peak falls between grid points can therefore read up to `cos(π f / 4 fs)` low: −0.17 dB at 0.25 fs, −0.55 dB at 0.45 fs. Sustained tones eventually land on the grid (test: 15–20 kHz sines within ±0.05 dB).
@@ -3662,6 +3664,7 @@ The meters have no parameter keys. Related controls: the GUI's *reset loudness* 
 | Reading | Ballistics / window | Update |
 |---|---|---|
 | momentary / short-term LUFS | rectangular 400 ms / 3 s windows | 10 Hz, 100 ms grid |
+| max momentary / short-term | the same windows, ending at any 10 ms hop | 100 Hz, 10 ms grid |
 | integrated, LRA | gated histograms since (re)start | 10 Hz |
 | true peak | last-block max + hold since reset | per block |
 | sample peak | last-block max | per block |
@@ -3671,7 +3674,7 @@ The meters have no parameter keys. Related controls: the GUI's *reset loudness* 
 ### 13.6 Latency & CPU
 
 - **Latency: 0.** Readings refer to audio already processed (test *latency is zero - readings refer to the audio already processed*). The true-peak detector's internal 20-sample interpolation delay only shifts *when* a peak is reported.
-- CPU (indicative, stereo, 48 kHz): `LoudnessMeter` **8–9 ns** per stereo sample (two double biquads per channel plus bookkeeping per 100 ms), `TruePeakMeter` **83–87 ns** (3 × 40 multiply-adds per channel-sample), `LevelMeter` **8.5–9.3 ns**.
+- CPU (indicative, stereo, 48 kHz): `LoudnessMeter` **8–9 ns** per stereo sample (two double biquads per channel plus bookkeeping per 100 ms), `TruePeakMeter` **83–87 ns** (3 × 40 multiply-adds per channel-sample), `LevelMeter` **8.5–9.3 ns**. The 10 ms maxima ([13 S15](13-studio-grade-roadmap.md)) add about 0.5 ns: 5.3–5.5 → 5.9–6.0 ns per stereo sample on the owner's PC (MSVC `/O2`, best of 7 × 120 s of noise). The app's `MasterMeter` (a `LoudnessMeter` plus a `TruePeakMeter` on the device buffer) costs about 60 ns per stereo sample, 0.29 % of a core at 48 kHz.
 
 ### 13.7 Gaming vs Music usage
 
@@ -3696,6 +3699,8 @@ The meters are identical in both modes. The GUI shows LUFS M/S/I and LRA, true p
   - *LoudnessMeter (adversarial): EBU Tech 3342 LRA cases at 44.1 and 96 kHz*
   - *LoudnessMeter: 192 kHz still meets Tech 3341 case 1*
   - *LoudnessMeter: 5.1 / 7.1 channel weighting (LFE excluded, surrounds +1.5 dB)* (5.1 SL/SR and 7.1 SL/SR +1.49 dB, 7.1 BL/BR 0 dB, LFE silent, no interpretation below 6 channels)
+  - *LoudnessMeter: EBU Tech 3341 case 13 - max momentary of a 400 ms -23 dBFS burst at any start offset* and *case 14 - ... at -38 .. -19 dBFS* (± 0.1 LU at 13 offsets, 44.1 and 48 kHz; worst 0.048 LU; both fail on the old 100 ms grid, which read −23.57 LUFS at 50 ms) ([13 S15](13-studio-grade-roadmap.md))
+  - *LoudnessMeter: EBU Tech 3341 case 10 - max short-term of a 3 s -23 dBFS burst at any start offset* and *case 11 - ... at -38 .. -19 dBFS* (± 0.1 LU; they pass on both grids: 0.066 → 0.007 LU)
 - **Windows, gating and resets:**
   - *LoudnessMeter: window timing - readings appear exactly when their window is full*
   - *LoudnessMeter: momentary window is a rectangular 400 ms window on a 100 ms grid*
@@ -3706,6 +3711,7 @@ The meters are identical in both modes. The GUI shows LUFS M/S/I and LRA, true p
   - *LoudnessMeter (adversarial): histogram gating matches a brute-force BS.1770 / Tech 3342 reference* (I within 0.002 LU, LRA within 0.02 LU, at 44.1–192 kHz and several block sizes)
   - *LoudnessMeter (adversarial): a noise passage sitting right on the relative gate*
   - *LoudnessMeter (adversarial): reset() / resetIntegrated() exactly on and off the 100 ms grid*
+  - *LoudnessMeter: measured seconds since the measurement started, and the provisional LRA (first 60 s)*
 - **Contract and robustness:**
   - *LoudnessMeter: process() only reads the block*
   - *LoudnessMeter: process, reset and getters do not allocate*
@@ -3721,6 +3727,8 @@ The meters are identical in both modes. The GUI shows LUFS M/S/I and LRA, true p
   - *LoudnessFollower (adversarial): recovers from NaN / Inf input*
 
 True peak: the three *TruePeakDetector* tests of §0.7 / §0.12 (`tests/test_primitives.cpp`).
+
+`MasterMeter` (`tests/test_master_meter.cpp`, [13 S15](13-studio-grade-roadmap.md)): a −23 dBFS stereo sine reads −23 LUFS, −23 dBTP and PLR 0.0; PLR is missing until there is an integrated reading, and a reset starts a new measurement; a restart at the same rate keeps the measurement, a new rate starts one; a mono device and null channels; LRA provisional for 60 s; process, requestReset and read do not allocate. Through the app's device callback: `tests/app/test_app_master_meter.cpp`.
 
 ### 13.9 Known limitations
 

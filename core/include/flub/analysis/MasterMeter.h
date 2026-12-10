@@ -9,10 +9,19 @@
 //
 //   momentary / short-term / integrated LUFS, LRA (LoudnessMeter: BS.1770 /
 //   EBU Tech 3341 / 3342; the maxima every 10 ms), true peak (the 4x
-//   TruePeakDetector the limiters use) of the last block and since the
-//   reset, PLR = true-peak maximum - integrated loudness (EBU Tech 3342's
-//   peak-to-loudness ratio of the whole measurement), and how long the
-//   measurement has run (LRA is provisional for its first 60 s).
+//   TruePeakDetector's grid maximum, as TruePeakMeter reads it) of the last
+//   block and since the reset, PLR = true-peak maximum - integrated loudness
+//   (the peak-to-loudness ratio of the whole measurement, as EBU Tech 3343
+//   uses it), and how long the measurement has run (LRA is provisional for
+//   its first 60 s).
+//
+// A reset starts a new measurement without disturbing the filters: the
+// loudness keeps its K-weighting state (LoudnessMeter::resetIntegrated) and
+// the true-peak interpolator keeps its history. Cleared, the interpolator
+// would see a step from 0 to the programme and ring: a -1.5 dBFS sine read
+// up to -0.42 dBTP after a reset (5 kHz: -0.62). The interpolator's first
+// TruePeakDetector::kDelay outputs after a reset describe audio from before
+// it, so they stay out of the new hold (as LoudnessMeter's windows).
 //
 // Threading: prepare() is non-RT (allocates the first time). process() is
 // the audio thread's (it only reads the samples and stores relaxed atomics).
@@ -21,8 +30,8 @@
 #pragma once
 
 #include "flub/analysis/LoudnessMeter.h"
-#include "flub/analysis/PeakMeters.h"
 #include "flub/common/Realtime.h"
+#include "flub/dsp/TruePeakDetector.h"
 
 #include <atomic>
 #include <cstdint>
@@ -77,10 +86,13 @@ public:
     Readings read() const noexcept;
 
 private:
-    void publish (int blockChannels) noexcept FLUB_NONBLOCKING;
+    void publish() noexcept FLUB_NONBLOCKING;
 
     LoudnessMeter loudness;
-    TruePeakMeter truePeak;
+    TruePeakDetector truePeak;     // 2 channels; its history is cleared only by prepare()
+    float peakBlock = 0.0f;        // the last block's true peak (linear, louder channel)
+    float peakHold = 0.0f;         // since the reset (linear)
+    int peakSkip = 0;              // detector outputs still to leave out of the hold after a reset (audio from before it)
     double rate = 0.0;
 
     std::atomic<bool> resetRequested { false };
