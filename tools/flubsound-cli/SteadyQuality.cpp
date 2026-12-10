@@ -4,7 +4,11 @@
 
 #include "flub/common/AudioBlock.h"
 #include "flub/common/Math.h"
+#include "flub/dsp/BassEngine.h"
+#include "flub/dsp/Crossover.h"
+#include "flub/dsp/LoudnessMaximizer.h"
 #include "flub/dsp/WeightedResidual.h"
+#include "flub/engine/MacroMap.h"
 #include "flub/engine/Parameters.h"
 #include "flub/engine/ProcessingChain.h"
 
@@ -708,9 +712,9 @@ std::vector<float> effectiveOf (const std::vector<float>& values, const SteadyOp
 
 } // namespace
 
-std::vector<float> steadyPink()
+std::vector<float> steadyPink (double seconds)
 {
-    const int n = samples (6.0);
+    const int n = samples (seconds);
     FastRandom rng (5959);
     std::vector<float> v (static_cast<size_t> (n));
     double b0 = 0.0, b1 = 0.0, b2 = 0.0, b3 = 0.0, b4 = 0.0, b5 = 0.0, b6 = 0.0, acc = 0.0;
@@ -737,11 +741,67 @@ std::vector<float> steadyPink()
 namespace
 {
 
+/** True when the maximizer's band stage (glue, LF-first limiter) is in the
+    path of a render with `values` (e: their effective values): the
+    maximizer is on and not held off, and its glue is armed (by the base
+    value or a macro, ProcessingChain::applyParameters) or its LF-first
+    limiter is on. */
+bool bandStageIn (const std::vector<float>& values, const std::vector<float>& e, const std::vector<int>& heldOff)
+{
+    if (e[static_cast<size_t> (MaximizerOn)] < 0.5f || std::find (heldOff.begin(), heldOff.end(), static_cast<int> (MaximizerOn)) != heldOff.end())
+        return false;
+    return values[static_cast<size_t> (MaxGlue)] > 0.0f || MacroMap::isArmed (values.data(), MaxGlue) || e[static_cast<size_t> (MaxGlue)] > 0.0f
+           || e[static_cast<size_t> (MaxLfLimit)] > 0.0f;
+}
+
+/** True when the bass engine is in the path of a render with effective
+    values `e` (on and not held off). */
+bool bassIn (const std::vector<float>& e, const std::vector<int>& heldOff)
+{
+    return e[static_cast<size_t> (BassOn)] >= 0.5f && std::find (heldOff.begin(), heldOff.end(), static_cast<int> (BassOn)) == heldOff.end();
+}
+
+/** Passes `x` through the bass engine's linear front end (subsonic
+    high-pass, mono bass) at the effective values `e`, as the loop's bass
+    span reference does (BassEngine::setLinearReference): the same engine,
+    its stages settled on silence first, then run on silence beside `x`. */
+void bassFront (std::vector<float>& x, const std::vector<float>& e)
+{
+    BassEngine engine;
+    ProcessSpec spec;
+    spec.sampleRate = kFs;
+    engine.prepare (spec);
+    BassEngineParams bp;
+    bp.monoBelowHz = e[static_cast<size_t> (BassMonoBelow)];
+    bp.subsonicHz = e[static_cast<size_t> (BassSubsonic)];
+    bp.subsonicOrder = std::lround (e[static_cast<size_t> (BassSubsonicOrder)]) == static_cast<long> (SubsonicOrderValue::Slope12) ? 2 : 4;
+    engine.setParams (bp);
+    const int block = spec.maxBlockSize, n = static_cast<int> (x.size());
+    std::vector<float> l (static_cast<size_t> (block)), r (l.size());
+    float* ch[2] = { l.data(), r.data() };
+    const auto silence = [&] (int len) {
+        std::fill (l.begin(), l.end(), 0.0f);
+        std::fill (r.begin(), r.end(), 0.0f);
+        engine.process (AudioBlock (ch, 2, len));
+    };
+    for (int i = 0; i < samples (1.0); i += block) // the switch-in crossfades and corner glides
+        silence (block);
+    for (int pos = 0; pos < n; pos += block)
+    {
+        engine.setLinearReference (x.data() + pos, 1.0f);
+        silence (std::min (block, n - pos));
+    }
+}
+
 /** The protection loop's metric (WeightedResidual) of a render against its
     input (mid): its readings (0.3 s averages) power-averaged every 10 ms
     over the last 4 s of the 6 s pink, so the figure does not depend on
-    where one 0.3 s average happens to end. */
-bool pinkResidual (const std::vector<float>& values, const SteadyOptions& o, double& audibleDb, double& residualDb, std::string& error)
+    where one 0.3 s average happens to end. As the loop's spans do (docs/13
+    S10), the reference passes the linear filters of the stages in the path:
+    the bass engine's subsonic high-pass and mono bass (`bassStage`) and the
+    maximizer's band-stage all-pass (`bandStage`): a phase is not distortion. */
+bool pinkResidual (const std::vector<float>& values, const SteadyOptions& o, bool bassStage, bool bandStage, double& audibleDb, double& residualDb,
+                   std::string& error)
 {
     const auto x = steadyPink();
     std::vector<std::vector<float>> out;
@@ -750,6 +810,20 @@ bool pinkResidual (const std::vector<float>& values, const SteadyOptions& o, dou
     std::vector<float> mid (x.size());
     for (size_t i = 0; i < mid.size(); ++i)
         mid[i] = 0.5f * (out[0][i] + out[1][i]);
+    auto reference = x;
+    if (bassStage)
+        bassFront (reference, effectiveOf (values, o));
+    if (bandStage)
+    {
+        ThreeBandSplitter allPass;
+        allPass.prepare (kFs, LoudnessMaximizer::kGlueLowMidHz, LoudnessMaximizer::kGlueMidHighHz);
+        for (auto& v : reference)
+        {
+            float low = 0.0f, middle = 0.0f, high = 0.0f;
+            allPass.processSample (0, v, low, middle, high);
+            v = low + middle + high;
+        }
+    }
     WeightedResidual meter;
     meter.prepare (kFs);
     const int tick = samples (0.010), from = samples (2.0), n = static_cast<int> (x.size());
@@ -758,7 +832,7 @@ bool pinkResidual (const std::vector<float>& values, const SteadyOptions& o, dou
     for (int a = 0; a < n; a += tick)
     {
         const int len = std::min (tick, n - a);
-        meter.process (x.data() + a, mid.data() + a, len);
+        meter.process (reference.data() + a, mid.data() + a, len);
         if (a >= from && meter.hasReading())
         {
             audible += std::pow (10.0, 0.1 * static_cast<double> (meter.getWeightedDb()));
@@ -786,9 +860,11 @@ bool measureStages (const std::vector<float>& values, const SteadyOptions& optio
     double unused = 0.0;
     SteadyOptions o = options;
     o.heldOff = all;
+    const auto band = [&e] (const std::vector<float>& v, const SteadyOptions& so) { return bandStageIn (v, e, so.heldOff); };
+    const auto bassOf = [&e] (const SteadyOptions& so) { return bassIn (e, so.heldOff); };
     if (! measureSteady (noSmooth, o, report.none, error)
-        || (options.stagePink && ! pinkResidual (noSmooth, o, report.pinkAudibleNoneDb, unused, error))
-        || (options.stagePink && ! pinkResidual (values, options, report.pinkAudibleAllDb, unused, error)))
+        || (options.stagePink && ! pinkResidual (noSmooth, o, bassOf (o), band (noSmooth, o), report.pinkAudibleNoneDb, unused, error))
+        || (options.stagePink && ! pinkResidual (values, options, bassOf (options), band (values, options), report.pinkAudibleAllDb, unused, error)))
         return false;
     for (const auto& s : kStages)
     {
@@ -810,8 +886,11 @@ bool measureStages (const std::vector<float>& values, const SteadyOptions& optio
             without.curves = false;
             const auto& withoutValues = s.enableId >= 0 ? values : noSmooth;
             if (! measureSteady (soloValues, solo, r.solo, error) || ! measureSteady (withoutValues, without, r.without, error)
-                || (options.stagePink && ! pinkResidual (soloValues, solo, r.pinkAudibleDb, r.pinkResidualDb, error))
-                || (options.stagePink && ! pinkResidual (withoutValues, without, r.pinkWithoutAudibleDb, unused, error)))
+                || (options.stagePink
+                    && ! pinkResidual (soloValues, solo, bassOf (solo), band (soloValues, solo), r.pinkAudibleDb, r.pinkResidualDb, error))
+                || (options.stagePink
+                    && ! pinkResidual (withoutValues, without, bassOf (without), band (withoutValues, without), r.pinkWithoutAudibleDb, unused,
+                                       error)))
                 return false;
         }
         report.stages.push_back (std::move (r));

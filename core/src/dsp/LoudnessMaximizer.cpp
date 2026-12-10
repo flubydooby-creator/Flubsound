@@ -26,9 +26,8 @@ constexpr float kClipFadeMs = 20.0f;
 constexpr float kGlueWarmupMs = 10.0f;
 constexpr int kClipWarmupExtra = 8; // clipper: 2 x oversampler latency + this
 
-// Glue: ThreeBandSplitter corners, per-band compressor (header contract).
-constexpr double kGlueLowMidHz = 120.0;
-constexpr double kGlueMidHighHz = 4000.0;
+// Glue: per-band compressor (header contract; the ThreeBandSplitter corners
+// are LoudnessMaximizer::kGlueLowMidHz / kGlueMidHighHz).
 constexpr float kGlueThresholdGain = 0.50118723f; // ceiling - 6 dB
 constexpr float kGlueAttackMs = 5.0f;
 constexpr float kGlueReleaseMs = 80.0f;

@@ -175,9 +175,9 @@ struct SteadyReport
 bool measureSteady (const std::vector<float>& values, const SteadyOptions& options, SteadyReport& report, std::string& error);
 
 /** The pink noise of the per-stage readings and of measureQuality's loudness
-    family: Kellet's filter on FastRandom (seed 5959), 6 s at 48 kHz,
-    -18 dBFS RMS. */
-std::vector<float> steadyPink();
+    family: Kellet's filter on FastRandom (seed 5959), 6 s (or `seconds`) at
+    48 kHz, -18 dBFS RMS. */
+std::vector<float> steadyPink (double seconds = 6.0);
 
 /** One stage of the chain for the per-stage readings. */
 struct StageReading

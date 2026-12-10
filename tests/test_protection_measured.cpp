@@ -23,6 +23,7 @@
 #include "flub/engine/Protection.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
@@ -385,6 +386,112 @@ TEST_CASE ("Chain: Done-when rows at Normal - stationary limiter-bound programme
         CHECK_LE (at3, b.residualDb);
         CHECK_GE (plr, b.plrDb - 0.5f);
     }
+}
+
+// docs/13 S10: the maximizer's band stage (glue, LF-first limiter) puts its
+// splitter's all-pass (120 Hz / 4 kHz) in the path whenever it is armed, at
+// unity band gains too. The drive span's 85 ms frames cannot fit that phase,
+// so an idle glue read -35.4 dB of audible residual on pink (Signature's
+// glue 0.15 held the loop at 44 % after 6 s and at its 30 % floor after
+// 30 s). The reference now passes the same all-pass; a riding glue still reads.
+TEST_CASE ("Chain: at Normal the maximizer's idle band stage reads no audible residual (its all-pass is in the drive span's reference too), a riding one still does (docs/13 S10)")
+{
+    const auto pink = pinkNoise (static_cast<int> (6.0 * kFs), std::pow (10.0f, -18.0f / 20.0f), 5959);
+    const auto run = [&] (float inputGainDb, float glue) {
+        ParameterStore store;
+        store.set (Mode, static_cast<float> (ModeValue::Music));
+        for (int id : { GateOn, EqOn, DynEqOn, BassOn, ClarityOn, SaturationOn, SpatialOn, VirtualizerOn, CompressorOn })
+            store.set (id, 0.0f);
+        store.set (MaximizerOn, 1.0f);
+        store.set (MaxGlue, glue);
+        store.set (InputGainDb, inputGainDb);
+        float residual = kMinusInfDb, scale = 1.0f, glueGr = 0.0f;
+        renderChain (store, pink, ProtectionStrength::Normal, 512, [&] (ProcessingChain& c, int end) {
+            if (end < static_cast<int> (1.0 * kFs))
+                return;
+            residual = std::max (residual, c.getDriveResidualDb());
+            scale = std::min (scale, c.meters().governorScale.load());
+            glueGr = std::min (glueGr, c.meters().glueGainReductionDb.load());
+        });
+        std::cout << "    measured maximizer alone, glue " << glue << ", pink at " << -18.0f + inputGainDb << " dBFS RMS: glue GR " << glueGr
+                  << " dB, drive-span audible residual max " << residual << " dB, governor scale min " << scale << "\n";
+        return std::array<float, 3> { residual, scale, glueGr };
+    };
+    // Idle: armed, but its bands stay under the threshold (ceiling - 6 dB).
+    const auto idle = run (0.0f, 0.15f);
+    CHECK (idle[2] > -0.01f);
+    CHECK_LE (idle[0], -100.0f); // was -35.8 dB
+    CHECK (idle[1] == 1.0f);     // was 0.552
+    // Riding: 10 dB hotter, the glue at 1 takes about 3 dB, and its gain
+    // riding reads (-48 dB, against -160 dB idle).
+    const auto riding = run (10.0f, 1.0f);
+    CHECK_LE (riding[2], -2.0f);
+    CHECK_GE (riding[0], -60.0f);
+}
+
+// docs/13 S10: the bass engine's subsonic high-pass (20 Hz, 24 dB/oct, on by
+// default) and mono bass are linear, but on a kick and bass line their long
+// impulse responses do not fit the bass span's 85 ms frames: the high-pass
+// alone read -35.4 dB of audible residual, mono bass below 120 Hz -1.3 dB, so
+// the loop held presets with kicks near its floor (Signature on a kick and
+// bass line at -12 dBFS: 34 %). The engine now passes the bass span's
+// reference through the same filters, sample by sample; a riding protection
+// still reads.
+TEST_CASE ("Chain: at Normal the bass engine's subsonic high-pass and mono bass read no audible residual on a kick and bass line (they are in the bass span's reference too), a riding protection still does (docs/13 S10)")
+{
+    // 120 bpm: a 45 Hz chirp kick on every beat and a bass note per beat
+    // (A1 F1 C2 G1 by bar), peak -1 dBFS (tests/test_scenes.cpp makeMusic's
+    // kick and bass).
+    const int n = static_cast<int> (6.0 * kFs);
+    std::vector<float> kickBass (static_cast<size_t> (n));
+    const double roots[4] = { 55.0, 43.65, 65.41, 49.0 };
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        const double at = static_cast<double> (i) / kFs;
+        const int beat = static_cast<int> (at / 0.5);
+        const double t = at - 0.5 * beat, root = roots[(beat / 4) % 4];
+        const double v = 0.9 * std::exp (-t / 0.12) * std::sin (kTwoPi * (45.0 * t + 0.3 * (1.0 - std::exp (-t / 0.03))))
+                         + 0.35 * std::exp (-t / 0.3) * (std::sin (kTwoPi * root * at) + 0.3 * std::sin (kTwoPi * 2.0 * root * at));
+        kickBass[static_cast<size_t> (i)] = static_cast<float> (v);
+        peak = std::max (peak, std::abs (static_cast<float> (v)));
+    }
+    for (auto& v : kickBass)
+        v *= std::pow (10.0f, -1.0f / 20.0f) / peak;
+    const auto run = [&] (const char* what, float boostDb, float monoBelowHz) {
+        ParameterStore store;
+        store.set (Mode, static_cast<float> (ModeValue::Music));
+        store.set (BoostIntensity, 0.0f);
+        for (int id : { GateOn, EqOn, DynEqOn, ClarityOn, SaturationOn, SpatialOn, VirtualizerOn, CompressorOn, MaximizerOn })
+            store.set (id, 0.0f);
+        store.set (BassOn, 1.0f);
+        store.set (BassBoostDb, boostDb);
+        store.set (BassBoostFreq, 60.0f);
+        store.set (BassMonoBelow, monoBelowHz);
+        float residual = kMinusInfDb, scale = 1.0f, withdrawn = 0.0f;
+        renderChain (store, kickBass, ProtectionStrength::Normal, 512, [&] (ProcessingChain& c, int end) {
+            if (end < static_cast<int> (1.0 * kFs))
+                return;
+            residual = std::max (residual, c.meters().governorBassResidualDb.load());
+            scale = std::min (scale, c.meters().governorScale.load());
+            withdrawn = std::max (withdrawn, c.meters().bassProtectionDb.load());
+        });
+        std::cout << "    measured bass engine alone, " << what << ": bass-span audible residual max " << residual
+                  << " dB, governor scale min " << scale << ", protection withdrew up to " << withdrawn << " dB\n";
+        return std::array<float, 3> { residual, scale, withdrawn };
+    };
+    // Linear: the subsonic high-pass (on by default), then mono bass at 120 Hz.
+    const auto subsonic = run ("boost 0 dB, the subsonic high-pass", 0.0f, 0.0f);
+    CHECK (subsonic[2] < 0.01f);
+    CHECK_LE (subsonic[0], -60.0f); // was -35.4 dB
+    CHECK (subsonic[1] == 1.0f);    // was 0.891
+    const auto mono = run ("boost 0 dB, the subsonic high-pass and mono bass below 120 Hz", 0.0f, 120.0f);
+    CHECK_LE (mono[0], -60.0f); // was -1.3 dB: the LR4's all-pass on the mid
+    CHECK (mono[1] == 1.0f);    // was 0.3
+    // Riding: 12 dB of shelf at 60 Hz that the protection withdraws on every kick.
+    const auto riding = run ("boost 12 dB at 60 Hz, the protection riding", 12.0f, 0.0f);
+    CHECK (riding[2] > 3.0f);
+    CHECK_GE (riding[0], -45.0f); // -21.1 dB (-17.8 dB with the high-pass read too)
 }
 
 TEST_CASE ("Chain: at Normal the output does not depend on the host block size while the measured loop acts (the spans, the PLR and the feed-forward step on the governor's grid)")

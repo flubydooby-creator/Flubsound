@@ -362,7 +362,8 @@ TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -34.6 dB on a wide pad (t
     measured ("Synthwave pad worst", rowOf (r, "pad").worstDb);
     measured ("Synthwave pad S", rowOf (r, "pad").side.residualDb);
     // KNOWN_GAP: target <= -60 dB per docs/13 S05. The audit read -33.0 dB on
-    // its own pad (docs/13 S10 Status: the 1.6 dB is not reconciled).
+    // its own pad, whose phases are not recorded: with eight other phase seeds
+    // the same pad reads -32.2 to -40.5 dB here (docs/13 S10 Status).
     CHECK_NEAR (rowOf (r, "pad").worstDb, -34.56, 0.5);
 }
 
@@ -471,33 +472,120 @@ TEST_CASE ("Per-stage readings attribute a residual to the stage that makes it: 
     CHECK_NEAR (rowOf (mx.solo, "sine997").worstDb, whole, 1.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the loop holds Signature at 44 % (target >= 80 %); its residual on pink comes from the maximizer stage")
+// ---------------------------------------------------------------------------
+// The protection loop at Normal on Signature (docs/13 S10: "the loop keeps at
+// least 80 % at Signature's settings, or the offending stage is fixed"), on
+// the per-stage readings' pink (steadyPink, -18 dBFS RMS).
+// ---------------------------------------------------------------------------
+namespace
+{
+RenderStats governedOnSignal (const std::vector<float>& values, const std::vector<float>& x, const std::vector<int>& heldOff = {})
 {
     io::AudioFileData in;
     in.sampleRate = kFs;
     in.numChannels = 2;
-    const auto x = steadyPink();
     in.channels = { x, x };
-    const auto values = signature();
-    const auto governor = [&] (const std::vector<int>& heldOff, RenderStats& st) {
-        std::vector<std::vector<float>> out;
-        int latency = 0;
-        std::string error;
-        const bool ok = renderPassHolding (in, values, 512, heldOff, out, latency, error, &st, ProtectionStrength::Normal);
-        if (! ok)
-            std::cerr << "    " << error << "\n";
-        REQUIRE (ok);
-    };
-    RenderStats all, noMax;
-    governor ({}, all);
-    governor ({ param::MaximizerOn }, noMax);
+    RenderStats st;
+    std::vector<std::vector<float>> out;
+    int latency = 0;
+    std::string error;
+    const bool ok = renderPassHolding (in, values, 512, heldOff, out, latency, error, &st, ProtectionStrength::Normal);
+    if (! ok)
+        std::cerr << "    " << error << "\n";
+    REQUIRE (ok);
+    return st;
+}
+
+RenderStats governedOn (const std::vector<float>& values, double seconds, const std::vector<int>& heldOff = {})
+{
+    return governedOnSignal (values, steadyPink (seconds), heldOff);
+}
+
+/** 120 bpm: a 45 Hz chirp kick on every beat and a bass note per beat (A1
+    F1 C2 G1 by bar), peak `peakDb` (tests/test_scenes.cpp makeMusic's kick
+    and bass). */
+std::vector<float> kickAndBass (double seconds, float peakDb)
+{
+    const int n = static_cast<int> (seconds * kFs);
+    std::vector<float> x (static_cast<size_t> (n));
+    const double roots[4] = { 55.0, 43.65, 65.41, 49.0 };
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        const double at = static_cast<double> (i) / kFs;
+        const int beat = static_cast<int> (at / 0.5);
+        const double t = at - 0.5 * beat, root = roots[(beat / 4) % 4];
+        const double v = 0.9 * std::exp (-t / 0.12) * std::sin (kTwoPi * (45.0 * t + 0.3 * (1.0 - std::exp (-t / 0.03))))
+                         + 0.35 * std::exp (-t / 0.3) * (std::sin (kTwoPi * root * at) + 0.3 * std::sin (kTwoPi * 2.0 * root * at));
+        x[static_cast<size_t> (i)] = static_cast<float> (v);
+        peak = std::max (peak, std::abs (static_cast<float> (v)));
+    }
+    for (auto& v : x)
+        v *= std::pow (10.0f, peakDb / 20.0f) / peak;
+    return x;
+}
+} // namespace
+
+TEST_CASE ("Protection Normal keeps Signature at 100 % on a kick and bass line: the bass engine's subsonic high-pass is no longer read as distortion (docs/13 S10; was 34 %, -31.2 dB)")
+{
+    // The subsonic high-pass (20 Hz, 24 dB/oct) is linear, but on kicks its
+    // long impulse response does not fit the bass span's 85 ms frames; the
+    // engine now passes the span's reference through it, sample by sample
+    // (BassEngine::setLinearReference). The line peaks at -12 dBFS, under
+    // the maximizer's limiting (at -1 dBFS its gain riding on the kicks is
+    // real IMD and the loop backs off for it).
+    const auto all = governedOnSignal (signature(), kickAndBass (8.0, -12.0f));
+    measured ("Signature on a kick and bass line, Normal: governor min", 100.0 * all.governorScaleMin, "%");
+    measured ("Signature on a kick and bass line, Normal: audible residual max", all.governorDriveResidualMaxDb);
+    CHECK (all.governorScaleMin >= 0.999f);              // was 0.340
+    CHECK (all.governorDistortionReasonPercent <= 0.0f); // was most of the render
+    CHECK_LE (all.governorDriveResidualMaxDb, -40.0f);   // was -31.2 dB (budget -35 dB); now -45.7 dB
+}
+
+TEST_CASE ("Protection Normal keeps Signature at 100 % on 6 s of pink: the maximizer's idle band stage is no longer read as distortion (docs/13 S10; was 44 %, -34.9 dB)")
+{
+    // The per-stage readings found the loop's figure in the maximizer stage,
+    // whose steady rows read -123 dB (chords) to -135 dB (997 Hz) alone: its
+    // glue's splitter all-pass (armed, at unity band gains on this pink) read
+    // -35 dB in the loop's 85 ms frames, at glue 0.001 and 1 alike. The drive
+    // span's reference now passes the same all-pass.
+    const auto all = governedOn (signature(), 6.0);
+    const auto noMax = governedOn (signature(), 6.0, { param::MaximizerOn });
     measured ("Signature, Normal: governor min", 100.0 * all.governorScaleMin, "%");
     measured ("Signature, Normal: audible residual max", all.governorDriveResidualMaxDb);
     measured ("Signature, Normal, the maximizer held off: governor min", 100.0 * noMax.governorScaleMin, "%");
     measured ("Signature, Normal, the maximizer held off: audible residual max", noMax.governorDriveResidualMaxDb);
-    // KNOWN_GAP: target >= 80 % per docs/13 S10 (or the offending stage fixed).
-    CHECK_NEAR (all.governorScaleMin, 0.443, 0.03);
-    CHECK_NEAR (all.governorDriveResidualMaxDb, -34.9, 0.3);
-    // The offending stage: with the maximizer held off the same loop keeps 80 % or more.
-    CHECK (noMax.governorScaleMin >= 0.8f);
+    CHECK (all.governorScaleMin >= 0.999f);                  // was 0.443
+    CHECK (all.governorDistortionReasonPercent <= 0.0f);     // was 94 %
+    CHECK_LE (all.governorDriveResidualMaxDb, -44.0f);       // was -34.9 dB: now the bass engine's share (budget -35 dB)
+    CHECK_NEAR (all.governorDriveResidualMaxDb, noMax.governorDriveResidualMaxDb, 1.0);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget steps Signature down on steady pink though no governed stage takes its PLR: 89 % after 12 s (79 % after 30 s, 71 % after 60 s; target >= 80 %) - Signature")
+{
+    const auto st = governedOn (signature(), 12.0);
+    measured ("Signature, Normal, 12 s: governor min", 100.0 * st.governorScaleMin, "%");
+    measured ("Signature, Normal, 12 s: dynamics reason", st.governorDynamicsReasonPercent, "%");
+    measured ("Signature, Normal, 12 s: output PLR min", st.governorPlrMinDb);
+    measured ("Signature, Normal, 12 s: audible residual max", st.governorDriveResidualMaxDb);
+    // KNOWN_GAP: target >= 80 % per docs/13 S10. The distortion budget no
+    // longer acts (above); the dynamics budget (PLR >= 8 dB, set point 8.5 dB
+    // or the input's PLR less 1 dB) steps the scale down 1 dB per probe.
+    CHECK_NEAR (st.governorScaleMin, 0.891, 0.02);
+    CHECK (st.governorDistortionReasonPercent <= 0.0f);
+    CHECK (st.governorDynamicsReasonPercent > 30.0f);
+    CHECK_NEAR (st.governorPlrMinDb, 8.39, 0.2);
+}
+
+TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget steps Signature down on steady pink though no governed stage takes its PLR: 89 % after 12 s (79 % after 30 s, 71 % after 60 s; target >= 80 %) - with Boost and the macros at 0 the PLR is the same and the loop still steps")
+{
+    // Nothing is left for the scale to govern (Boost and the three macros at
+    // 0; Signature's base drives and bass harmonics are 0), so the scale
+    // cannot raise the PLR: the output's PLR comes from ungoverned stages.
+    const auto st = governedOn (valuesFor ({ "--preset", "Flubsound Signature", "--boost", "0", "--macro", "1=0", "2=0", "3=0" }), 12.0);
+    measured ("Signature with Boost and the macros at 0, Normal, 12 s: governor min", 100.0 * st.governorScaleMin, "%");
+    measured ("Signature with Boost and the macros at 0, Normal, 12 s: output PLR min", st.governorPlrMinDb);
+    CHECK (st.governorScaleMin < 0.95f);
+    CHECK (st.governorDistortionReasonPercent <= 0.0f);
+    CHECK_NEAR (st.governorPlrMinDb, 8.39, 0.2);
 }
