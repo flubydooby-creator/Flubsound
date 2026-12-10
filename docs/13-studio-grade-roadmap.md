@@ -384,7 +384,7 @@ Status (2026-12-09, local, Windows, MSVC 19.51): built; the protection loop's 80
   - The maximizer's share is its multiband glue (0.15 in Signature; with Boost 0 and the glue at 0 the maximizer alone reads -160 dB). The loop does not govern the glue: it turns the bass boost, harmonics and drives down instead, which barely move what it measures. With the maximizer held off, the same loop keeps 89 %.
   - Not changed: a loop that turns down only the stage that contributes needs a governed glue, which changes the sound at Normal (question below). Protection stays Off by default, so no preset render moves (strict render diff: 0 moved values).
 - **Tests:** 33 new cases (20 in `tests/test_steady_quality.cpp`, 13 ratchet cases in `tests/test_cli_quality.cpp`), the slowest 1.4 s here; the ratchet checks every recorded row on every build.
-- **CI:** pending on `wip/studio-measure`.
+- **CI:** run 48522798728 on `wip/studio-measure` (8a095f2): the gcc, clang and MSVC core legs (every new case, so the recorded values hold within 0.5 dB there too), the sanitizers, RTSan and fuzz jobs green; the strict render diff on gcc: 155 of 155 renders equal. The macOS core leg did not start ("The configuration 'macos-14-arm64-us-default' is not supported", as on every branch since the base commit's run 48473858760), so the app, `asio` and `pipewire` jobs were skipped and Apple Clang is unchecked.
 - **Not checked:** gcc, clang and Apple Clang values come from CI (MSVC values are recorded for all; the margin is 0.5 dB); Synthwave's stages; nothing by ear (these are measurements).
 - **You:** should Protection Normal govern the maximizer's glue (or should the glue ride more slowly), so the loop keeps Signature's bass boost?
 
