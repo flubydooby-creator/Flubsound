@@ -106,7 +106,7 @@ bool DeviceAdviceBanner::refresh()
         advice = "Headset enhancement is ON: Footsteps and Detail capped at 30 %, virtual surround off (Settings > Audio).";
     else if (published != nullptr)
         advice = "Published correction for the " + juce::String::fromUTF8 (published->model.c_str())
-                 + ": Settings > Correction says where it is and how to import it.";
+                 + ": see Settings > Correction."; // short: the button and the tooltip say the rest
 
     juce::String tip;
     for (const auto& m : adv.messages)
