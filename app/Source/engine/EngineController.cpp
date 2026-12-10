@@ -292,6 +292,11 @@ EngineController::EngineController (Options opts)
     applyListeningLevel();
 
     loadDeviceProfiles();
+    // docs/13 (correction-6): a fallback onto an output a device profile
+    // knows (every profile is a headset) keeps the headphone voicing, even
+    // when its form factor says Speakers ("Speakers (Stealth 600PC Gen 3)").
+    host->setHeadsetRecogniser ([this] (const juce::String& output)
+                                { return deviceProfiles.match (output.toStdString(), 48000.0, 2).profile != nullptr; });
     preferredOutput = settings->getPreferredOutput();
     // docs/11 E51: "Follow the system default output", before the device opens;
     // picking an output in Settings > Audio ends it (the host says so).
@@ -440,6 +445,7 @@ void EngineController::shutdown()
     presets->onPresetWarnings = nullptr;
     host->onDeviceError = nullptr;
     host->onDeviceSafetyChanged = nullptr;
+    host->setHeadsetRecogniser ({}); // it reads deviceProfiles, which goes before the host
     host->closeDevice();
     host->stopAllCaptures();
 }
@@ -1352,6 +1358,14 @@ void EngineController::applyDeviceCorrection()
 
     if (! (next == host->getDeviceCorrection()))
         host->setDeviceCorrection (next);
+    // docs/13 S03: the contour counts the correction's level at the ear
+    // since the reference volume was set. A reference stored before S03 has
+    // no correction with it: it is taken as set with this output's (now
+    // designed), so the update changes nothing.
+    if (correctionEndpoint.isNotEmpty() && settings->getContourReferenceVolumeDb().has_value()
+        && ! settings->getContourReferenceCorrectionDb().has_value())
+        settings->setContourReferenceCorrectionDb (host->getDeviceCorrectionEarLevelDb());
+    applyListeningLevel();
 }
 
 std::optional<DeviceCorrectionEntry> EngineController::findDeviceCorrectionEntry() const
@@ -1391,8 +1405,42 @@ EngineController::DeviceCorrectionInfo EngineController::getDeviceCorrection() c
         const auto prediction = host->getDeviceCorrectionPrediction();
         info.maxBoostDb = prediction.maxBoostDb;
         info.maxBoostHz = prediction.atHz;
+        info.compareTrimDb = host->getDeviceCorrectionCompareTrimDb();
+        info.earLevelDb = host->getDeviceCorrectionEarLevelDb();
     }
     return info;
+}
+
+const flub::device::PublishedCorrection* EngineController::getPublishedCorrection (bool evenWithCurve) const
+{
+    if (currentOutputName.isEmpty() || (! evenWithCurve && findDeviceCorrectionEntry().has_value()))
+        return nullptr;
+    return flub::device::publishedCorrectionFor (deviceMatch, currentOutputName.toStdString());
+}
+
+juce::String EngineController::describePublishedCorrection (const flub::device::PublishedCorrection& correction)
+{
+    const auto text = [] (const std::string& s) { return juce::String::fromUTF8 (s.c_str()); };
+    juce::String t;
+    t << "Published correction for this headset: " << text (correction.model);
+    juce::StringArray about;
+    for (const auto* part : { &correction.source, &correction.target })
+        if (! part->empty())
+            about.add (text (*part));
+    if (! about.isEmpty())
+        t << " (" << about.joinIntoString ("; ") << ")";
+    t << ".\n";
+    // How to import it, in two lines.
+    t << "Get " << (correction.file.empty() ? "its ParametricEQ.txt" : "\"" + text (correction.file) + "\"") << " yourself";
+    juce::StringArray where;
+    for (const auto& l : correction.locations)
+        where.add (text (l));
+    if (! where.isEmpty())
+        t << " from " << where.joinIntoString (" or ");
+    t << ".\nImport it with Settings > Correction > Import ParametricEQ.txt..., with this headset as the output.";
+    if (! correction.headsetMode.empty())
+        t << "\n" << text (correction.headsetMode);
+    return t;
 }
 
 bool EngineController::importDeviceCorrection (const juce::File& file, juce::String& error, juce::StringArray* warnings)
@@ -2046,7 +2094,10 @@ void EngineController::applyEndpointVolume (const flub::platform::EndpointVolume
         // Following without a reference yet: this volume becomes it, so
         // nothing changes until the volume moves.
         if (settings->getContourFollowsVolume() && ! settings->getContourReferenceVolumeDb().has_value())
+        {
             settings->setContourReferenceVolumeDb (volume.volumeDb);
+            settings->setContourReferenceCorrectionDb (host->getDeviceCorrectionEarLevelDb()); // docs/13 S03
+        }
         // docs/11 E32 (c): the hearing guard's estimate (a failed read keeps the last).
         host->getMixEngine().getHearingGuard().setEndpointVolumeDb (volume.muted ? -std::numeric_limits<float>::infinity() : volume.volumeDb);
     }
@@ -2057,10 +2108,18 @@ void EngineController::applyListeningLevel()
 {
     listening.following = settings->getContourFollowsVolume();
     listening.referenceDb = settings->getContourReferenceVolumeDb();
+    // docs/13 S03: the headphone correction's level at the ear counts. A
+    // correction that plays 6 dB quieter, made up with 6 dB more volume,
+    // leaves the listening level (and the contour) where it was. The
+    // reference volume stores the correction it was set with (one stored
+    // before S03 gets the correction of the first output opened since:
+    // applyDeviceCorrection).
+    const float earLevelDb = host->getDeviceCorrectionEarLevelDb();
+    listening.correctionDb = earLevelDb - settings->getContourReferenceCorrectionDb().value_or (earLevelDb);
     // A failed read holds the last volume of the same output (a muted one
     // reads its volume as usual); nothing read yet: the parameter alone.
     listening.levelDb = listening.following && listening.referenceDb.has_value() && listeningHasRead
-                            ? listening.volumeDb - *listening.referenceDb
+                            ? listening.volumeDb - *listening.referenceDb + listening.correctionDb
                             : 0.0f;
     for (int s = 0; s < getNumStrips(); ++s)
         if (auto& chain = getChain (s); chain.getListeningLevelDb() != listening.levelDb)
@@ -2092,6 +2151,7 @@ void EngineController::setContourReferenceVolumeDb (float volumeDb)
     if (! std::isfinite (volumeDb))
         return;
     settings->setContourReferenceVolumeDb (volumeDb);
+    settings->setContourReferenceCorrectionDb (host->getDeviceCorrectionEarLevelDb()); // docs/13 S03
     applyListeningLevel();
     notify (Change::Settings);
 }

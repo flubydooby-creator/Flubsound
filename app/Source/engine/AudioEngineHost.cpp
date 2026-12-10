@@ -1928,7 +1928,8 @@ AudioEngineHost::OutputSelection AudioEngineHost::selectOutput (const OutputChoi
                                                                 int defaultIndex,
                                                                 const std::vector<flub::platform::OutputEndpointIdentity>& endpoints,
                                                                 const juce::String& inputDeviceName, bool inputFeedsStrip,
-                                                                const juce::StringArray& unavailable)
+                                                                const juce::StringArray& unavailable,
+                                                                const std::function<bool (const juce::String&)>& knownHeadset)
 {
     using flub::platform::AudioDeviceWatcher;
     using flub::platform::EndpointFormFactor;
@@ -2027,8 +2028,12 @@ AudioEngineHost::OutputSelection AudioEngineHost::selectOutput (const OutputChoi
     if (s.fallback && s.deviceName.isNotEmpty())
     {
         const auto form = present[static_cast<size_t> (outputs.indexOf (s.deviceName))].formFactor;
+        // A known headset (a device profile matches it) is headphones whatever
+        // its form factor says: a wireless dongle may report Speakers
+        // ("Speakers (Stealth 600PC Gen 3)", docs/13 correction-6).
         const bool headphones = form == EndpointFormFactor::Headphones || form == EndpointFormFactor::Headset
-                                || (form == EndpointFormFactor::Unknown && soundsLikeHeadphones (s.deviceName));
+                                || (form == EndpointFormFactor::Unknown && soundsLikeHeadphones (s.deviceName))
+                                || (knownHeadset && knownHeadset (s.deviceName));
         s.safeSpeakerProfile = ! headphones;
     }
     return s;
@@ -2184,6 +2189,12 @@ void AudioEngineHost::setFollowSystemDefault (bool follow)
     reselectOutput(); // nothing before openDevice()
 }
 
+void AudioEngineHost::setHeadsetRecogniser (std::function<bool (const juce::String&)> recogniser)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    headsetRecogniser = std::move (recogniser);
+}
+
 void AudioEngineHost::reselectOutput()
 {
     JUCE_ASSERT_MESSAGE_THREAD
@@ -2206,7 +2217,7 @@ void AudioEngineHost::reselectOutput()
         auto* device = deviceManager.getCurrentAudioDevice();
         // Following the system default: as if nothing were chosen (the choice is kept).
         next = selectOutput (followDefault ? OutputChoice {} : chosen, outputs, type->getDefaultDeviceIndex (false), endpointCache,
-                             setup.inputDeviceName, deviceInputFeedsStrip(), unavailableOutputs);
+                             setup.inputDeviceName, deviceInputFeedsStrip(), unavailableOutputs, headsetRecogniser);
         if (outputPin.isNotEmpty())
         {
             // docs/11 E53: the pinned output or nothing, never a fallback.

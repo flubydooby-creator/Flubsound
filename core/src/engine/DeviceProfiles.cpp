@@ -189,6 +189,22 @@ bool Database::load (const json::Value& root, std::string& error)
             p.sensitivity.impedanceOhm = figure ("impedanceOhm", 1.0, 100000.0);
             p.sensitivity.source = sv["source"].asString();
         }
+        // docs/13 S01: pointers to published corrections, per model.
+        for (const auto& c : v["publishedCorrections"].asArray())
+        {
+            PublishedCorrection pc;
+            pc.model = c["model"].asString();
+            pc.matchAny = normalisedWords (c["matchAny"]);
+            pc.file = c["file"].asString();
+            pc.source = c["source"].asString();
+            pc.target = c["target"].asString();
+            for (const auto& l : c["locations"].asArray())
+                if (l.isString() && ! l.asString().empty())
+                    pc.locations.push_back (l.asString());
+            pc.headsetMode = c["headsetMode"].asString();
+            if (! pc.model.empty() && ! pc.matchAny.empty())
+                p.publishedCorrections.push_back (std::move (pc));
+        }
 
         if (p.id.empty() || p.matchAny.empty())
         {
@@ -316,5 +332,16 @@ Advice adviceFor (const Match& m, double sampleRate, bool gamingMode)
     if (m.connection == Connection::Bluetooth || m.connection == Connection::BluetoothHandsFree)
         a.suggestedPreset = "Bluetooth Headphones";
     return a;
+}
+
+const PublishedCorrection* publishedCorrectionFor (const Match& m, const std::string& endpointName)
+{
+    if (m.profile == nullptr || m.connection == Connection::BluetoothHandsFree)
+        return nullptr;
+    const std::string n = normalise (endpointName);
+    for (const auto& c : m.profile->publishedCorrections)
+        if (containsAny (n, c.matchAny))
+            return &c;
+    return nullptr;
 }
 } // namespace flub::device

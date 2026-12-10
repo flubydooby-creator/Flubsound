@@ -86,7 +86,9 @@
 //              second off the audio thread and hands every strip's chain
 //              the volume minus the reference volume
 //              (setContourReferenceVolumeDb / useCurrentVolumeAsReference;
-//              ProcessingChain::setListeningLevelDb). getListeningLevel()
+//              ProcessingChain::setListeningLevelDb), plus the headphone
+//              correction's level change at the ear since the reference was
+//              set (docs/13 S03). getListeningLevel()
 //              for the UI. The contour itself is contour.on, per preset.
 // Hearing      getHearing() / setHearingSensitivity() / setHearingCap():
 //              the hearing guard's listening-level estimate, the daily dose
@@ -544,6 +546,8 @@ public:
         float preampDb = 0.0f;      // automatic preamp applied (<= 0 dB; 0 while off)
         double maxBoostDb = 0.0;    // predicted maximum boost of the curve incl. its own Preamp (docs/11 E11)
         double maxBoostHz = 0.0;
+        float compareTrimDb = 0.0f; // docs/13 S03: what Compare adds to the broadband gain (0 while off)
+        float earLevelDb = 0.0f;    // docs/13 S03: the estimated level change at the ear (0 while off)
         juce::String curveText;     // the stored curve (APO syntax)
     };
     DeviceCorrectionInfo getDeviceCorrection() const;
@@ -557,12 +561,23 @@ public:
                                      juce::StringArray* warnings = nullptr);
     /** On / off for the current endpoint's curve (persisted). */
     void setDeviceCorrectionEnabled (bool shouldBeEnabled);
-    /** Compare: the curve's filters off, its broadband gain (preamp) kept, so
-        the A/B is not a loudness comparison. Per session; ends when the
-        endpoint changes. */
+    /** Compare: the curve's filters off, its broadband gain (preamp) kept and
+        trimmed to the corrected side's estimated loudness at the ear
+        (docs/13 S03, DeviceCorrectionInfo::compareTrimDb), so the A/B is not
+        a loudness comparison. Per session; ends when the endpoint changes. */
     void setDeviceCorrectionCompare (bool comparing);
     /** Forgets the current endpoint's curve. */
     void removeDeviceCorrection();
+    /** docs/13 S01: the published correction the matched device profile
+        names for this output's model (presets/devices/device-profiles.json,
+        "publishedCorrections"): a pointer, no data. nullptr while no output
+        is open, for a model without one, on a Bluetooth hands-free link,
+        and once a curve is stored for the output (its status line shows
+        instead) unless `evenWithCurve`. */
+    const flub::device::PublishedCorrection* getPublishedCorrection (bool evenWithCurve = false) const;
+    /** Its text: what and where (plain text, no links), how to import it
+        (two lines) and the headset mode it assumes. */
+    static juce::String describePublishedCorrection (const flub::device::PublishedCorrection& correction);
 
     /** Device input -> strip policy (see AppSettings::DeviceInputMode). */
     void setDeviceInputMode (AppSettings::DeviceInputMode mode);
@@ -701,7 +716,12 @@ public:
         bool muted = false;             // the endpoint is muted (the level is held)
         float volumeDb = 0.0f;          // the endpoint's OS volume (dB), when known
         std::optional<float> referenceDb; // the user's reference volume (dB)
-        float levelDb = 0.0f;           // what the chains get: volume - reference (0 while not following)
+        float levelDb = 0.0f;           // what the chains get: volume - reference + correctionDb (0 while not following)
+        /** docs/13 S03: the headphone correction's estimated level change at
+            the ear since the reference was set (now minus then), counted in
+            levelDb: a correction that plays 6 dB quieter, made up with 6 dB
+            more volume, leaves the contour where it was. */
+        float correctionDb = 0.0f;
         juce::String device;            // the output endpoint read
         juce::String error;             // why the read failed
     };
@@ -712,7 +732,9 @@ public:
         Broadcasts Change::Settings. */
     void setContourFollowsVolume (bool follow);
     bool getContourFollowsVolume() const { return settings->getContourFollowsVolume(); }
-    /** Sets the reference volume (dB, persisted). Broadcasts Change::Settings. */
+    /** Sets the reference volume (dB, persisted), with the output's
+        correction as it is now (docs/13 S03: the contour counts the
+        correction's change since). Broadcasts Change::Settings. */
     void setContourReferenceVolumeDb (float volumeDb);
     /** "This is my reference volume": the volume read now. False (nothing
         changed) when it cannot be read. */

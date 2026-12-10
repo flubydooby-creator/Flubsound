@@ -67,6 +67,7 @@ MainComponent::MainComponent (EngineController& c)
     deviceError.refresh();
     addChildComponent (deviceBanner);
     deviceBanner.onDetailsRequested = [this] { openSettings (SettingsDialog::Page::Audio); }; // the full guidance is on the Audio page
+    deviceBanner.onCorrectionRequested = [this] { openSettings (SettingsDialog::Page::Correction); }; // docs/13 S01
     deviceBanner.refresh();
     addChildComponent (notices);
     notices.onVisibilityChanged = [this] { resized(); };

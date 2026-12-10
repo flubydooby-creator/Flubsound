@@ -14,6 +14,11 @@
 // caps Footsteps / Detail and the virtualiser on every strip
 // (EngineController::setOnboardEnhancement), "No" stores the answer. The
 // same switch is on the Settings > Audio page.
+// When the output's model has a published correction (docs/13 S01,
+// EngineController::getPublishedCorrection) and the output has no curve of
+// its own, the banner names it (after the enhancement question) and offers
+// "Correction..." (Settings > Correction: where it is, how to import it);
+// the tooltip and the accessible description carry its full text.
 #pragma once
 
 #include "engine/EngineController.h"
@@ -42,11 +47,15 @@ public:
     static juce::String connectionText (flub::device::Connection connection);
 
     std::function<void()> onDetailsRequested;
+    /** docs/13 S01: "Correction..." (shown while the banner names a
+        published correction) opens Settings > Correction. */
+    std::function<void()> onCorrectionRequested;
 
     /** True while it asks whether the headset's own enhancement is on. */
     bool isAskingEnhancement() const noexcept { return askingEnhancement; }
     juce::TextButton& getEnhancementOnButton() noexcept { return enhancementOnButton; }
     juce::TextButton& getEnhancementOffButton() noexcept { return enhancementOffButton; }
+    juce::TextButton& getCorrectionButton() noexcept { return correctionButton; }
     const juce::String& getAdviceText() const noexcept { return advice; }
 
     void paint (juce::Graphics& g) override;
@@ -57,7 +66,7 @@ private:
     void answerEnhancement (bool on);
 
     EngineController& controller;
-    juce::TextButton presetButton, detailsButton { "Details" }, dismissButton;
+    juce::TextButton presetButton, detailsButton { "Details" }, dismissButton, correctionButton { "Correction..." };
     juce::TextButton enhancementOnButton { "Yes, it is ON" }, enhancementOffButton { "No" };
     juce::String headline, advice, dismissedFor, deviceName, suggestedPreset;
     bool showing = false, askingEnhancement = false;

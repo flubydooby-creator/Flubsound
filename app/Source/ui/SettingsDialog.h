@@ -167,6 +167,9 @@ public:
     /** The Hotkeys page's text under the rows: the problems with their
         reasons, the recorder's prompt or refusal, a pick's outcome (tests). */
     juce::String getHotkeysSummary() const;
+    /** The Correction page's status block as last shown: the output, the
+        curve's line and the Compare trim (docs/13 S03; tests). */
+    juce::String getCorrectionStatusText() const;
 
     /** Output device + matched headset profile, connection, safety ceiling and
         the profile's guidance (EngineController::getDeviceAdvice), one line
@@ -187,6 +190,10 @@ public:
         preamp -5.7 dB (max boost +5.7 dB at 3.7 kHz)", "... off", or that the
         output has no correction / no output is open. */
     static juce::String describeDeviceCorrection (const EngineController::DeviceCorrectionInfo& info);
+    /** docs/13 S03: "Compare is level-matched at your ear: the uncorrected
+        side plays -1.3 dB (trim). The correction changes the level at your
+        ear by -7.8 dB (estimated)."; empty without an enabled curve. */
+    static juce::String describeCorrectionCompare (const EngineController::DeviceCorrectionInfo& info);
 
     /** The Processing page's listening-level line (docs/11 E32): the system
         volume read (or why it cannot be), the reference volume and the level

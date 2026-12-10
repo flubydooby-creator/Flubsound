@@ -1581,7 +1581,11 @@ TEST_CASE ("E22 room: the device correction's largest gain after its preamp lowe
         auto compare = boost6;
         compare.compare = true;
         dc.setSettingsNow (compare);
-        CHECK_NEAR (gainToDb (dc.getMaxGain()), 0.0f, 0.01f); // flat filters, the preamp (0 dB here) kept
+        // Flat filters, the preamp (0 dB here) kept and trimmed to the corrected
+        // side's loudness at the ear (docs/13 S03): up, within the allowance.
+        CHECK (dc.getCompareTrimDb() > 0.0f);
+        CHECK (dc.getCompareTrimDb() < 6.0f);
+        CHECK_NEAR (gainToDb (dc.getMaxGain()), dc.getCompareTrimDb(), 0.01f);
     }
     // In the engine, chat at -20 LUFS, the explosions' rumble boosted after
     // the sum. +2 dB: the master ceiling over the correction's gain

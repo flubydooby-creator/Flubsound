@@ -71,6 +71,27 @@ struct Sensitivity
     sine at full volume; NaN = not known, and then neither is the level). */
 float splAtFullScale (const Sensitivity& s, float sourceVrmsAtFullScale = std::numeric_limits<float>::quiet_NaN()) noexcept;
 
+/** docs/13 S01: where a published headphone correction for one model of a
+    profile's family can be found. A pointer only: Flubsound ships no curve
+    and opens nothing; the app shows these strings as plain, selectable text
+    (Settings > Correction, the device banner) while the output has no
+    correction of its own (EngineController::getPublishedCorrection). JSON,
+    per profile: "publishedCorrections": [{"model": ..., "matchAny": [...],
+    "file": ..., "source": ..., "target": ..., "locations": [...],
+    "headsetMode": ...}]; an entry without a model or tokens is skipped. */
+struct PublishedCorrection
+{
+    std::string model;                  // "Turtle Beach Stealth 600 Gen 3"
+    std::vector<std::string> matchAny;  // normalised model tokens; any one in the endpoint name selects it
+    std::string file;                   // the file to get ("Turtle Beach Stealth 600 Gen 3 ParametricEQ.txt")
+    std::string source;                 // "AutoEq results > Rtings > Bruel & Kjaer 5128 over-ear"
+    std::string target;                 // "Harman over-ear target, 48000 Hz"
+    std::vector<std::string> locations; // plain text, never opened ("github.com/jaakkopasanen/AutoEq")
+    std::string headsetMode;            // the mode the measurement assumes ("Set the headset to its default EQ ...")
+
+    bool operator== (const PublishedCorrection&) const = default;
+};
+
 struct Profile
 {
     std::string id;          // "turtle-beach-stealth"
@@ -94,6 +115,7 @@ struct Profile
     std::string musicPreset, gamingPreset;
     std::vector<std::string> notes;
     Sensitivity sensitivity;            // docs/11 E32 (c); unknown unless the file gives one
+    std::vector<PublishedCorrection> publishedCorrections; // docs/13 S01, per model of the family
     bool labVerified = false;           // validated on real hardware in the device lab
 };
 
@@ -164,4 +186,10 @@ private:
 /** Connection- and profile-specific safety caps and guidance. gamingMode
     selects the preset suggestion. */
 Advice adviceFor (const Match& m, double sampleRate, bool gamingMode);
+
+/** docs/13 S01: the matched profile's published correction whose model
+    token is in `endpointName` (whole words, like matchAny); nullptr for no
+    profile, no such model, or a Bluetooth hands-free link (narrowband
+    speech audio, not the measured headphone sound). */
+const PublishedCorrection* publishedCorrectionFor (const Match& m, const std::string& endpointName);
 } // namespace flub::device

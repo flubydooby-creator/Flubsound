@@ -66,9 +66,15 @@ DeviceAdviceBanner::DeviceAdviceBanner (EngineController& c) : controller (c)
     enhancementOffButton.setTooltip ("The headset plays flat: Flubsound's macros play in full on this output. Change it any time in "
                                      "Settings > Audio.");
     enhancementOffButton.onClick = [this] { answerEnhancement (false); };
+    // docs/13 S01: the published correction for this headset (a pointer).
+    correctionButton.setTooltip ("Where the published correction for this headset is and how to import it (Settings > Correction)");
+    correctionButton.onClick = [this] {
+        if (onCorrectionRequested)
+            onCorrectionRequested();
+    };
     for (auto* b : { &presetButton, &detailsButton, &dismissButton })
         addAndMakeVisible (b);
-    for (auto* b : { &enhancementOnButton, &enhancementOffButton })
+    for (auto* b : { &enhancementOnButton, &enhancementOffButton, &correctionButton })
         addChildComponent (b);
     setVisible (false);
 }
@@ -84,8 +90,10 @@ bool DeviceAdviceBanner::refresh()
     deviceName = controller.getOutputDeviceName();
     const auto onboard = controller.getOnboardEnhancement();
     askingEnhancement = onboard.offered && ! onboard.answered;
-    const bool want = deviceName.isNotEmpty() && (profile.isNotEmpty() || bluetooth) && (! adv.messages.empty() || askingEnhancement)
-                      && deviceName != dismissedFor;
+    // docs/13 S01: a published correction for this model, while the output has none.
+    const auto* published = controller.getPublishedCorrection();
+    const bool want = deviceName.isNotEmpty() && (profile.isNotEmpty() || bluetooth)
+                      && (! adv.messages.empty() || askingEnhancement || published != nullptr) && deviceName != dismissedFor;
 
     headline = profile.isNotEmpty() ? profile : deviceName;
     if (const auto ct = connectionText (connection); ct.isNotEmpty())
@@ -96,10 +104,15 @@ bool DeviceAdviceBanner::refresh()
         advice = "Is the headset's own enhancement on (Superhuman Hearing, on-board EQ or surround)?";
     else if (onboard.on)
         advice = "Headset enhancement is ON: Footsteps and Detail capped at 30 %, virtual surround off (Settings > Audio).";
+    else if (published != nullptr)
+        advice = "Published correction for the " + juce::String::fromUTF8 (published->model.c_str())
+                 + ": Settings > Correction says where it is and how to import it.";
 
     juce::String tip;
     for (const auto& m : adv.messages)
         tip << (tip.isEmpty() ? "" : "\n") << juce::String::fromUTF8 (m.c_str());
+    if (published != nullptr)
+        tip << (tip.isEmpty() ? "" : "\n") << EngineController::describePublishedCorrection (*published);
     setTooltip (tip);
     setDescription (headline + ". " + tip);
 
@@ -116,6 +129,7 @@ bool DeviceAdviceBanner::refresh()
     }
     enhancementOnButton.setVisible (askingEnhancement);
     enhancementOffButton.setVisible (askingEnhancement);
+    correctionButton.setVisible (published != nullptr && ! askingEnhancement);
 
     const bool changed = want != showing;
     showing = want;
@@ -156,6 +170,11 @@ void DeviceAdviceBanner::resized()
         r.removeFromRight (6);
         enhancementOnButton.setBounds (r.removeFromRight (112));
     }
+    if (correctionButton.isVisible())
+    {
+        r.removeFromRight (6);
+        correctionButton.setBounds (r.removeFromRight (100));
+    }
     if (presetButton.isVisible())
     {
         r.removeFromRight (6);
@@ -181,7 +200,7 @@ void DeviceAdviceBanner::paint (juce::Graphics& g)
 
     // Text stops before the leftmost visible button.
     int textRight = dismissButton.getX();
-    for (auto* b : { &detailsButton, &presetButton, &enhancementOnButton, &enhancementOffButton })
+    for (auto* b : { &detailsButton, &presetButton, &enhancementOnButton, &enhancementOffButton, &correctionButton })
         if (b->isVisible())
             textRight = juce::jmin (textRight, b->getX());
     r.setRight (textRight - 10);

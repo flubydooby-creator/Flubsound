@@ -465,7 +465,9 @@ public:
         Style::set (enabledToggle, "switch");
         enabledToggle.onClick = [this] { controller.setDeviceCorrectionEnabled (enabledToggle.getToggleState()); refresh(); };
         compareButton.setClickingTogglesState (true);
-        Style::describe (compareButton, "Compare", "Hear the output without the correction's filters, at the same broadband level (the preamp stays)");
+        Style::describe (compareButton, "Compare",
+                         "Hear the output without the correction's filters, at the corrected sound's estimated loudness at your ear "
+                         "(the trim is shown above), so the louder side does not win");
         compareButton.onClick = [this] { controller.setDeviceCorrectionCompare (compareButton.getToggleState()); refresh(); };
         Style::describe (importButton, "Import ParametricEQ.txt", "An AutoEQ or Equalizer APO / Peace ParametricEQ.txt for this output device");
         importButton.onClick = [this] { chooseFile(); };
@@ -478,6 +480,23 @@ public:
         for (auto* b : { static_cast<juce::Component*> (&importButton), static_cast<juce::Component*> (&enabledToggle),
                          static_cast<juce::Component*> (&compareButton), static_cast<juce::Component*> (&removeButton) })
             addAndMakeVisible (*b);
+
+        // docs/13 S01: the published correction for this headset, as plain
+        // selectable text (no links; Ctrl+C or the context menu copies it).
+        pointerText.setMultiLine (true, true);
+        pointerText.setReadOnly (true);
+        pointerText.setCaretVisible (false);
+        pointerText.setScrollbarsShown (false);
+        pointerText.setPopupMenuEnabled (true);
+        pointerText.setIndents (0, 0);
+        pointerText.setBorder (kPointerPadding); // inside the look-and-feel's outline
+        pointerText.setFont (Theme::font (12.0f));
+        pointerText.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+        pointerText.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+        pointerText.setColour (juce::TextEditor::textColourId, Palette::text.withAlpha (0.85f));
+        Style::describe (pointerText, "Published correction for this headset",
+                         "Where a published correction for this headset is and how to import it (plain text: select it to copy)");
+        addChildComponent (pointerText);
         refresh();
     }
 
@@ -490,11 +509,30 @@ public:
         compareButton.setEnabled (info.hasCurve && info.enabled);
         removeButton.setEnabled (info.hasCurve);
         importButton.setEnabled (info.endpoint.isNotEmpty());
-        const auto text = (info.endpoint.isNotEmpty() ? "Output: " + info.endpoint : juce::String ("No output device open.")) + "\n"
-                          + describeDeviceCorrection (info);
+        auto text = (info.endpoint.isNotEmpty() ? "Output: " + info.endpoint : juce::String ("No output device open.")) + "\n"
+                    + describeDeviceCorrection (info);
+        if (const auto compare = describeCorrectionCompare (info); compare.isNotEmpty())
+            text << "\n" << compare;
         if (text != statusText)
         {
             statusText = text;
+            repaint();
+        }
+
+        // docs/13 S01: the pointer while the output has no curve. Its room
+        // is kept while the output's model has one (with or without a curve),
+        // so an import or a remove moves nothing on the page.
+        const auto* shown = controller.getPublishedCorrection();
+        const auto* forModel = controller.getPublishedCorrection (true);
+        const auto pointer = shown != nullptr ? EngineController::describePublishedCorrection (*shown) : juce::String();
+        const auto reserved = forModel != nullptr ? EngineController::describePublishedCorrection (*forModel) : juce::String();
+        if (pointer != pointerText.getText())
+            pointerText.setText (pointer, false);
+        pointerText.setVisible (pointer.isNotEmpty());
+        if (reserved != reservedPointer)
+        {
+            reservedPointer = reserved;
+            resized();
             repaint();
         }
     }
@@ -526,7 +564,7 @@ public:
         g.drawFittedText (kIntro, introArea, juce::Justification::topLeft, 5, 1.0f);
         g.setFont (Theme::font (12.5f));
         g.setColour (Palette::text.withAlpha (0.88f));
-        g.drawFittedText (statusText, statusArea, juce::Justification::topLeft, 3, 1.0f);
+        g.drawFittedText (statusText, statusArea, juce::Justification::topLeft, kStatusLines, 1.0f);
         if (message.isNotEmpty())
         {
             g.setFont (Theme::font (11.5f));
@@ -544,7 +582,7 @@ public:
         const int introLines = juce::jlimit (1, 5, static_cast<int> (std::ceil (juce::GlyphArrangement::getStringWidth (Theme::font (11.5f), kIntro) / width)) + 1);
         introArea = r.removeFromTop (introLines * 15 + 4);
         r.removeFromTop (10);
-        statusArea = r.removeFromTop (3 * 17);
+        statusArea = r.removeFromTop (kStatusLines * 17);
         r.removeFromTop (8);
         auto buttons = r.removeFromTop (kRowHeight);
         importButton.setBounds (buttons.removeFromLeft (200).reduced (0, 2));
@@ -555,7 +593,24 @@ public:
         r.removeFromTop (8);
         enabledToggle.setBounds (r.removeFromTop (26).withWidth (360));
         r.removeFromTop (12);
-        messageArea = r.removeFromTop (8 * 15);
+        // docs/13 S01: room for the pointer's text at this width (measured on
+        // the model's text, so it does not depend on whether a curve is stored).
+        int pointerHeight = 0;
+        if (reservedPointer.isNotEmpty())
+        {
+            juce::AttributedString measure;
+            measure.setText (reservedPointer);
+            measure.setFont (Theme::font (12.0f));
+            measure.setWordWrap (juce::AttributedString::byWord);
+            juce::TextLayout layout;
+            layout.createLayout (measure, static_cast<float> (juce::jmax (80, r.getWidth() - kPointerPadding.getLeftAndRight() - 4)));
+            pointerHeight = juce::roundToInt (std::ceil (layout.getHeight())) + kPointerPadding.getTopAndBottom()
+                            + 15; // + a line of slack (the editor wraps on its own)
+        }
+        pointerText.setBounds (r.removeFromTop (pointerHeight));
+        if (pointerHeight > 0)
+            r.removeFromTop (10);
+        messageArea = r.removeFromTop (juce::jmin (8 * 15, juce::jmax (0, r.getHeight())));
     }
 
 private:
@@ -576,9 +631,14 @@ private:
                               });
     }
 
+    static constexpr int kStatusLines = 5; // output, curve and its preamp, the Compare trim (2 lines at the narrowest)
+    inline static const juce::BorderSize<int> kPointerPadding { 6, 8, 6, 8 };
+
     EngineController& controller;
     juce::TextButton importButton { "Import ParametricEQ.txt..." }, compareButton { "Compare" }, removeButton { "Remove" };
     juce::ToggleButton enabledToggle { "Correction on for this output" };
+    juce::TextEditor pointerText;    // docs/13 S01
+    juce::String reservedPointer;    // the model's pointer text (its room is kept while it has one)
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String statusText, message;
     bool messageIsError = false;
@@ -2580,6 +2640,8 @@ juce::String SettingsDialog::describeListeningLevel (const EngineController::Lis
         t << "The system volume cannot be read" << (level.error.isNotEmpty() ? " (" + level.error + ")" : juce::String());
     if (level.referenceDb.has_value())
         t << ", reference " << Theme::formatSignedDb (*level.referenceDb) << " dB";
+    if (std::abs (level.correctionDb) >= 0.05f) // docs/13 S03
+        t << ", headphone correction " << Theme::formatSignedDb (level.correctionDb) << " dB at the ear since the reference was set";
     return t << ": the contour plays " << Theme::formatSignedDb (level.levelDb) << " dB re the reference.";
 }
 
@@ -2644,6 +2706,16 @@ juce::String SettingsDialog::describeDeviceCorrection (const EngineController::D
       << juce::String (info.maxBoostDb, 1) << " dB at " << hz << ")";
     if (info.comparing)
         s << "  -  comparing (filters off)";
+    return s;
+}
+
+juce::String SettingsDialog::describeCorrectionCompare (const EngineController::DeviceCorrectionInfo& info)
+{
+    if (info.endpoint.isEmpty() || ! info.hasCurve || ! info.enabled)
+        return {};
+    juce::String s;
+    s << "Compare is level-matched at your ear: the uncorrected side plays " << Theme::formatSignedDb (info.compareTrimDb)
+      << " dB (trim). The correction changes the level at your ear by " << Theme::formatSignedDb (info.earLevelDb) << " dB (estimated).";
     return s;
 }
 
@@ -2719,6 +2791,11 @@ void SettingsDialog::showPage (Page page)
 juce::String SettingsDialog::getHotkeysSummary() const
 {
     return hotkeysPage->getSummary();
+}
+
+juce::String SettingsDialog::getCorrectionStatusText() const
+{
+    return correctionPage->getStatusText();
 }
 
 void SettingsDialog::timerCallback()

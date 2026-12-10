@@ -262,10 +262,16 @@ TEST_CASE ("App: device correction (E15): off, compare and remove; rendered thro
     std::cout << "    with the bell's preamp 200 Hz: " << corrected << " dB\n";
     CHECK_NEAR (corrected - flat, controller.getHost().getDeviceCorrection().curve.responseDb (0, 200.0, 48000.0) - 6.0, 0.05);
 
-    // Compare: filters off, the broadband gain kept (level-fair A/B): flat at -6 dB.
+    // Compare: filters off, the broadband gain kept and trimmed to the
+    // corrected side's estimated loudness at the ear (docs/13 S03): flat at
+    // -6 dB plus the trim, which is up for a boost (never over the bell's 0 dB).
     controller.setDeviceCorrectionCompare (true);
     CHECK (controller.getDeviceCorrection().comparing);
-    CHECK_NEAR (renderedGainDb (controller, music, 3000.0) - flat, -6.0, 0.05);
+    const float trim = controller.getDeviceCorrection().compareTrimDb;
+    CHECK (trim > 0.5f);
+    CHECK (trim < 6.0f);
+    CHECK_NEAR (renderedGainDb (controller, music, 3000.0) - flat, -6.0 + trim, 0.05);
+    CHECK_NEAR (renderedGainDb (controller, music, 200.0) - flat, -6.0 + trim, 0.05);
     controller.setDeviceCorrectionCompare (false);
     CHECK_NEAR (renderedGainDb (controller, music, 3000.0) - flat, 0.0, 0.05); // +6 bell -6 preamp
 

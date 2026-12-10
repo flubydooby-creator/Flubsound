@@ -212,7 +212,10 @@ struct DeviceCorrectionSettings
 {
     CorrectionCurve curve;
     bool enabled = true;  // false: the correction is off (flat, unity gain)
-    bool compare = false; // momentary A/B: flat filters, the automatic preamp kept (level-fair)
+    /** Momentary A/B: flat filters, the broadband gain (both preamps) kept
+        and trimmed to the corrected side's estimated loudness at the ear
+        (docs/13 S03, getCompareTrimDb). */
+    bool compare = false;
     float allowanceDb = 0.0f; // headroom the automatic preamp may leave out (E11)
 
     bool operator== (const DeviceCorrectionSettings&) const = default;
@@ -253,6 +256,16 @@ public:
         0 while off) and the prediction it came from. */
     float getPreampDb() const noexcept { return preampDb; }
     const headroom::Prediction& getPrediction() const noexcept { return prediction; }
+    /** Control thread, docs/13 S03 (CorrectionLoudness.h): the gain
+        Compare adds to the broadband gain so that it plays at the corrected
+        side's estimated loudness at the ear (dB; 0 while off). A positive
+        trim never takes Compare above the corrected side's own maximum gain
+        (prediction + preamp). */
+    float getCompareTrimDb() const noexcept { return compareTrimDb; }
+    /** Control thread, docs/13 S03: the correction's estimated loudness
+        change at the ear against no correction (dB; 0 while off), the same
+        while comparing (Compare is matched to it). */
+    float getEarLevelDb() const noexcept { return earLevelDb; }
 
     /** AUDIO THREAD (or while process() cannot run): the largest
         steady-state gain (linear) of the curve now running, after its
@@ -285,7 +298,7 @@ private:
 
     // Control thread
     DeviceCorrectionSettings settings;
-    float preampDb = 0.0f;
+    float preampDb = 0.0f, compareTrimDb = 0.0f, earLevelDb = 0.0f;
     headroom::Prediction prediction;
     double sampleRate = 48000.0;
     bool unsent = false; // settings not yet handed over (ring full)

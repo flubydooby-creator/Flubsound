@@ -17,6 +17,7 @@
 
 #include "engine/AudioEngineHost.h"
 
+#include "flub/engine/DeviceProfiles.h"
 #include "flub/engine/Parameters.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -664,4 +665,50 @@ TEST_CASE ("App: E51 the safe speaker profile trims the output by 6 dB on the au
     CHECK (allocations == 0);
     if (flubapptest::lockCountingAvailable())
         CHECK (locks == 0);
+}
+
+TEST_CASE ("App: correction-6 a fallback onto a known headset whose endpoint says Speakers keeps the headphone voicing")
+{
+    // The Turtle Beach Stealth 600PC Gen 3's dongle reports the Speakers form
+    // factor, hence its name. A device profile knows it is a headset
+    // (EngineController installs the recogniser from its device profiles).
+    const juce::String kStealth600 ("Speakers (Stealth 600PC Gen 3)");
+    const auto stealth600 = endpoint (kStealth600, "{0.0.0.00000000}.{s600}", "USB\\VID_10F5&PID_224C&MI_00", EndpointFormFactor::Speakers,
+                                      EndpointTransport::Usb);
+    flub::device::Database profiles;
+    std::string error;
+    REQUIRE (profiles.loadBuiltIn (error));
+    const auto knownHeadset = [&profiles] (const juce::String& name) { return profiles.match (name.toStdString(), 48000.0, 2).profile != nullptr; };
+
+    // selectOutput: without the recogniser (before) the form factor alone
+    // gave the safe speaker profile; with it, a known headset keeps its voicing.
+    const AudioEngineHost::OutputChoice choice { kHeadset, "{0.0.0.00000000}.{port1}", juce::String (kStealthHw) };
+    auto s = AudioEngineHost::selectOutput (choice, { kCableIn, kStealth600 }, 0, { cableIn(), stealth600 }, kCableOut, true);
+    CHECK (s.deviceName == kStealth600);
+    CHECK (s.fallback);
+    CHECK (s.safeSpeakerProfile);
+    s = AudioEngineHost::selectOutput (choice, { kCableIn, kStealth600 }, 0, { cableIn(), stealth600 }, kCableOut, true, {}, knownHeadset);
+    CHECK (s.deviceName == kStealth600);
+    CHECK (s.fallback);
+    CHECK (! s.safeSpeakerProfile);
+    // Real speakers still get it.
+    s = AudioEngineHost::selectOutput (choice, { kCableIn, kSpeakers }, 0, { cableIn(), speakers() }, kCableOut, true, {}, knownHeadset);
+    CHECK (s.deviceName == kSpeakers);
+    CHECK (s.safeSpeakerProfile);
+
+    // Through the host: the saved headset is missing, the fallback is the dongle.
+    Rig rig;
+    rig.host.setHeadsetRecogniser (knownHeadset);
+    rig.backend->outputs = { kCableIn, kStealth600 };
+    rig.backend->inputs = { kCableOut };
+    rig.backend->defaultOutput = 0;
+    rig.watcher->endpoints = { cableIn(), stealth600 };
+    CHECK (rig.open (kHeadset, kCableOut, "{0.0.0.00000000}.{port1}", juce::String (kStealthHw)).isEmpty());
+    CHECK (rig.output() == kStealth600);
+    CHECK (rig.host.getOutputSelection().fallback);
+    CHECK (! rig.host.isSafeSpeakerProfileActive());
+    CHECK (! rig.host.getDeviceSafetyState().safeSpeakerProfile);
+    for (int strip = 0; strip < rig.host.getMixEngine().getNumStrips(); ++strip)
+        CHECK (! rig.host.getMixEngine().chain (strip).isAuditionBypassed (flub::param::VirtualizerOn));
+    CHECK (rig.run (60) > 0.01f);
 }

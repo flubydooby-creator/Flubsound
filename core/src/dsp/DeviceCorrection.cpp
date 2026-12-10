@@ -4,6 +4,7 @@
 #include "flub/dsp/DeviceCorrection.h"
 
 #include "flub/common/Math.h"
+#include "flub/dsp/CorrectionLoudness.h"
 
 #include <algorithm>
 #include <cmath>
@@ -238,7 +239,7 @@ bool DeviceCorrection::retryPending()
 DeviceCorrection::Design DeviceCorrection::makeDesign (const DeviceCorrectionSettings& s)
 {
     Design d;
-    preampDb = 0.0f;
+    preampDb = compareTrimDb = earLevelDb = 0.0f;
     prediction = {};
     if (! s.enabled)
         return d;
@@ -247,13 +248,27 @@ DeviceCorrection::Design DeviceCorrection::makeDesign (const DeviceCorrectionSet
     const double sr = sampleRate;
     prediction = headroom::predictMaxBoost ([&curve, sr] (double f) { return std::max (curve.responseDb (0, f, sr), curve.responseDb (1, f, sr)); });
     preampDb = headroom::preampDb (prediction, s.allowanceDb);
+    // docs/13 S03: the loudness at the ear, from the stored target's shape.
+    const auto ear = earloudness::estimate (curve, preampDb, sr);
+    compareTrimDb = static_cast<float> (ear.compareTrimDb);
+    earLevelDb = static_cast<float> (ear.levelDb);
+    // Compare is never raised above the corrected side's own maximum gain
+    // (for one broadband gain on both channels the trim cannot reach it:
+    // it is a weighted mean of the filters' response).
+    const float compareCapDb = preampDb + static_cast<float> (prediction.maxBoostDb);
 
     for (int ch = 0; ch < 2; ++ch)
     {
         const auto c = static_cast<size_t> (ch);
-        d.gain[c] = dbToGain (preampDb + curve.gainDb[c]);
+        const float broadbandDb = preampDb + curve.gainDb[c];
         if (s.compare)
-            continue; // the correction's broadband gain, without its filters
+        {
+            // The correction's broadband gain, without its filters, at the
+            // corrected side's estimated loudness at the ear.
+            d.gain[c] = dbToGain (std::min (broadbandDb + compareTrimDb, std::max (broadbandDb, compareCapDb)));
+            continue;
+        }
+        d.gain[c] = dbToGain (broadbandDb);
         int n = 0;
         for (int i = 0; i < curve.numFilters && n < kMaxSections; ++i)
         {
