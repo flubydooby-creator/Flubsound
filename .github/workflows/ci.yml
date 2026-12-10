@@ -394,7 +394,9 @@ jobs:
           esac
           mkdir -p pluginval-bin pluginval-logs
           curl -fsSL --retry 3 -o pluginval-bin/pluginval.zip "https://github.com/Tracktion/pluginval/releases/latest/download/$asset"
-          unzip -q -o pluginval-bin/pluginval.zip -d pluginval-bin
+          # The Windows image's Git Bash has had no unzip since 2026-12-10 (exit 127).
+          if command -v unzip > /dev/null; then unzip -q -o pluginval-bin/pluginval.zip -d pluginval-bin
+          else powershell -NoProfile -Command "Expand-Archive -Force -LiteralPath pluginval-bin/pluginval.zip -DestinationPath pluginval-bin"; fi
           [ "${{ runner.os }}" = Windows ] || chmod +x "pluginval-bin/$exe"
           vst3="$PWD/build/plugin/FlubsoundFX_artefacts/Release/VST3/Flubsound FX.vst3"
           logs="$PWD/pluginval-logs"
