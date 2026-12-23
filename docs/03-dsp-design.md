@@ -1838,8 +1838,8 @@ Sources: [`core/include/flub/dsp/StereoSpatializer.h`](../core/include/flub/dsp/
  R ─┘   S = (L − R) / 2                                                       └─► R' = M − S4
         │
         S  ─► d = HS_w(S) − S: 2nd-order high shelf (Q 1/√2) at spatial.lowCut
-           ─► (S + guard_w · d) × min(w, 1) ─────────────────────────────────────► S1   width
-        M, S ─► HP at spatial.lowCut ─► envelopes e_M, e_S; |d| ─► e_d ─► guard_w   (width polarity guard, §7.3.1; w > 1 only)
+           ─► min(w, 1) · S + Σ_b guard_b · B_b(d) ──────────────────────────────► S1   width
+        M, S ─► the same shape, bands B_1..B_4 ─► 1.5 s means ─► guard_b            (width polarity guard, §7.3.1; w > 1 only)
         S1 ─► S1 + guard · (bell 3 kHz, Q 0.5, +3 dB · focus (S1) − S1) ────────► S2   positional focus
         M, S1 ─► band-pass 3 kHz, Q 0.5 ─► envelopes e_M, e_S ─► guard ∈ [0, 1]   (polarity guard, §7.3.2)
         M  ─► HP 300 Hz ─► dip −7 dB @ 2 kHz, Q 0.4 ─► z^−10 ms ─► D (nested all-pass) ─► × 0.5·space ─(+)─► S3
@@ -1880,20 +1880,40 @@ The phase of S never strays more than 27.7° from M (16.3° at `w = 1.5`). A lit
 
 The shelf is re-derived per sample only while `w` or the low cut glide: two square roots and one division, plus an `exp` and a `tan` while the low cut moves.
 
-**Width polarity guard** ([11 E12](11-enhancement-report.md#e12) Phase A). Raising S against an untouched M writes `M − S' < 0` into the quieter ear once `S' > M`. For a source on one channel only (R = 0, so M = S) any widening does: at `w = 2` the far ear carried an anti-phase copy at −6.0 dB re the source (ILD 9.5 dB instead of infinite; −15.3 dB at 100 Hz, below the 180 Hz cut, from the shelf transition). The side signal the shelf adds, `d = HS_w(S) − S`, is therefore applied only in the share that keeps S below M in the widened band:
+**Width polarity guard** ([11 E12](11-enhancement-report.md#e12) Phase A). Raising S against an untouched M writes `M − S' < 0` into the quieter ear once `S' > M`. For a source on one channel only (R = 0, so M = S) any widening does: at `w = 2` the far ear carried an anti-phase copy at −6.0 dB re the source (ILD 9.5 dB instead of infinite; −15.3 dB at 100 Hz, below the 180 Hz cut, from the shelf transition). The side signal the shelf adds, `d = HS_w(S) − S`, is therefore applied per band, only in the share the band's content can take ([13 S05](13-studio-grade-roadmap.md), 2026-12-23; `WidthGuard.h`):
 
 ```
-e_M, e_S = peak-hold envelopes of HP(M), HP(S)     HP: 2nd-order, Q 1/√2, at spatial.lowCut; release 30 ms
-e_d      = peak-hold envelope of |d|                release 30 ms
-guard_w  = e_d ≤ e_M − e_S ? 1 : max(0, (e_M − e_S) / e_d)    instant attack, 50 ms release
-S1       = S + guard_w · d                          (w > 1; for w ≤ 1, d = 0 and S1 = w · S exactly)
+d       = (w − 1) · e,  e = e_1 + e_2 + e_3 + e_4      complementary bands: low-passes at 700 / 2200 / 6500 Hz, each on the rest
+per band, over 32 samples, then averaged over 1.5 s (M and S pass the same shape and bands):
+r = <M²> / <S²>        q = |<MS>| / <S²>        f = <M²> + <S²> − 2 |<MS>|  (the quieter ear)        x = 0.05 · √(r − q²) · √(1.5 s / age)
+room     = 0.8 · √r − 1, full at q ≤ 0.5, gone at q ≥ 0.8      balanced content: S stays 2 dB below M
+coherent = q − 1 − x                                          one panned source: until its far ear is silent, never past it
+masked   = 0.06 · √(f / <S²>) − 0.1                           what the far ear's own content covers
+cap_b    = min(max(room, coherent, masked, 0), 1.25 · √(f / <S²>) of 5 ms means)
+guard_b  = min(1, cap_b / (w − 1))                            opens in 60 ms, closes in 1 ms, linear between the 32-sample ticks
+S1       = S + Σ_b guard_b · (w − 1) · e_b                     (w > 1; for w ≤ 1, S1 = w · S exactly)
 ```
 
-- A hard-panned source (`e_M = e_S` exactly) is not widened: its far ear stays exactly silent at every frequency and its near ear bit-identical (measured with white noise and 100 Hz, 1 kHz and 5 kHz tones).
-- A partially panned source is widened until its far ear reaches silence, never past it: R = L/2 still goes from 6 dB to 13.7 dB (1 kHz) / 14.0 dB (5 kHz) of ILD at `w = 2`; R = L/4 at 2 kHz ends with its far ear 33 dB down, in phase.
-- A pure side signal (no M) and uncorrelated L/R of equal level (`e_M ≈ e_S`) are not widened.
-- The detectors run only while the effective width is above 1 and start from clear state when it leaves 1 (the shelf adds nothing at 1, and the envelopes attack instantly).
-- M is still never written: the mono sum stays exact. Like the focus guard it reads the band mix, not each source (§7.9).
+- **q tells panned from wide.** It is 1 for a source on one side only, (1 + p) / (1 − p) for one that is p times quieter in the other ear, and 0 for diffuse content or as much on the left as on the right. Levels alone (the guard before S05) cannot tell a hard-panned part under a louder centre from a pad: both read "S below M".
+- **Steady sound gives steady shares.** The means are powers over many periods, not waveform peaks, and r and q pass a backlash (±1.5 dB, ±0.2) first. Beating partials move them inside it, so the shares stand still and the width stage is linear: no intermodulation. With every share at 1 it is the shelf of §7.3.1 (within 4e−8).
+- **Changes.** The average starts again from the last 5 ms when the side jumps 10 dB over it (a new sound) or the band falls 3 dB under it for 100 ms (quiet ambience after an explosion). While it is young, x is larger and the band stays closed until the estimate can be trusted (about 0.1 s). The 5 ms term closes a band within a few ms when a hard-panned sound starts with nothing in the other ear.
+- A hard-panned source is not widened: its far ear stays exactly silent at every frequency and its near ear bit-identical (white noise and 100 Hz, 1 kHz and 5 kHz tones).
+- A partially panned source is widened until its far ear reaches silence, never past it: R = L/2 still goes from 6 dB to 13.7 dB (1 kHz) / 14.0 dB (5 kHz) of ILD at `w = 2`.
+- A pure side signal (no M) and uncorrelated L/R of equal level are not widened.
+- The guard starts closed and from clear state when the width leaves 1. While the auto mono safety (§7.3.7) holds the width at 1 it keeps listening: a cold start at every release would let a little width through that the safety takes back, over and over (Synthwave's stage alone read −31.9 dB on the pad that way, −152.7 dB without it).
+- M is still never written: the mono sum stays exact.
+
+Measured on the stage alone (48 kHz, `tests/test_width_guard.cpp`; before = peak envelopes of the band above the low cut, 30 ms release, one share):
+
+| | width | before S05 | after |
+|---|---|---|---|
+| two hard-panned tones (300 / 470 Hz), worst of L, R, S | 1.23 / 1.4 | −37.7 / −37.2 dB | −130 dB or lower |
+| wide pad, 9 phase seeds | 1.23 / 1.4 | −31.7 … −43.4 / −30.5 … −42.1 dB | −152.6 dB or lower |
+| far-ear copy of a hard-left pink 6 dB under a centred one, worst octave 250 Hz – 8 kHz | 1.23 / 1.4 / 2 | −18.8 / −14.0 / −6 dB | −23.0 / −23.0 / −23.0 dB (worst of 8 noises) |
+| the same source starting while the centred one plays (equal levels), worst 10 ms | 1.23 / 1.4 | −19.1 / −14.3 dB, for as long as both play | −38.3 / −39.1 dB |
+| a hard-panned sound right after a wide bed stops | 1.4 | −17 dB, under −40 dB after 40 ms | −17 dB, under −40 dB after 50 ms |
+| … 50 ms after it | 1.4 | silent | −30.6 dB for 10 ms, then under −57 dB |
+| … 200 ms after it, or from silence | 1.4 | silent | silent |
 
 #### 7.3.2 Positional focus
 
@@ -2024,7 +2044,7 @@ w_eff = w > 1 ? 1 + (w − 1)(1 − s) : w            only widening is pulled ba
 - `getCorrelation()` and `getEffectiveWidth()` are published once per stereo block (relaxed atomics). The chain forwards the effective width to `MeterBus::effectiveWidth`. The chain's correlation meter is the separate `LevelMeter` (section 13).
 
 **State hygiene** also runs on the 32-sample tick, in stream time:
-- SVF states (including the width guard's two high-passes, the focus guard's two band-passes and the presence dip), the guard envelopes and the crossfeed states (Mono-safe and both head-shadow low-passes) below 1e−15 are flushed;
+- SVF states (including the width guard's shape and band splits, the focus guard's two band-passes and the presence dip), the focus guard's envelopes and the crossfeed states (Mono-safe and both head-shadow low-passes) below 1e−15 are flushed;
 - all-pass and ITD line writes are flushed per write;
 - the correlation accumulators are zeroed when `<L'²> + <R'²> < 1e−30`;
 - any non-finite filter state, ambience output or correlation sum clears all state.
@@ -2055,7 +2075,7 @@ Module-level sanitising: NaN keeps the previous value; everything else, ±inf in
 | low cut | per-sample one-pole on ln(Hz) | 50 ms |
 | focus (dB), space gain, crossfeed gain / feed ratio | per-sample one-poles; bell a-coefficients and the crossfeed's n0, g re-derived while they move | 20 ms |
 | crossfeed type | cross-fade: the old type's gain glides to 0, the new one's up; head-shadow corner glides on ln Hz | 20 ms |
-| width polarity guard | as the focus guard: envelopes peak hold, one-pole release; guard instant attack, one-pole release (signal-driven) | 30 ms / 50 ms |
+| width polarity guard | per band: 1.5 s means at the control rate behind a backlash; the share one-pole, linear between ticks (signal-driven) | opens 60 ms, closes 1 ms |
 | focus polarity guard | band envelopes: peak hold, one-pole release; guard: instant attack, one-pole release (a signal-driven gain, not a parameter) | 30 ms / 50 ms |
 | module on/off | `ModuleSlot` crossfade against the (zero-latency) dry path | 20 ms |
 | `reset()` | every smoother jumps to its target (nothing to click against) | — |
@@ -2065,8 +2085,8 @@ There are no control-rate coefficient steps. The output is bit-identical for blo
 ### 7.6 Latency & CPU
 
 - **Latency: 0** (test *zero latency - an impulse comes out at its own sample*).
-- Per stereo sample: six SVF ticks at neutral settings (shelf, bell, the focus guard's two band-passes, HP, presence dip), two more while the width is above 1 (the width guard's high-passes), one first-order low-pass (Mono-safe crossfeed), at most two divisions (the guards), four delay-line reads and writes, three double multiply-adds. While the Bs2b / Meier crossfeed is on: two more first-order low-passes, two line writes and eight Lagrange reads. Coefficient maths run only while a parameter glides.
-- CPU (indicative, conditions under *Reading conventions*): **26 ns** per stereo sample neutral (0.12 % of a core; the ambience network, the focus guard's detectors and the correlation run even at neutral settings), **41 ns** with width 1.6, focus/space 0.5 and the Bs2b crossfeed at 0.5 (0.20 %). [11 E12](11-enhancement-report.md#e12) Phase A added about 3 ns neutral and 14 ns in that busy setting (the same benchmark before it: 23 / 28 ns; the earlier 26–27 / 31–32 ns figures were another run).
+- Per stereo sample: five SVF ticks at neutral settings (bell, the focus guard's two band-passes, HP, presence dip), eight more while the width is above 1 (the width guard: the shelf's shape and three band splits, on M and S), one first-order low-pass (Mono-safe crossfeed), at most two divisions (the guards), four delay-line reads and writes, three double multiply-adds. While the Bs2b / Meier crossfeed is on: two more first-order low-passes, two line writes and eight Lagrange reads. Coefficient maths run only while a parameter glides.
+- CPU (indicative, conditions under *Reading conventions*): **26 ns** per stereo sample neutral (0.12 % of a core; the ambience network, the focus guard's detectors and the correlation run even at neutral settings), **41 ns** with width 1.6, focus/space 0.5 and the Bs2b crossfeed at 0.5 (0.20 %). [11 E12](11-enhancement-report.md#e12) Phase A added about 3 ns neutral and 14 ns in that busy setting (the same benchmark before it: 23 / 28 ns; the earlier 26–27 / 31–32 ns figures were another run). The band-resolved width guard ([13 S05](13-studio-grade-roadmap.md), another benchmark on the owner's PC, the stage alone): neutral 20.5 → 18.4 ns, width 1.23 / 1.4 26.2 → 37.7 ns (0.18 % of a core).
 - Memory: six delay lines (the four ambience lines, the largest 2048 floats at 192 kHz, and two ITD lines of 16–64 floats), allocated in `prepare()`.
 
 ### 7.7 Gaming vs Music usage
@@ -2126,9 +2146,11 @@ The chain writes these overrides into the effective values, so `effectiveValue()
 - **Shelf, not brick-wall.** Below the cut the width transition falls at about 12 dB/oct, similar in practice to an in-phase LR4 sum but not a 24 dB/oct split.
 - **Correlation reads 1 when one output channel is silent.** "Silent" here means `<L'²><R'²> ≤ 1e−20`, a geometric-mean level of about −100 dBFS; an example is a hard-panned source at any width and focus (without the Bs2b / Meier crossfeed). This is the same convention as `LevelMeter`; many meters read 0 there. The safety holds its state while ρ is undefined.
 - **The safety scales only the width.** Space and focus are not pulled back, so a low `minCorrelation` target can be missed while space is on (the width then saturates at 1, which is harmless).
-- **Widening is bounded by M.** The width polarity guard (§7.3.1) lets S rise only up to M in the widened band. Material whose S is already as strong as its M there (uncorrelated L/R of equal level, very wide or anti-phase mixes, a pure side signal) is therefore not widened at all, and a width above 1 widens a typical mix, whose M leads S by several dB, only until S reaches M. Before [11 E12](11-enhancement-report.md#e12), hard-panned sources widened above 1 drove ρ towards −1 and any `minCorrelation ≥ 0` pulled such material back to width 1. The guard now keeps them out of anti-phase, so the mono safety sees them only in mixes (next point).
+- **Widening is bounded by M.** The width polarity guard (§7.3.1) lets the S of a band rise only to 2 dB below its M. Material whose S is already as strong as its M there (uncorrelated L/R of equal level, very wide or anti-phase mixes, a pure side signal) is therefore not widened at all, and a width above 1 widens a typical mix, whose M leads S by several dB, only until S comes near M. Before [11 E12](11-enhancement-report.md#e12), hard-panned sources widened above 1 drove ρ towards −1 and any `minCorrelation ≥ 0` pulled such material back to width 1. The guard now keeps them out of anti-phase, so the mono safety sees them only in mixes (next point).
 - **Neither width nor positional focus lowers the ILD of an isolated hard-panned source.** For a source on one channel only (R = 0, so M = S), a side gain g > 1 would give `L' = (1 + g)·L/2` and `R' = (1 − g)·L/2`: an anti-phase copy in the far ear, and the interaural level difference would fall from infinite to `20 log10((1 + g)/(g − 1))` (9.5 dB at width 2, 19.1 dB at the *Positional* macro's width 1.25). Both polarity guards (§7.3.1, §7.3.2) give such a source no lift, so its far ear stays silent. Through the chain, the Gaming *Positional* macro at 100 % (with or without Boost Intensity at 100 %) leaves the far ear of a hard-left tone at 1, 2, 3, 6 or 10 kHz, or of hard-left white noise, at numerical silence; before the guard the ILD fell to 10.4 dB at 3 kHz (9.6 dB with Boost). Partially panned sources still gain ILD: an R = L/2 source goes from 6 dB to 11.2 dB at 3 kHz (11.7 dB with Boost Intensity also at 100 %; 18.0 / 20.7 dB before the 3 dB focus cap). The mono sum is unchanged in every case (§7.3.6). *Gaming Positional (M2): …* in `tests/test_modes.cpp` asserts that a hard-left 3 kHz tone keeps at least 60 dB of ILD and its near-ear level within 0.5 dB.
-- **The width guard works on the band mix, not per source, as the focus guard does.** It compares envelopes of M and S above the low cut, so a hard-panned source under a louder centred one (`e_M > e_S`) is still widened, and its anti-phase copy lands in the far ear under the centred sound. Measured at width 2 with a hard-left pink noise 6 dB below a centred one: its far-ear copy is −8.3 dB re the source, anti-phase, the same as before the guard (−11.7 dB instead of −10.0 dB at equal levels). A band-split guard would separate sources that occupy different bands, and a per-bin one (the STFT path of the Quality profile) would separate them per partial; neither exists yet ([11 E12](11-enhancement-report.md#e12) Status).
+- **The width guard judges four bands, not each source.** A hard-panned part under a louder centre in the same band keeps a small lift, as far as the far ear's own content covers it: its anti-phase copy is −23 dB re the source or lower per octave at any width (a hard-left pink 6 dB under a centred one; at width 2 it was −6 dB per octave, −8.3 dB broadband, before [13 S05](13-studio-grade-roadmap.md)). The price is width: such a part, and whatever shares its band, is widened less than before. Against a wide bed that keeps playing, a hard-panned onset still leaves −16 … −24 dB in the far ear, as before S05: the bed's own side holds the band open (at 6 dB over the bed it closes further after about a second).
+- **A centre on the same pitch as one side of a wide pad can still move the guard.** With a centred tone at exactly the left voice's pitch, 7–12 dB of M over S and a 0.5 Hz detune, the panning measure itself swings slowly and leaves −35 … −58 dB within 2 Hz of the tones (before S05 −26 … −44 dB); on other notes, or without a centre, −65 dB or lower.
+- **The share settles over about a second.** On a new mix a band opens in 0.1 s and may move once more as the 1.5 s average fills, a slow change of at most the width's own lift (1.8 dB at 1.23, 2.9 dB at 1.4).
 - **Positional focus adds no ILD to HRTF-rendered sources.** Measured with the [11 E24](11-enhancement-report.md#e24) method (`tests/test_focus_ild.cpp`, `flubsound-cli analyze --focus-ild`): white noise rendered with the virtualiser's own parametric HRIRs (`HeadphoneVirtualizer::parametricHrir`) at 0–180° in 15° steps, through the spatializer alone at focus 0 / 50 / 100 %, and the ILD per 1/3 octave (250 Hz – 16 kHz) against the source's own. Focus 0 is transparent (< 0.01 dB). At 50 / 100 % no band of any azimuth moves by more than 0.09 dB. The flat-ILD source of the Phase 1 slice (6 dB, no time difference) gains +2.82 dB at 3.15 kHz at 100 % (+1.25 dB at 50 %), the §7.3.2 figure. The likely causes: the ears of a real source differ in time as well as level, so in the 1–6 kHz band its S is comparable to or stronger than M (M over S −10 to +5 dB at 3.15 kHz, depending on the azimuth) and the polarity guard, which lifts only while M leads S, holds most of the lift back; and a lift of an S that is out of phase with M changes the ears' phase difference more than their level difference. Either way, the "sharpens the perceived direction" of §7.3.2 is only shown for amplitude-panned sources. Whether to redesign focus (a filterbank ILD expander) or remove it from the competitive presets waits for the pointing task (E24).
 - **The focus polarity guard works on the band mix, not per source.** It compares band envelopes of M and S around 3 kHz, so a hard-panned sound under a louder centred one (`e_M > e_S`) is still lifted, and its anti-phase copy lands in the far ear under the centred sound. Measured through the chain at *Positional* 100 %: a hard-left 3.5 kHz tone 12 dB below a centred 2.5 kHz tone reaches the right ear 11.8 dB below its left-ear level (8.1 dB before the 3 dB focus cap). Conversely, material whose band S is at least as strong as its M (very wide or anti-phase content, a pure side signal) gets no focus lift at all. Raising only the near ear of every source would need to know where each one is panned, which an M/S processor does not.
 - **The focus guard attacks instantly** (`focusGuard = target` when the target falls), so it steps the focus bell's added side signal within one sample: the soak's `user-gaming` 97.05 s click (Positional 92 %, −47.2 dBFS, 26.2 dB over the detector's threshold) is such a step ([11 E53](11-enhancement-report.md#e53), 2026-10-08). A soft attack would move every render with Positional above 0 (an owner decision).

@@ -3,10 +3,11 @@
 // Per sample (stereo blocks only):
 //
 //   M  = (L + R) / 2,   S = (L - R) / 2
-//   S1 = min (w, 1) * (S + guard_w * (HS_w (S) - S))             width
+//   S1 = min (w, 1) * S + sum_b guard_b * B_b (HS_w (S) - S)     width
 //        HS_w: 2nd-order high shelf (Cytomic SVF, Q 1/sqrt 2) at the low cut,
 //        0 dB below it, 20 log10 (max (w, 1)) dB above, half of that at the cut
-//        guard_w: width polarity guard (below), 1 while S stays below M
+//        guard_b: width polarity guard (below) of band b, 1 while the added
+//        side may be written; B_b: four bands that sum to 1
 //   S2 = Bell (S1), 3 kHz, Q 0.5, +3 dB * focus                  positional focus
 //        (0 dB at output rates <= 32 kHz: Bluetooth hands-free / speech links)
 //   S3 = S2 + 0.5 * space * AP (z^-P Dip (HP_300 (M)))           space
@@ -33,22 +34,27 @@
 // 180 Hz source would image right) and width 1 could not be transparent.
 // The shelf is re-derived per sample only while width or low cut glide
 // (two square roots and one division), so a glide has no control-rate steps.
-// At w = 1 its mix coefficients are exactly (1, 0, 0): bit-exact identity.
+// It runs only above 1; at w <= 1 the width is exactly w * S.
 //
-// Width polarity guard (docs/11 E12 Phase A). Raising S against an untouched
-// M writes M - S' < 0 into the quieter ear once S' > M: for a hard-panned
-// source (S = M) any widening puts an anti-phase copy in the silent ear (at
-// w = 2 at -6 dB re the source, ILD 9.5 dB instead of infinite). The side
-// signal the shelf adds, d = HS_w (S) - S, is therefore applied in the share
-//   guard_w = clamp ((e_M - e_S) / e_d, 0, 1)
-// where e_M, e_S are peak envelopes (30 ms release) of M and S high-passed at
-// the low cut (Q 1/sqrt 2) and e_d that of d (instant attack, 50 ms release,
-// as the focus guard). A hard-panned source (e_M = e_S) is not widened and
-// its far ear stays exactly silent; a partially panned one is widened until
-// its far ear reaches silence (R = L / 2: 6 -> 14 dB ILD at w = 2); a pure
-// side signal (no M) is not widened. The guard reads the band mix, not each
-// source (docs/03 section 7.9). At w <= 1, d = 0 exactly and the guard has no
-// effect.
+// Width polarity guard (docs/11 E12 Phase A, docs/13 S05; WidthGuard.h).
+// Raising S against an untouched M writes M - S' < 0 into the quieter ear once
+// S' > M: for a hard-panned source (S = M) any widening puts an anti-phase
+// copy in the silent ear (at w = 2 at -6 dB re the source, ILD 9.5 dB instead
+// of infinite). The side signal the shelf adds, d = HS_w (S) - S, is therefore
+// applied per band (four bands from the low cut up) in the share
+//   guard_b = min (1, cap_b / (w - 1))
+// where cap_b is the side lift the band's content can take, from 1.5 s means
+// of M^2, S^2 and M S: S stays 2 dB below M, content that sits on one side
+// only is not lifted beyond the point where its far ear is silent, and less
+// than that is lifted only as far as the far ear's own content covers it.
+// A hard-panned source is not widened and its far ear stays exactly silent; a
+// partially panned one is widened until its far ear reaches silence (R =
+// L / 2: 6 -> 14 dB ILD at w = 2); a pure side signal (no M) is not widened;
+// a hard-panned part 6 dB under a centred one leaves its copy at -23 dB in
+// the far ear (at w = 1.4 it was -14 dB). The means are level statistics over
+// many periods behind a small backlash, so on steady sound the shares do not
+// move and the width stage is linear (before S05 its envelopes rippled at
+// twice the signal frequency: -42 dB of intermodulation on two panned tones).
 //
 // Positional focus: the Cytomic bell of Svf.h (k = 1 / (Q A), m1 = k (A^2 - 1))
 // with fixed g; the gain glides in dB and the three a-coefficients are
@@ -138,12 +144,12 @@
 // flush, non-finite recovery) runs on the control tick, so the output is
 // bit-identical for any host block size.
 //
-// CPU per stereo sample: 6 SVF ticks (shelf, bell, the focus guard's two
-// band-passes, HP, dip) plus the width guard's two high-passes while w > 1,
-// one one-pole (Mono-safe crossfeed) plus two, 2 line writes and 8 Lagrange
-// reads while the Bs2b / Meier crossfeed runs, 4 ambience line reads /
-// writes and 3 double-precision MACs; coefficient math only while a
-// parameter glides.
+// CPU per stereo sample: 5 SVF ticks (bell, the focus guard's two
+// band-passes, HP, dip) plus the width guard's eight (shelf shape and three
+// splits, on M and S) and its means while w > 1, one one-pole (Mono-safe
+// crossfeed) plus two, 2 line writes and 8 Lagrange reads while the Bs2b /
+// Meier crossfeed runs, 4 ambience line reads / writes and 3
+// double-precision MACs; coefficient math only while a parameter glides.
 #include "flub/dsp/StereoSpatializer.h"
 
 #include "flub/common/Math.h"
@@ -157,8 +163,6 @@ namespace
 {
 constexpr float kMaxWidth = 2.0f;
 constexpr float kMinLowCutHz = 60.0f, kMaxLowCutHz = 500.0f;
-
-constexpr float kShelfK = 1.41421356f; // 1 / Q, Q = 1 / sqrt 2 (no overshoot)
 
 constexpr double kFocusHz = 3000.0;
 constexpr float kFocusQ = 0.5f;
@@ -320,6 +324,7 @@ void StereoSpatializer::prepare (const ProcessSpec& newSpec)
     // Fixed designs.
     focusG = static_cast<float> (std::tan (kPi * SvfCoeffs::clampFrequency (kFocusHz, sr) / sr));
     focusDetectCoeffs = SvfCoeffs::make (FilterType::BandPass, kFocusHz, kFocusQ, 0.0, sr);
+    widthGuard.prepare (sr);
     envRelease = static_cast<float> (std::exp (-1.0 / (kFocusEnvReleaseMs * 0.001 * sr)));
     guardRelease = static_cast<float> (std::exp (-1.0 / (kFocusGuardReleaseMs * 0.001 * sr)));
     spaceHpCoeffs = SvfCoeffs::make (FilterType::HighPass, kSpaceHpHz, kSpaceHpQ, 0.0, sr);
@@ -375,8 +380,6 @@ void StereoSpatializer::reset() noexcept FLUB_NONBLOCKING
     xfeedLogHz.setImmediate (static_cast<float> (std::log (crossfeedModel (params.crossfeedType).hz)));
 
     lowCutG0 = prewarp (std::exp (lowCutLogHz.getCurrent()));
-    designShelf (widthSmoother.getCurrent(), lowCutG0);
-    designWidthDetect (lowCutG0);
     designFocus (focusDb.getCurrent());
     xfeedG = onePoleG (std::exp (xfeedLogHz.getCurrent()));
     designCrossfeed (xfeedRatio.getCurrent());
@@ -388,12 +391,7 @@ void StereoSpatializer::reset() noexcept FLUB_NONBLOCKING
 
 void StereoSpatializer::clearState() noexcept
 {
-    shelfState.reset();
-    widthMidState.reset();
-    widthSideState.reset();
-    envWidthMid = envWidthSide = envWidthAdd = 0.0f;
-    widthGuard = 1.0f;
-    widthGuardLive = false;
+    widthGuardLive = false; // it starts from clear state when it goes live
     focusState.reset();
     detectMidState.reset();
     detectSideState.reset();
@@ -447,30 +445,6 @@ float StereoSpatializer::onePoleG (float hz) const noexcept
     return static_cast<float> (g / (1.0 + g));
 }
 
-void StereoSpatializer::designShelf (float width, float g0) noexcept
-{
-    // Cytomic high shelf with gain A^2 = max (w, 1): g = g0 sqrt (A),
-    // m = (A^2, k (1 - A) A, 1 - A^2). Written with wHi instead of A^2 so the
-    // LF gain m0 + m2 is exactly 1 and w = 1 is exactly (1, 0, 0).
-    const float wHi = std::max (width, 1.0f);
-    const float a = std::sqrt (wHi);
-    setA (shelfCoeffs, g0 * std::sqrt (a), kShelfK);
-    shelfCoeffs.m0 = wHi;
-    shelfCoeffs.m1 = kShelfK * (1.0f - a) * a;
-    shelfCoeffs.m2 = 1.0f - wHi;
-    shelfWidth = width;
-    shelfG0 = g0;
-}
-
-void StereoSpatializer::designWidthDetect (float g0) noexcept
-{
-    // High-pass (Q 1/sqrt 2) at the low cut: the band the shelf widens.
-    setA (widthDetectCoeffs, g0, kShelfK);
-    widthDetectCoeffs.m0 = 1.0f;
-    widthDetectCoeffs.m1 = -kShelfK;
-    widthDetectCoeffs.m2 = -1.0f;
-}
-
 void StereoSpatializer::designFocus (float gainDb) noexcept
 {
     // Cytomic bell (as SvfCoeffs::make): k = 1 / (Q A), m1 = k (A^2 - 1).
@@ -515,6 +489,8 @@ void StereoSpatializer::controlTick() noexcept
     // any block size, a subnormal tail can crawl for at most 32 samples even
     // with 4096-sample blocks, and a NaN is contained within 32 samples.
     sanitiseState();
+    if (widthGuardLive)
+        widthGuard.tick();
 
     if (corrLL + corrRR < 1.0e-30)
         corrLR = corrLL = corrRR = 0.0; // long silence: no subnormal doubles
@@ -577,23 +553,15 @@ void StereoSpatializer::sanitiseState() noexcept
     // Any non-finite output also latches into the correlation accumulators,
     // so a NaN / inf that only lives in a delay line is caught once it
     // reaches the output.
-    const float sum = shelfState.ic1 + shelfState.ic2 + widthMidState.ic1 + widthMidState.ic2 + widthSideState.ic1
-                      + widthSideState.ic2 + envWidthMid + envWidthSide + envWidthAdd + focusState.ic1 + focusState.ic2
-                      + detectMidState.ic1 + detectMidState.ic2 + detectSideState.ic1 + detectSideState.ic2 + envMid + envSide
-                      + spaceHpState.ic1 + spaceHpState.ic2 + spaceDipState.ic1 + spaceDipState.ic2 + crossfeedState
-                      + xfeedStateL + xfeedStateR + lastAmbience;
-    if (! std::isfinite (sum) || ! std::isfinite (corrLR + corrLL + corrRR))
+    const float sum = focusState.ic1 + focusState.ic2 + detectMidState.ic1 + detectMidState.ic2 + detectSideState.ic1
+                      + detectSideState.ic2 + envMid + envSide + spaceHpState.ic1 + spaceHpState.ic2 + spaceDipState.ic1
+                      + spaceDipState.ic2 + crossfeedState + xfeedStateL + xfeedStateR + lastAmbience;
+    if (! std::isfinite (sum) || ! std::isfinite (corrLR + corrLL + corrRR) || (widthGuardLive && ! widthGuard.sanitise()))
     {
         clearState();
         return;
     }
 
-    flush (shelfState);
-    flush (widthMidState);
-    flush (widthSideState);
-    envWidthMid = flushed (envWidthMid);
-    envWidthSide = flushed (envWidthSide);
-    envWidthAdd = flushed (envWidthAdd);
     flush (focusState);
     flush (detectMidState);
     flush (detectSideState);
@@ -632,37 +600,29 @@ void StereoSpatializer::process (const AudioBlock& block) noexcept FLUB_NONBLOCK
 
         // ---- width ----
         if (lowCutLogHz.isSmoothing())
-        {
             lowCutG0 = prewarp (std::exp (lowCutLogHz.next()));
-            designWidthDetect (lowCutG0);
-        }
         const float w = widthSmoother.next();
-        if (w != shelfWidth || lowCutG0 != shelfG0)
-            designShelf (w, lowCutG0);
-        float s = svfTick (shelfCoeffs, shelfState, side) * std::min (w, 1.0f); // w <= 1: exactly w * side
-        if (w > 1.0f)
+        float s = w * side;
+        if (w > 1.0f || (w >= 1.0f && params.width > 1.0f))
         {
-            // Polarity guard: the added side signal may raise S up to M in the
-            // band above the low cut, never past it. Its detectors run only
-            // while the width is above 1 and start from clear state (the
-            // shelf only starts to add once w leaves 1, and the envelopes
-            // attack instantly).
+            // The guard starts from clear state with every band closed and
+            // opens over about 0.1 s, so leaving 1 is as smooth as a glide.
+            // It keeps listening while the mono safety holds the width at 1:
+            // a cold start on every release would let a little width through
+            // that the safety takes back again, over and over.
             if (! widthGuardLive)
             {
-                widthMidState.reset();
-                widthSideState.reset();
-                envWidthMid = envWidthSide = envWidthAdd = 0.0f;
-                widthGuard = 1.0f;
+                widthGuard.reset();
                 widthGuardLive = true;
+                shelfWidth = 0.0f; // not a width above 1: design now
             }
-            const float added = s - side;
-            envWidthMid = std::max (std::abs (svfTick (widthDetectCoeffs, widthMidState, mid)), envRelease * envWidthMid);
-            envWidthSide = std::max (std::abs (svfTick (widthDetectCoeffs, widthSideState, side)), envRelease * envWidthSide);
-            envWidthAdd = std::max (std::abs (added), envRelease * envWidthAdd);
-            const float room = envWidthMid - envWidthSide;
-            const float target = envWidthAdd <= room ? 1.0f : (room > 0.0f ? room / envWidthAdd : 0.0f);
-            widthGuard = target < widthGuard ? target : target + guardRelease * (widthGuard - target);
-            s = side + widthGuard * added;
+            if (w != shelfWidth || lowCutG0 != shelfG0)
+            {
+                widthGuard.design (w, lowCutG0);
+                shelfWidth = w;
+                shelfG0 = lowCutG0;
+            }
+            s = side + widthGuard.process (mid, side);
         }
         else
         {

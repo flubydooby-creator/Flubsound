@@ -152,7 +152,8 @@ Engineering-process, product and safety pitfalls (E, F) follow the platform sect
   - Gaming mode forces crossfeed to 0.
   - When the virtualiser produced binaural output, width, space and crossfeed are **locked off** (binaural lock). Only the ILD-emphasising *positional focus* remains.
   - Positional focus has a **polarity guard**: it lifts the side signal around 3 kHz only as far as the mid signal in that band allows, so it never puts an anti-phase copy in the far ear. A source panned *hard* to one side keeps its infinite ILD at *Positional* 100 %, partially panned sources gain ILD (R = L/2: 6 → 18 dB at 3 kHz), and the mono sum is unchanged ([03 §7.3.2](03-dsp-design.md#732-positional-focus); test *StereoSpatializer: positional focus never flips the far ear - hard-panned sources stay hard-panned*).
-  - Known limitations: width above 1 still puts an anti-phase copy of a hard-panned source in the far ear (at the default minimum correlation of 0 the mono safety pulls such width back to 1), and the guard works on the band mix, so a hard-panned sound under a louder centred one can still be lifted ([03 §7.9](03-dsp-design.md#79-known-limitations)).
+  - Width above 1 has its own guard ([11 E12](11-enhancement-report.md#e12), [13 S05](13-studio-grade-roadmap.md)): the far ear of a hard-panned source stays silent, and under a louder centre its anti-phase copy stays at −23 dB or lower per octave ([03 §7.3.1](03-dsp-design.md#731-width-a-complementary-shelf-not-an-lr4)).
+  - Known limitation: the focus guard works on the band mix, so a hard-panned sound under a louder centred one can still be lifted ([03 §7.9](03-dsp-design.md#79-known-limitations)).
 
 ### C4. Double HRTF
 - **Symptom:** muffled, comb-filtered, "far away" audio.

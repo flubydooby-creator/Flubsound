@@ -322,6 +322,9 @@ The macros add to the preset's own values; they never replace them. At 0 a macro
 - **What it is:** a wider stereo image and a little more space.
 - **What it does to the sound:** stereo width +60 % (to 160 % at 100) above the width low cut (180 Hz) and space +35 % (from 40 % of the knob). The widener is mono-safe: *Mono Safety* (on by default) keeps the image from going out of phase. Demo pack: every band within 0.1 dB after the match (width moves the sides, not the tone).
 - **Listen for:** the pad and the hats move outwards; the kick, bass and voice stay in the centre. Switch your player to mono: nothing should disappear.
+- **Cleaner since 2026-12-23** ([docs/13 S05](13-studio-grade-roadmap.md)): every width above 100 % (this macro, Boost and most music presets) used to flutter a little with the waveform, which left a haze around wide pads and parts panned apart, and it wrote a faint inverted copy of a hard-panned part into the other ear. Two panned tones through the width stage: −38 → −130 dB of by-products; the inverted copy under a louder centre −14 … −19 → −23 dB. Ordinary mixes are as wide as before (0.0 dB on a music-like mix, at most 0.3 dB narrower on wide pads).
+- **How to check it:** wide supersaw pads (deadmau5, The Midnight) in Synthwave or at Boost 50: the pad smooth and still, no roughness that comes and goes. Then a part panned hard to one side under a loud centre: it stays on its side. Before / after by numbers: `flubsound-cli quality --preset "Flubsound Signature"`, the *Settled* lines *two tones* and *pad*.
+- **Limits:** on a new song the width can settle once over the first second; what is left on wide pads now comes from Clarity ([docs/13 S06](13-studio-grade-roadmap.md)).
 - **Demo pairs:** `music-width`
 
 ### Clarity (Music macro 3)
@@ -954,6 +957,7 @@ One row per feature, for the owner to fill in and return. Play the pair (in the 
 | 69 | Studio Reference | `preset-studio-reference` | hard-panned parts move in, the sound in front of you, kick / bass / voice unchanged; then A / B against Signature in the app | | docs/13 S04 |
 | 70 | Delta listen Δ (app) † | — | synthwave at Boost, Punch and Warmth 100, header Δ held: the added bass and body, the limiter's grit on the hits; no click at the press or the release; each card's Δ only its own module | | docs/13 S08 |
 | 71 | Preset switch level change (app) | — | Signature → Late Night on an Edge video reads about −10 LU under the preset name; with *Match loudness on preset switch* on, Club Loud after Signature plays at Signature's level and Late Night stays quieter | | docs/13 S02 |
+| 72 | Clean width (app) † | — | wide supersaw pads in Synthwave or at Boost 50: smooth and still, no haze or roughness that comes and goes; as wide as before; a hard-panned part stays on its side | | docs/13 S05 |
 
 ---
 

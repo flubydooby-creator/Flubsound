@@ -1785,7 +1785,7 @@ Width, focus, space and the Mono-safe crossfeed act on the **side** signal only,
 
 ```
 M  = (L + R) / 2,   S = (L − R) / 2
-S1 = min(w, 1) · (S + guard_w · (HS_w(S) − S))         width: complementary 2nd-order high shelf at the low cut; guard_w ∈ [0, 1] keeps S below M (no far-ear anti-phase)
+S1 = min(w, 1) · S + Σ_b guard_b · B_b(HS_w(S) − S)    width: complementary 2nd-order high shelf at the low cut; guard_b ∈ [0, 1] per band (WidthGuard.h): no audible far-ear anti-phase
 S2 = S1 + guard · (Bell(S1) − S1)                      positional focus: bell 3 kHz, Q 0.5, +3 dB · focus (0 dB at fs ≤ 32 kHz); guard ∈ [0, 1] keeps the far ear's polarity
 S3 = S2 + 0.5 · space · AP(z^−10ms · Dip(HP_300(M)))   space: presence dip −7 dB @ 2 kHz, nested Schroeder all-passes 7.3 / 4.7 / 3.1 ms, g = 0.5
 S4 = S3 − 0.6 · crossfeed · LP1_700(S3)                Mono-safe crossfeed only (first-order low-pass)
@@ -1962,7 +1962,7 @@ void StereoSpatializer::controlTick() noexcept
 | Focus polarity guard | band-pass 3 kHz, Q 0.5 on M and S1; envelopes peak hold, 30 ms release; guard instant attack, 50 ms release |
 | Space | HP 300 Hz (Q 0.707), presence dip −7 dB at 2 kHz (Q 0.4), pre-delay 10 ms (480 samples at 48 kHz), nested all-passes 7.3 / 4.7 / 3.1 ms (350 / 226 / 149 samples at 48 kHz, g = 0.5), scale 0.5 |
 | Crossfeed | Bs2b 700 Hz / 4.5 dB, Meier 650 Hz / 9.5 dB: first-order head-shadow LP per channel, far-ear delay 0.235 ms (4-tap Lagrange), near-ear shelf n0 = 1/√(1 + r²); Mono-safe: first-order LP at 700 Hz on S, scale 0.6 |
-| Width polarity guard | HP at the low cut (Q 1/√2) on M and S; envelopes peak hold, 30 ms release; guard instant attack, 50 ms release; runs only while w > 1 |
+| Width polarity guard | `WidthGuard`: the shelf's shape on M and S in four complementary bands (700 / 2200 / 6500 Hz), 1.5 s means behind a backlash, shares open in 60 ms and close in 1 ms; runs only while the width parameter is above 1 (docs/13 S05) |
 | Mono safety | correlation one-pole 300 ms (double), attack 300 ms (saturating at an error of 0.1), release 3 s, off-release 300 ms, hysteresis `min(0.05, (1 − minCorrelation)/2)` |
 
 **Design decisions**
