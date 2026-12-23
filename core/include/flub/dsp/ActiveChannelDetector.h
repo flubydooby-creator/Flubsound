@@ -23,6 +23,12 @@
 // Start (and after reset()): Surround, unconfirmed - a real 7.1 stream is
 // never folded as stereo while the detector makes up its mind.
 //
+// getStereoOnlySeconds() (docs/13 S09) counts the sound that was stereo
+// evidence since reset(): silence and undecided content (rest within -50 ..
+// -60 dB of the front) do not count, confirmed surround sets it to 0 and
+// keeps it there. The app's "virtualiser idle" notice reads it, so the count
+// goes on while its window is hidden. It decides nothing here.
+//
 // Real-time: process() is allocation- and lock-free; timers are in samples,
 // decisions are taken once per block.
 #pragma once
@@ -59,6 +65,7 @@ public:
     void prepare (double sampleRate, int numChannels) noexcept
     {
         channels = std::clamp (numChannels, 1, kMaxChannels);
+        rate = sampleRate > 0.0 ? sampleRate : 48000.0;
         for (auto& f : followers)
             f.prepare (sampleRate, kFollowerMs);
         surroundHold = std::max (1, msToSamples (kSurroundHoldMs, sampleRate));
@@ -73,6 +80,7 @@ public:
             f.reset();
         ms.fill (0.0f);
         surroundRun = stereoRun = 0;
+        stereoSamples = 0;
         fold = Fold::Surround;
         confirmed = false;
         mask = 0;
@@ -121,11 +129,14 @@ public:
             stereoRun = std::min (stereoRun + n, stereoHold);
         else if (surroundEvidence || front > frontFloor)
             stereoRun = 0; // content that is not stereo-only; silence holds the run
+        if (stereoEvidence && ! confirmed)
+            stereoSamples += n;
 
         if (surroundRun >= surroundHold)
         {
             fold = Fold::Surround;
             confirmed = true;
+            stereoSamples = 0;
         }
         else if (! confirmed && stereoRun >= stereoHold)
         {
@@ -135,6 +146,9 @@ public:
 
     Fold getFold() const noexcept { return fold; }
     bool isSurroundConfirmed() const noexcept { return confirmed; }
+    /** Stereo-only sound heard since reset(), in seconds; 0 once surround is
+        confirmed (see the header comment). */
+    double getStereoOnlySeconds() const noexcept { return static_cast<double> (stereoSamples) / rate; }
     /** Bit c set: channel c carries content (FL/FR above -90 dBFS; the others
         also above front - 50 dB). */
     uint32_t getActiveMask() const noexcept { return mask; }
@@ -144,6 +158,8 @@ private:
     std::array<float, kMaxChannels> ms {}; // followers' readings at the end of the last block
     int channels = 2;
     int surroundRun = 0, stereoRun = 0, surroundHold = 1, stereoHold = 1;
+    int64_t stereoSamples = 0; // stereo-only sound since reset(), 0 once confirmed
+    double rate = 48000.0;
     Fold fold = Fold::Surround;
     bool confirmed = false;
     uint32_t mask = 0;

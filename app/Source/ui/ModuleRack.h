@@ -59,6 +59,10 @@ public:
     void collapse();
     std::function<void()> onLayoutModeChanged;
 
+    /** docs/13 S09: true while the Virtualizer card says that it is idle
+        (MainComponent: RoutingPanel::isVirtualiserIdle of the selected strip). */
+    std::function<bool()> isVirtualiserIdle;
+
     /** Module ids (ModuleDescriptor::id) in the order the rack shows them
         for `mode`, on a strip with `stripChannels` channels, in the latency
         profile `quality` or not (the gate is left out outside Quality). */

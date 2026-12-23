@@ -132,6 +132,7 @@ void ModuleRack::updateFromEngine()
     const bool tube = WarmthColour::of ([&store] (int id) { return store.get (id); }, [&chain] (int id) { return chain.effectiveValue (id); }).kind
                       == WarmthColour::Kind::Tube;
 
+    const bool virtualiserIdle = isVirtualiserIdle != nullptr && isVirtualiserIdle(); // docs/13 S09
     for (auto& card : cards)
     {
         const int enableId = card->getDescriptor().enableId;
@@ -140,6 +141,7 @@ void ModuleRack::updateFromEngine()
         s.effectiveOn = chain.effectiveValue (enableId) >= 0.5f;
         s.gateInactiveProfile = ! quality;
         s.virtualizerNeedsSurround = ! surround;
+        s.virtualizerIdle = virtualiserIdle;
         s.smoothnessCutDb = std::isfinite (smoothCut) ? juce::jmin (0.0f, smoothCut) : 0.0f;
         s.maxStyle = style;
         s.tubeByWarmth = tube;

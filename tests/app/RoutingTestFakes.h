@@ -30,6 +30,8 @@ struct AudioServiceScript
     std::vector<flub::platform::AppAudioRouter::OutputEndpoint> endpoints;
     std::vector<std::pair<uint32_t, std::string>> moves; // every setAppEndpoint call (pid, endpoint)
     int enumerations = 0;
+    std::map<std::string, int> endpointChannels; // docs/13 S09: getEndpointChannels() per endpoint id; absent = unknown (0)
+    std::vector<std::string> channelReads;       // every getEndpointChannels() call
     /** Runs on the worker thread at each move, before it is recorded (no lock held). */
     std::function<void (uint32_t, const std::string&)> onMove;
 
@@ -144,6 +146,14 @@ public:
     {
         const std::lock_guard<std::mutex> g (script.lock);
         return script.endpoints;
+    }
+
+    int getEndpointChannels (const std::string& endpointId) override
+    {
+        const std::lock_guard<std::mutex> g (script.lock);
+        script.channelReads.push_back (endpointId);
+        const auto it = script.endpointChannels.find (endpointId);
+        return it != script.endpointChannels.end() ? it->second : 0;
     }
 
     bool setAppEndpoint (uint32_t processId, const std::string& endpointId, std::string& error) override

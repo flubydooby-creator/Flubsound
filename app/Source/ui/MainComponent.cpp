@@ -58,6 +58,9 @@ MainComponent::MainComponent (EngineController& c)
     header.onExportRequested = [this] { openExport(); };
     header.onBlindTestRequested = [this] { openBlindTest(); };
     header.onRoutingRequested = [this] { setRoutingDrawerOpen (! routingDrawer); };
+    // docs/13 S09: the routing panel's "virtualiser idle" line, on the card and where that panel is hidden.
+    rack.isVirtualiserIdle = [this] { return routing.isVirtualiserIdle (controller.getSelectedStrip()); };
+    boost.isVirtualiserIdle = [this] { return ! routing.isVisible() && routing.isVirtualiserIdle (controller.getSelectedStrip()); };
     // The rack's ears are matched with the header's estimator and switch (docs/11 E37).
     rack.setEstimatorProvider ([this] { return header.getLoudnessEstimator(); });
     header.onComparisonMatchedChanged = [this] (bool matched) { rack.getListenMatch().setEnabled (matched); };

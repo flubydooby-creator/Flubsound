@@ -2448,7 +2448,7 @@ void ProcessingChain::processSegment (const AudioBlock& io, bool contaminated) n
     if (meterBus.resetLoudnessRequest.exchange (false, std::memory_order_acq_rel))
     {
         outLoudness.resetIntegrated();
-        outTruePeak.reset();
+        outTruePeak.resetHold(); // not reset(): that would ring on the programme (S09)
     }
     // The on-board enhancement cap (docs/11 E16) glides like a macro knob
     // turned over kOnboardCapGlideMs (the modules smooth what it moves).
@@ -2882,6 +2882,7 @@ void ProcessingChain::publishMeters (const AudioBlock& out, int) noexcept
     m.activeChannelMask.store (inputDetector.getActiveMask(), rl);
     m.inputFold.store (config.inputChannels > 2 && passMix.getTarget() > 0.5f ? 1 : 0, rl);
     m.surroundConfirmed.store (inputDetector.isSurroundConfirmed(), rl);
+    m.stereoOnlySeconds.store (inputDetector.getStereoOnlySeconds(), rl);
     // docs/11 E28a: the virtualiser's level-match make-up while it runs, and
     // the deepest fold-headroom gain of the block (either fold).
     m.virtMakeupDb.store (virtRan ? virtualizer.getMakeupDb() : 0.0f, rl);

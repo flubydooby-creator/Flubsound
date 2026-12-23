@@ -12,10 +12,12 @@
 // touched: the moved executable is this test binary.
 //
 // It changes a per-app setting for the duration, so it runs only with
-// FLUB_TEST_REAL_APP_MOVE=1 (and prints what it saw); otherwise both cases
-// return at once. Dump the key
+// FLUB_TEST_REAL_APP_MOVE=1 (and prints what it saw); otherwise its two
+// cases return at once. Dump the key
 // HKCU\Software\Microsoft\Internet Explorer\LowRegistry\Audio\PolicyConfig\PropertyStore
 // before and after to compare (no line here may end in a backslash: gcc's -Wcomment).
+// The docs/13 S09 case only reads each output's channels and names the silent
+// device a game would get; it runs with FLUB_TEST_REAL_ENDPOINTS=1.
 #include "AppTestSupport.h"
 
 #include "engine/AppRouting.h"
@@ -129,6 +131,30 @@ TEST_CASE ("App: R4.5 Windows silence child (acts only as the child process of t
         return;
 #if JUCE_WINDOWS
     CHECK (playSilence (seconds));
+#endif
+}
+
+TEST_CASE ("App: S09 this PC's outputs, their channels and a game's silent device (opt-in FLUB_TEST_REAL_ENDPOINTS=1, read only)")
+{
+    if (juce::SystemStats::getEnvironmentVariable ("FLUB_TEST_REAL_ENDPOINTS", {}) != "1")
+        return;
+#if JUCE_WINDOWS
+    auto router = flub::app::platform_bridge::createAppAudioRouter();
+    REQUIRE (router != nullptr);
+    auto endpoints = router->listOutputEndpoints();
+    REQUIRE (! endpoints.empty());
+    const auto start = juce::Time::getMillisecondCounterHiRes();
+    for (auto& e : endpoints)
+        e.channels = router->getEndpointChannels (e.id);
+    const auto ms = juce::Time::getMillisecondCounterHiRes() - start;
+    for (const auto& e : endpoints)
+    {
+        std::printf ("  %d channels, silent device rank %d: %s\n", e.channels, AppRouting::silentPreference (juce::String::fromUTF8 (e.name.c_str())), e.name.c_str());
+        CHECK (e.channels > 0);
+    }
+    const auto music = AppRouting::chooseSilentEndpoint (endpoints, endpoints.front().id, {}, {}, {}, {});
+    const auto game = AppRouting::chooseSilentEndpoint (endpoints, endpoints.front().id, {}, {}, {}, {}, true);
+    std::printf ("  read in %.1f ms; music app: %s; game: %s\n", ms, music.endpoint.name.c_str(), game.endpoint.name.c_str());
 #endif
 }
 

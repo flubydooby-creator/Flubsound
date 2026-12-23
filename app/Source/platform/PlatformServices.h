@@ -282,8 +282,10 @@ public:
     {
         std::string id;   // the id AudioSessionInfo::currentEndpointId uses (Windows: the MMDevice id)
         std::string name; // the OS's friendly name ("Headset Earphone (Stealth 600X Gen 2 USB)")
+        int channels = 0; // docs/13 S09: its mix format's channels where AppRouting read them (getEndpointChannels); 0 = not read
 
-        bool operator== (const OutputEndpoint&) const = default;
+        /** The same endpoint; `channels` is a reading, not part of what it is. */
+        bool operator== (const OutputEndpoint& other) const { return id == other.id && name == other.name; }
     };
 
     /** docs/11 E47: the active output endpoints, the system default first,
@@ -292,6 +294,12 @@ public:
         its fix (a spare endpoint to move an app to). Blocks like
         enumerateSessions (background thread). Default: none known. */
     virtual std::vector<OutputEndpoint> listOutputEndpoints() { return {}; }
+
+    /** docs/13 S09: how many channels a game that plays to this endpoint can
+        output (Windows: the shared mode mix format's, set in Sound settings;
+        read only, never changed, no stream is opened). 0 = unknown. Blocks a
+        few ms like the other calls (background thread). */
+    virtual int getEndpointChannels (const std::string& /*endpointId*/) { return 0; }
 
     /** docs/11 E47: the id of the endpoint the audio layer calls deviceName
         (a JUCE output device name), empty when none matches (an ASIO driver,

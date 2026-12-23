@@ -2,6 +2,12 @@
 //
 // TruePeakMeter : per-channel max of the 4x TruePeakDetector since reset,
 //                 plus the max over the most recent block (for bar meters).
+//                 reset() starts from silence; resetHold() is the listener's
+//                 reset while the programme plays (docs/13 S09, as S15's
+//                 MasterMeter): the interpolator keeps its history (cleared,
+//                 it would ring on the step from 0 to the programme and hold
+//                 up to about 1 dB too much), and its next kDelay outputs,
+//                 audio from before the reset, stay out of the hold.
 // LevelMeter    : per channel - sample peak (last block), RMS with 300 ms
 //                 integration (IEC 60268-10-like ballistics), and for the
 //                 first two channels the phase correlation
@@ -34,20 +40,33 @@ public:
         detector.reset();
         maxHold.fill (0.0f);
         lastBlock.fill (0.0f);
+        holdSkip = 0;
+    }
+
+    /** A new hold from the next sample on (see the header comment). */
+    void resetHold() noexcept
+    {
+        maxHold.fill (0.0f);
+        lastBlock.fill (0.0f);
+        holdSkip = TruePeakDetector::kDelay;
     }
 
     void process (const AudioBlock& block) noexcept
     {
         const int nch = std::min (block.numChannels, channels);
+        const int skip = std::min (holdSkip, block.numSamples); // still audio from before resetHold()
         for (int c = 0; c < nch; ++c)
         {
             const float* d = block.channel (c);
-            float blockMax = 0.0f;
-            for (int i = 0; i < block.numSamples; ++i)
-                blockMax = std::max (blockMax, detector.processSample (c, d[i]));
-            lastBlock[static_cast<size_t> (c)] = blockMax;
-            maxHold[static_cast<size_t> (c)] = std::max (maxHold[static_cast<size_t> (c)], blockMax);
+            float skippedMax = 0.0f, holdMax = 0.0f;
+            for (int i = 0; i < skip; ++i)
+                skippedMax = std::max (skippedMax, detector.processSample (c, d[i]));
+            for (int i = skip; i < block.numSamples; ++i)
+                holdMax = std::max (holdMax, detector.processSample (c, d[i]));
+            lastBlock[static_cast<size_t> (c)] = std::max (skippedMax, holdMax);
+            maxHold[static_cast<size_t> (c)] = std::max (maxHold[static_cast<size_t> (c)], holdMax);
         }
+        holdSkip -= skip;
     }
 
     float getMaxDb (int ch) const noexcept { return gainToDb (maxHold[static_cast<size_t> (ch)]); }
@@ -63,6 +82,7 @@ public:
 
 private:
     int channels = 2;
+    int holdSkip = 0; // detector outputs still to leave out of maxHold
     TruePeakDetector detector;
     std::array<float, kMaxChannels> maxHold {}, lastBlock {};
 };

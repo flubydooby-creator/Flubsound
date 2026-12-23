@@ -287,7 +287,7 @@ void ModuleCard::setState (const State& newState)
     // The Smoothness cut repaints the note at 0.1 dB steps.
     const bool changed = newState.baseOn != state.baseOn || newState.effectiveOn != state.effectiveOn
                          || newState.gateInactiveProfile != state.gateInactiveProfile
-                         || newState.virtualizerNeedsSurround != state.virtualizerNeedsSurround
+                         || newState.virtualizerNeedsSurround != state.virtualizerNeedsSurround || newState.virtualizerIdle != state.virtualizerIdle
                          || std::abs (newState.smoothnessCutDb - state.smoothnessCutDb) >= 0.1f || newState.maxStyle != state.maxStyle
                          || newState.tubeByWarmth != state.tubeByWarmth || newState.deltaReadout != state.deltaReadout;
     state = newState;
@@ -398,6 +398,8 @@ juce::String ModuleCard::noteText() const
         return "Active only in the Quality latency profile";
     if (descriptor.id == "virt" && state.virtualizerNeedsSurround)
         return "Active for 5.1 / 7.1 sources (Game strip)";
+    if (descriptor.id == "virt" && state.virtualizerIdle)
+        return "Idle: this strip gets stereo";
     // What the module does now, where it has a reading (docs/11 E07 / E05 / E14).
     if (descriptor.id == "clarity" && state.smoothnessCutDb <= -0.05f)
         return "Smoothness cut " + Theme::formatSignedDb (state.smoothnessCutDb, 1) + " dB (5 - 10 kHz)";
