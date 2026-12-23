@@ -1,5 +1,6 @@
 #include "LoudnessPanel.h"
 
+#include "MasterMeterPanel.h"
 #include "Theme.h"
 #include "engine/EngineController.h"
 
@@ -7,6 +8,7 @@
 #include "flub/engine/Protection.h"
 
 #include <cmath>
+#include <vector>
 
 namespace flub::app::ui
 {
@@ -57,6 +59,7 @@ void LoudnessPanel::update (const MeterSnapshot& s, double dtSeconds)
     shown.shortTerm = finiteOr (s.shortTermLufs, -160.0f);
     shown.integrated = finiteOr (s.integratedLufs, -160.0f);
     shown.range = finiteOr (s.loudnessRangeLu, 0.0f);
+    shown.loudnessSeconds = std::isfinite (s.loudnessSeconds) ? static_cast<double> (s.loudnessSeconds) : 0.0;
     shown.truePeakMax = finiteOr (s.outTruePeakMaxDb, -160.0f);
     shown.autoLevel = finiteOr (s.autoLevelGainDb, 0.0f);
     shown.inShortTerm = finiteOr (s.inShortTermLufs, -160.0f);
@@ -110,7 +113,9 @@ void LoudnessPanel::update (const MeterSnapshot& s, double dtSeconds)
                          || shown.strength != painted.strength || differs (shown.residual, painted.residual, 0.1f)
                          || differs (shown.plr, painted.plr, 0.05f) || differs (shown.lift[0], painted.lift[0], 0.05f)
                          || differs (shown.lift[1], painted.lift[1], 0.05f) || differs (shown.lift[2], painted.lift[2], 0.05f)
-                         || hearingDiffers (shown.hearing, painted.hearing);
+                         || hearingDiffers (shown.hearing, painted.hearing)
+                         || flub::LoudnessMeter::isRangeProvisional (shown.loudnessSeconds)
+                                != flub::LoudnessMeter::isRangeProvisional (painted.loudnessSeconds);
     // Loudness readouts are read by eye: 20 Hz is plenty and halves the paint cost.
     sinceRepaint += dt;
     if (changed && sinceRepaint >= 0.05f)
@@ -187,6 +192,12 @@ juce::String LoudnessPanel::getTooltip()
 {
     if (limiterActiveArea.contains (getMouseXYRelative().toFloat()))
         return describeLimiterActive (shown.limiterActive);
+    if (rangeArea.contains (getMouseXYRelative().toFloat()))
+        return "Loudness range (EBU Tech 3342): the spread of the short-term loudness since the reset. Shown with ~ while it is "
+               "provisional, its first 60 s.";
+    if (plrArea.contains (getMouseXYRelative().toFloat()))
+        return "PLR, the peak-to-loudness ratio: the true-peak maximum minus the integrated loudness, since the reset. The lower "
+               "it is, the more the peaks are held down against the loudness.";
     if (doseShown && doseArea.contains (getMouseXYRelative().toFloat()))
         return "An estimate from the output, the system volume and the headset's sensitivity (Settings > Hearing), not a "
                "measurement: the level now, today's dose against the WHO reference of 80 dB(A) for 40 hours a week, and the "
@@ -325,12 +336,51 @@ void LoudnessPanel::paint (juce::Graphics& g)
         g.drawText (value, c, juce::Justification::centredLeft, true);
     };
     {
+        // LRA (provisional for 60 s), TP, PLR (always; docs/13 S15) and AUTO,
+        // each as wide as its text plus an equal share of the rest. When the
+        // four do not fit (the narrow right column), TP is left out: LEVELS
+        // above shows the same true-peak maximum.
         auto row = r.removeFromTop (20.0f);
-        const float colW = row.getWidth() / 3.0f;
         const auto plain = Palette::text.withAlpha (0.9f);
-        item (row, colW, "LRA", juce::String (shown.range, 1), plain);
-        item (row, colW, "TP", Theme::formatDb (shown.truePeakMax, 1), shown.truePeakMax > -1.0f ? status.hot : plain);
-        item (row, colW, "AUTO", Theme::formatSignedDb (shown.autoLevel, 1), plain);
+        struct Item
+        {
+            juce::String name, value;
+            juce::Colour colour;
+            juce::Rectangle<float>* area = nullptr;
+        };
+        const bool provisional = flub::LoudnessMeter::isRangeProvisional (shown.loudnessSeconds);
+        const auto plr = MasterMeterPanel::formatPlr (shown.truePeakMax, shown.integrated);
+        std::vector<Item> items {
+            { "LRA", MasterMeterPanel::formatRange (shown.range, shown.loudnessSeconds), provisional ? Palette::faint : plain, &rangeArea },
+            { "TP", Theme::formatDb (shown.truePeakMax, 1), shown.truePeakMax > -1.0f ? status.hot : plain },
+            { "PLR", plr, plr == "--" ? Palette::faint : plain, &plrArea },
+            { "AUTO", Theme::formatSignedDb (shown.autoLevel, 1), plain },
+        };
+        const auto captionFont = Theme::font (10.5f), valueFont = Theme::numeric (12.0f, false);
+        const auto widthOf = [&] (const Item& it)
+        {
+            return juce::GlyphArrangement::getStringWidth (captionFont, it.name) + 4.0f
+                   + juce::GlyphArrangement::getStringWidth (valueFont, it.value) + 6.0f;
+        };
+        float needed = 0.0f;
+        for (const auto& it : items)
+            needed += widthOf (it);
+        if (needed > row.getWidth())
+        {
+            needed -= widthOf (items[1]);
+            items.erase (items.begin() + 1);
+        }
+        const float spare = juce::jmax (0.0f, row.getWidth() - needed) / static_cast<float> (items.size());
+        paintedLoudnessRow.clearQuick();
+        rangeArea = plrArea = {};
+        for (const auto& it : items)
+        {
+            const float colW = widthOf (it) + spare;
+            if (it.area != nullptr)
+                *it.area = row.withWidth (colW);
+            item (row, colW, it.name, it.value, it.colour);
+            paintedLoudnessRow.add (it.name + " " + it.value);
+        }
     }
     {
         // What the strip does to loudness: short-term out - in, the limiter's

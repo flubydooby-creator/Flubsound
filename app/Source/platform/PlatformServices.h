@@ -375,8 +375,60 @@ struct EndpointVolume
     std::string error;
 };
 
+/** docs/13 S15: what the OS does between a stream and one endpoint, as Windows
+    stores it for the endpoint: its shared-mode mix format, the device format
+    behind it, whether endpoint effects may run and whether a spatial sound
+    format is on. Read only: no stream is opened and nothing is changed. */
+struct EndpointSignalPath
+{
+    enum class Effects : uint8_t
+    {
+        Unknown,  // could not be read
+        None,     // no effect (APO) is installed for the endpoint
+        Off,      // installed, but switched off for the endpoint ("Audio enhancements: Off")
+        Allowed   // installed and allowed to run (effectsName names them); whether one changes the sound is up to its own settings
+    };
+    enum class Spatial : uint8_t
+    {
+        Unknown, // could not be read (an older Windows, or the query failed)
+        Off,     // no spatial sound format is on
+        On       // a spatial sound format (Windows Sonic, Dolby Atmos, DTS) is on: it renders the endpoint's audio
+    };
+
+    bool known = false;      // the endpoint was found and read; false: error says why
+    std::string error;
+    std::string id, name;    // the OS's endpoint id and friendly name
+    bool capture = false;    // a capture (input) endpoint
+    // The shared-mode mix format: what the OS mixes in and hands to shared streams.
+    double mixRate = 0.0;
+    int mixChannels = 0, mixBits = 0;
+    bool mixFloat = false;
+    // The device format behind it (Windows: Sound control panel > Advanced > Default Format).
+    double deviceRate = 0.0;
+    int deviceChannels = 0, deviceBits = 0, deviceValidBits = 0;
+    bool deviceFloat = false;
+    Effects effects = Effects::Unknown;
+    std::string effectsName; // the installed effects' name, else their class ids
+    Spatial spatial = Spatial::Unknown;
+};
+
 struct AudioEndpoints
 {
+    /** docs/13 S15: whether querySignalPath can read anything on this system
+        (Windows only; macOS and Linux report "not available"). */
+    static bool canReadSignalPath();
+    /** docs/13 S15: the signal path of the active endpoint the audio layer
+        calls deviceName (a JUCE WASAPI device name: the friendly name, with
+        " (2)" ... for duplicates), render or capture. Blocking COM / property
+        store reads (a few ms): the message thread on demand, never the audio
+        thread. Never throws; known == false with error when not found. */
+    static EndpointSignalPath querySignalPath (const std::string& deviceName, bool capture);
+    /** The same for an endpoint id (AudioSessionInfo::currentEndpointId). */
+    static EndpointSignalPath querySignalPathById (const std::string& endpointId);
+    /** Every active endpoint of one direction, in the OS's order (probes,
+        diagnostics). */
+    static std::vector<EndpointSignalPath> querySignalPaths (bool capture);
+
     /** Transport of the active OUTPUT endpoint whose name matches the device
         name the audio layer reports (JUCE device name / friendly name).
         Best effort; never throws, returns Unknown when not determinable.

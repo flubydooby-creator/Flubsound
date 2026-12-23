@@ -9,6 +9,13 @@
 // so all readings update at exactly 10 Hz, on a sample-count grid that does
 // not depend on how the host slices the stream into blocks.
 //
+// The maxima (docs/13 S15) run beside that on a 10 ms grid: the same squares
+// are also summed per hop (each sub-block split into ten hops at its rounded
+// tenths), and at every hop boundary the newest 40 / 300 hops - 400 ms / 3 s
+// of samples - are checked for a new loudest window. The sub-block sums are
+// still extended sample by sample in stream order, so every other reading is
+// bit-identical to the 100 ms-only meter.
+//
 // Gated measurements (integrated loudness, LRA) keep only histograms: the
 // bins hold exact energy sums and counts, which makes the absolute-gated mean
 // (and so the relative gate) exact, and quantises nothing but the single
@@ -147,6 +154,9 @@ void LoudnessMeter::prepare (double newSampleRate, int numChannels)
     // rates (exact). All windows and the gating overlap (75 % of 400 ms) are
     // whole multiples of it.
     subBlockLength = std::max (1, static_cast<int> (std::lround (0.1 * fs)));
+    // The maxima's 10 ms hops: 480 samples at 48 kHz, 441 at 44.1 kHz. A
+    // sub-block under 10 samples (rates under 95 Hz) is one hop.
+    hopsPerSubBlock = subBlockLength >= kHopsPerSubBlock ? kHopsPerSubBlock : 1;
 
     // BS.1770-4 channel weights (see ChannelWeights.h): only a >= 6 channel
     // stream is read as 5.1 / 7.1; the LFE is excluded and the side
@@ -172,8 +182,15 @@ void LoudnessMeter::reset() noexcept
     validSubBlocks = 0;
     momentaryLufs = kMinusInfDb;
     shortTermLufs = kMinusInfDb;
+    channelHopEnergy.fill (0.0);
+    hopEnergy.fill (0.0);
+    hopLength.fill (0);
+    hopRingPos = 0;
+    hopIndex = 0;
+    hopEnd = hopBoundary (0);
     resetMeasurement();
     measuredSubBlocks = 0;
+    measuredHops = 0;
 }
 
 void LoudnessMeter::resetIntegrated() noexcept
@@ -181,8 +198,11 @@ void LoudnessMeter::resetIntegrated() noexcept
     resetMeasurement();
     // The new measurement only takes windows that lie entirely after the reset.
     // A partly accumulated sub-block still holds audio from before it, so it
-    // is skipped (-1) - momentary/short-term themselves keep running.
+    // is skipped (-1) - momentary/short-term themselves keep running. The
+    // maxima do the same with a partly accumulated hop.
     measuredSubBlocks = subBlockPos > 0 ? -1 : 0;
+    const int hopStart = hopIndex > 0 ? hopBoundary (hopIndex - 1) : 0;
+    measuredHops = subBlockPos > hopStart ? -1 : 0;
 }
 
 void LoudnessMeter::resetMeasurement() noexcept
@@ -193,6 +213,18 @@ void LoudnessMeter::resetMeasurement() noexcept
     maxMomentaryLufs = kMinusInfDb;
     maxShortTermLufs = kMinusInfDb;
     loudnessRangeLu = 0.0f;
+    measuredSamples = 0;
+}
+
+int LoudnessMeter::hopBoundary (int index) const noexcept
+{
+    // Rounded tenths of the sub-block: 480, 960, ... 4800 at 48 kHz; the
+    // last hop always ends with the sub-block. 64-bit: a 1e6-sample sub-block
+    // times ten still fits, but not in an int.
+    if (index >= hopsPerSubBlock - 1)
+        return subBlockLength;
+    const auto end = (static_cast<std::int64_t> (index + 1) * subBlockLength * 2 + hopsPerSubBlock) / (2 * hopsPerSubBlock);
+    return static_cast<int> (end);
 }
 
 //==============================================================================
@@ -206,10 +238,11 @@ void LoudnessMeter::process (const AudioBlock& block) noexcept
 
     while (pos < block.numSamples)
     {
-        // Run up to the next sub-block boundary. Each channel keeps one running
-        // sum of squares that is extended sample by sample in stream order, so
-        // the result is bit-identical for any host block size.
-        const int n = std::min (block.numSamples - pos, subBlockLength - subBlockPos);
+        // Run up to the next hop boundary (every sub-block boundary is one).
+        // Each channel keeps one running sum of squares per sub-block and one
+        // per hop, both extended sample by sample in stream order, so the
+        // result is bit-identical for any host block size.
+        const int n = std::min ({ block.numSamples - pos, subBlockLength - subBlockPos, hopEnd - subBlockPos });
 
         for (int c = 0; c < nch; ++c)
         {
@@ -221,20 +254,70 @@ void LoudnessMeter::process (const AudioBlock& block) noexcept
             auto& s1 = stage1State[ci];
             auto& s2 = stage2State[ci];
             double acc = channelEnergy[ci];
+            double hopAcc = channelHopEnergy[ci];
             for (int i = 0; i < n; ++i)
             {
                 const double k1 = biquadTick (stage1Coeffs, s1, static_cast<double> (x[i]) + kAntiDenormal);
                 const double k2 = biquadTick (stage2Coeffs, s2, k1);
                 acc += k2 * k2;
+                hopAcc += k2 * k2;
             }
             channelEnergy[ci] = acc;
+            channelHopEnergy[ci] = hopAcc;
         }
 
         pos += n;
         subBlockPos += n;
+        measuredSamples += n;
+        if (subBlockPos >= hopEnd)
+            completeHop(); // the last hop of a sub-block ends with it: first, so its window sums see the same samples
         if (subBlockPos >= subBlockLength)
             completeSubBlock();
     }
+}
+
+void LoudnessMeter::completeHop() noexcept
+{
+    double weighted = 0.0;
+    for (int c = 0; c < channels; ++c)
+    {
+        const auto ci = static_cast<size_t> (c);
+        const double e = channelHopEnergy[ci];
+        // NaN / Inf: the hop adds nothing (completeSubBlock restarts the filters).
+        weighted += std::isfinite (e) ? channelWeight[ci] * e : 0.0;
+        channelHopEnergy[ci] = 0.0;
+    }
+
+    const int hopStart = hopIndex > 0 ? hopBoundary (hopIndex - 1) : 0;
+    hopEnergy[static_cast<size_t> (hopRingPos)] = weighted;
+    hopLength[static_cast<size_t> (hopRingPos)] = hopEnd - hopStart;
+    hopRingPos = (hopRingPos + 1) % kMaxHops;
+    hopIndex = hopIndex + 1 < hopsPerSubBlock ? hopIndex + 1 : 0;
+    hopEnd = hopBoundary (hopIndex); // completeSubBlock() follows when the sub-block ended (subBlockPos -> 0)
+    const int momentaryHops = kMomentarySubBlocks * hopsPerSubBlock;
+    const int shortTermHops = kShortTermSubBlocks * hopsPerSubBlock;
+    measuredHops = std::min (measuredHops + 1, shortTermHops);
+
+    // Mean square of the newest `count` hops (oldest first, fixed order),
+    // over the samples they hold.
+    const auto windowEnergy = [this] (int count) noexcept
+    {
+        double sum = 0.0;
+        std::int64_t samples = 0;
+        for (int i = count; i >= 1; --i)
+        {
+            const auto k = static_cast<size_t> ((hopRingPos - i + kMaxHops) % kMaxHops);
+            sum += hopEnergy[k];
+            samples += hopLength[k];
+        }
+        return samples > 0 ? sum / static_cast<double> (samples) : 0.0;
+    };
+
+    // Only windows that lie entirely inside the measurement (see resetIntegrated).
+    if (measuredHops >= momentaryHops)
+        maxMomentaryLufs = std::max (maxMomentaryLufs, toReading (windowEnergy (momentaryHops)));
+    if (measuredHops >= shortTermHops)
+        maxShortTermLufs = std::max (maxShortTermLufs, toReading (windowEnergy (shortTermHops)));
 }
 
 void LoudnessMeter::completeSubBlock() noexcept
@@ -281,7 +364,7 @@ void LoudnessMeter::completeSubBlock() noexcept
 
         if (measuredSubBlocks >= kMomentarySubBlocks)
         {
-            maxMomentaryLufs = std::max (maxMomentaryLufs, momentaryLufs);
+            // (The maxima come from the 10 ms hops: completeHop().)
             integratedHistogram.add (e);
             integratedLufs = toReading (integratedHistogram.gatedMeanEnergy (kIntegratedRelativeGateLu));
         }
@@ -297,7 +380,6 @@ void LoudnessMeter::completeSubBlock() noexcept
 
         if (measuredSubBlocks >= kShortTermSubBlocks)
         {
-            maxShortTermLufs = std::max (maxShortTermLufs, shortTermLufs);
             rangeHistogram.add (e);
             double low = 0.0, high = 0.0;
             if (rangeHistogram.gatedPercentiles (kRangeRelativeGateLu, kRangeLowFraction, kRangeHighFraction, low, high))
@@ -313,6 +395,7 @@ float LoudnessMeter::getIntegratedLufs() const noexcept { return integratedLufs;
 float LoudnessMeter::getLoudnessRangeLu() const noexcept { return loudnessRangeLu; }
 float LoudnessMeter::getMaxMomentaryLufs() const noexcept { return maxMomentaryLufs; }
 float LoudnessMeter::getMaxShortTermLufs() const noexcept { return maxShortTermLufs; }
+double LoudnessMeter::getMeasuredSeconds() const noexcept { return static_cast<double> (measuredSamples) / fs; }
 
 //==============================================================================
 void LoudnessMeter::GatingHistogram::prepare()

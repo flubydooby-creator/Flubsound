@@ -417,6 +417,28 @@ public:
 
 std::unique_ptr<AudioDeviceWatcher> AudioDeviceWatcher::create() { return std::make_unique<UnsupportedDeviceWatcher>(); }
 std::vector<std::string> AntiCheatServices::running() { return {}; }
+
+// docs/13 S15: the signal path is read on Windows only.
+bool AudioEndpoints::canReadSignalPath() { return false; }
+
+EndpointSignalPath AudioEndpoints::querySignalPath (const std::string& deviceName, bool capture)
+{
+    EndpointSignalPath path;
+    path.name = deviceName;
+    path.capture = capture;
+    path.error = "not available on this system";
+    return path;
+}
+
+EndpointSignalPath AudioEndpoints::querySignalPathById (const std::string& endpointId)
+{
+    EndpointSignalPath path;
+    path.id = endpointId;
+    path.error = "not available on this system";
+    return path;
+}
+
+std::vector<EndpointSignalPath> AudioEndpoints::querySignalPaths (bool) { return {}; }
 #endif
 
 //==============================================================================

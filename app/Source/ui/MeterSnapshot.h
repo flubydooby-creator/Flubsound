@@ -7,6 +7,7 @@
 // the exception: they read outPeakDb of every strip's MeterBus themselves.)
 #pragma once
 
+#include "flub/analysis/MasterMeter.h"
 #include "flub/engine/MeterBus.h"
 
 #include <array>
@@ -22,6 +23,7 @@ struct MeterSnapshot
 
     float inShortTermLufs = -160.0f;
     float momentaryLufs = -160.0f, shortTermLufs = -160.0f, integratedLufs = -160.0f, loudnessRangeLu = 0.0f;
+    float loudnessSeconds = 0.0f; // since the integrated / LRA measurement started (docs/13 S15)
 
     float correlation = 1.0f, effectiveWidth = 1.0f;
 
@@ -57,6 +59,9 @@ struct MeterSnapshot
 
     float latencyMs = 0.0f;
     float masterGainReductionDb = 0.0f; // master safety limiter (MixEngine)
+    // Not on the MeterBus: the MASTER meter of the device output (docs/13 S15,
+    // AudioEngineHost::getMasterMeter), set by the owner like the line above.
+    flub::MasterMeter::Readings master;
     bool active = false;                // the strip currently receives audio
 
     /** Relaxed loads of every field. */

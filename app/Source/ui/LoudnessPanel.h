@@ -1,7 +1,11 @@
 // Flubsound Pro - loudness, dynamics and stereo telemetry of the selected strip.
 //
 //   LOUDNESS  momentary / short-term / integrated LUFS (EBU R128 / BS.1770),
-//             loudness range (LU), true-peak maximum, auto-level gain; what
+//             loudness range (LU; "~" and faint while provisional, the first
+//             60 s of a measurement: docs/13 S15), true-peak maximum (left
+//             out of the row when it is too narrow for all four: LEVELS above
+//             shows the same value), PLR (true-peak maximum - integrated,
+//             always: docs/13 S15) and the auto-level gain; what
 //             the strip does to loudness (docs/11 E38 / E11): the short-term
 //             in -> out difference (LU), the share of time the maximizer's
 //             limiter reduces gain by more than 1 dB (about the last 10 s:
@@ -62,6 +66,9 @@ public:
     bool isShowingProtection() const noexcept { return protectionShown; }
     /** "PLR 9.1 / 8", "BRIGHT +1.2 +0.4 +0.8" as painted (tests). */
     static juce::String formatPlr (float plrDb, float budgetDb);
+    /** The LRA / TP / PLR / AUTO row as the last paint drew it, one
+        "NAME value" entry per item (docs/13 S15; tests). */
+    const juce::StringArray& getPaintedLoudnessRow() const noexcept { return paintedLoudnessRow; }
     static juce::String formatBrightness (const std::array<float, 3>& liftDb);
 
     /** "+2.3 LU" (out - in, short-term), or "--" while either side is below
@@ -106,6 +113,7 @@ private:
     struct Shown
     {
         float momentary = -160.0f, shortTerm = -160.0f, integrated = -160.0f, range = 0.0f, truePeakMax = -160.0f;
+        double loudnessSeconds = 0.0; // since the integrated / LRA measurement started (LRA provisional under 60 s)
         float autoLevel = 0.0f;
         float inShortTerm = -160.0f, limiterActive = 0.0f, preamp = 0.0f;
         float comp = 0.0f, compUp = 0.0f, limiter = 0.0f, glue = 0.0f, clip = -160.0f, harmonics = -160.0f, bass = 0.0f, master = 0.0f;
@@ -127,6 +135,7 @@ private:
     Shown shown, painted;
     float sinceRepaint = 0.0f; // readouts refresh at <= 20 Hz
     bool protectionShown = false, doseShown = false;
-    juce::Rectangle<float> integratedArea, limiterActiveArea, doseArea;
+    juce::Rectangle<float> integratedArea, limiterActiveArea, doseArea, rangeArea, plrArea;
+    juce::StringArray paintedLoudnessRow;
 };
 } // namespace flub::app::ui

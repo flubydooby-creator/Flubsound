@@ -20,6 +20,7 @@ void MeterSnapshot::read (const flub::MeterBus& bus) noexcept
     shortTermLufs = bus.shortTermLufs.load (rl);
     integratedLufs = bus.integratedLufs.load (rl);
     loudnessRangeLu = bus.loudnessRangeLu.load (rl);
+    loudnessSeconds = bus.loudnessSeconds.load (rl);
 
     correlation = bus.correlation.load (rl);
     effectiveWidth = bus.effectiveWidth.load (rl);
