@@ -36,15 +36,15 @@ class AbxPanel::PresetModel final : public juce::ListBoxModel
 public:
     explicit PresetModel (AbxPanel& p) : owner (p) {}
 
-    /** The presets of `mode` ("Music" / "Gaming") first, then the others,
+    /** The presets of `stripMode` ("Music" / "Gaming") first, then the others,
         each part in the browser's order. */
-    void update (const juce::String& mode)
+    void update (const juce::String& stripMode)
     {
         ids.clear();
         const auto& all = owner.controller.getPresetManager().getPresets();
         for (const bool first : { true, false })
             for (const auto& p : all)
-                if (p.mode.equalsIgnoreCase (mode) == first)
+                if (p.mode.equalsIgnoreCase (stripMode) == first)
                     ids.add (p.id);
     }
     int rowOf (const juce::String& id) const { return ids.indexOf (id); }
