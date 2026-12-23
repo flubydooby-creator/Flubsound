@@ -212,6 +212,14 @@
 //   starts one. renderOffline() meters only when the caller hands in output
 //   buffers (tests), so offline renders cost nothing extra.
 //
+// LISTENING TEST (docs/13 S14; ListeningSlot.h)
+//   The blind test records one strip's input as the engine gets it (after
+//   the device inputs, captures and a latency probe; silence while the strip
+//   is not fed) and plays its matched loops in that strip's place, after the
+//   strip's chain and before the duck, its gain and the sum
+//   (MixEngine::setStripReplacement). Both engines of a swap get the same
+//   loop. A device stop or start ends both at once (interrupt()).
+//
 // DEVICE BUFFER SIZE (docs/11 E42c; BufferPolicy.h)
 //   While "Automatic buffer size" is on (setAutomaticBufferSize, default on)
 //   the host asks the device for the latency profile's size
@@ -260,6 +268,7 @@
 #include "BufferPolicy.h"
 #include "DriftCompensatedFifo.h"
 #include "LatencyMeasurement.h"
+#include "ListeningSlot.h"
 #include "flub/analysis/CallbackTiming.h"
 #include "flub/analysis/MasterMeter.h"
 #include "flub/analysis/StreamTap.h"
@@ -754,6 +763,9 @@ public:
         change (ui::PresetSwitchLevel). nullptr ends it. Message thread.
         Returns as setOutputTap does. */
     bool setStripInputTap (int strip, flub::StreamTap* tap);
+
+    /** The blind test's recording and loops (see LISTENING TEST). Message thread. */
+    ListeningSlot& getListeningSlot() noexcept { return listening; }
 
     /** The MASTER meter (see MASTER METER): read() and requestReset() from
         any thread. */
@@ -1268,6 +1280,7 @@ private:
     std::atomic<StripSignalSource*> deviceSignalSource { nullptr };
     std::atomic<flub::StreamTap*> outputTap { nullptr };
     std::array<std::atomic<flub::StreamTap*>, kMaxStrips> stripInputTaps {}; // docs/13 S02 (setStripInputTap)
+    ListeningSlot listening { callbackRunning, callbackCounter }; // LISTENING TEST (docs/13 S14)
     flub::MasterMeter masterMeter; // MASTER METER: process() on the audio thread, prepare() before a device's first callback
     std::atomic<uint32_t> deviceStarts { 0 }, deviceErrors { 0 };
     void enforceOutputPin();

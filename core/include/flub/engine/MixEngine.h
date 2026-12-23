@@ -90,6 +90,12 @@
 // settings and an active talker (the new duck starts where the old one
 // stands); configure() keeps the settings and restarts the detector.
 //
+// Strip replacement (docs/13 S14, the blind test's loops): for one process()
+// call the audio thread may put a sound in place of one strip's output, after
+// its chain, padding and wake fade and before the duck and the strip's gain.
+// The strip itself runs on as always; without a replacement nothing changes,
+// bit for bit.
+//
 // Hearing guard (docs/11 E32 (c), HearingGuard.h): after the master limiter,
 // the listening-level estimate (A-weighted level + endpoint volume +
 // sensitivity), the dose against 80 dB(A) for 40 h a week and the optional
@@ -189,6 +195,22 @@ public:
     bool isStripFrozen (int strip) const noexcept;
     /** Blocks the strip spent frozen since configure() (any thread, relaxed). */
     uint64_t getStripFrozenBlocks (int strip) const noexcept;
+
+    /** Strip replacement (docs/13 S14, see above): strip `strip`'s output
+        becomes liveGain[k] * its output + left[k] / right[k], for k up to the
+        block's length. A strip that is frozen or not fed counts as silent and
+        still plays the sound. The arrays are the caller's and are only read. */
+    struct StripReplacement
+    {
+        int strip = -1;
+        const float* left = nullptr;
+        const float* right = nullptr;
+        const float* liveGain = nullptr;
+    };
+    /** AUDIO THREAD ONLY: takes effect in the next process() call and ends
+        with it (a host sets it again for every block). An unknown strip or a
+        missing array: none. */
+    void setStripReplacement (const StripReplacement& r) noexcept FLUB_NONBLOCKING { replacement = r; }
 
     // ---- Chat sidechain and ChatMix (docs/11 E22, see above) ----
     enum class StripRole
@@ -319,6 +341,8 @@ private:
     int maxBlock = 512, maxStripLatency = 0;
     bool idleFreeze = true;
     double idleHoldSeconds = kIdleHoldSeconds;
+    StripReplacement replacement;   // docs/13 S14: the next process() call's
+    AudioBuffer replacementBuffer;  // ... the replaced strip's output while it is frozen or not fed
 
     // Chat sidechain and ChatMix (docs/11 E22).
     VoiceActivity voice;

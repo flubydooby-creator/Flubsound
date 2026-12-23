@@ -28,7 +28,7 @@
 // A/B listen   setAuditionBypass(strip, enableId, true / false): momentary
 //              "hear the strip without this module" (not a parameter).
 //              setComparisonTrimDb(): the loudness match of a comparison
-//              (matched A/B, module listen, blind A/B/X; docs/11 E37) and of
+//              (matched A/B, module listen; docs/11 E37) and of
 //              a preset switch (docs/13 S02).
 // Master       isEnabled()/setEnabled() = BypassAll on every strip (both
 //              banks); setStripBypassed() bypasses one strip on top of it.
@@ -298,13 +298,13 @@ public:
     void setStripGainDb (int strip, float gainDb);
     float getStripGainDb (int strip) const noexcept;
     /** A loudness-matched comparison's trim (docs/11 E37): the matched A/B,
-        the matched module / virtualiser listen and the blind A/B/X test turn
-        the louder side down with it (dB, -kMaxComparisonTrimDb .. 0). Added
+        and the matched module / virtualiser listen turn the louder side
+        down with it (dB, -kMaxComparisonTrimDb .. 0). Added
         to the strip's gain in the mix, after the chain, so the maximizer's
         loudness target never sees it; click-free through the MixEngine's
         smoothed gain. Per session (not persisted, not part of the user's
         strip gain); a layout change clears it. Three slots, summed: the
-        banks' comparison (A/B and the blind test), a module listen and the
+        banks' comparison (A/B), a module listen and the
         match of a preset switch (docs/13 S02, ui::PresetSwitchLevel). */
     static constexpr float kMaxComparisonTrimDb = 20.0f;
     enum class ComparisonSlot
@@ -314,6 +314,12 @@ public:
         PresetSwitch
     };
     static constexpr size_t kNumComparisonSlots = 3;
+    /** docs/13 S14: while the blind test's loops play in the strip's place,
+        its comparison trims are held at 0 dB (the loops are matched
+        themselves and play at the user's own gain). The slots keep being
+        written and read as usual and apply again when released. */
+    void setComparisonsHeld (int strip, bool held);
+    bool areComparisonsHeld (int strip) const noexcept;
     void setComparisonTrimDb (int strip, float db, ComparisonSlot slot = ComparisonSlot::Banks);
     /** One slot's trim. */
     float getComparisonTrimDb (int strip, ComparisonSlot slot = ComparisonSlot::Banks) const noexcept;
@@ -837,6 +843,11 @@ public:
         saved a moment later (the controller's timer and shutdown, while the
         settings persist). Broadcasts Change::Settings. */
     void setPersonalProfile (const flub::PersonalProfile& profile);
+    /** docs/13 S14: where the blind test and the preset rating save their
+        runs: the "Listening" folder next to the settings file (not created
+        here). Empty while nothing is persisted (screenshots, a device soak,
+        most tests): then no run is written. */
+    juce::File getListeningFolder() const;
     /** Next to the settings file: "personal-profile.json". */
     juce::File getPersonalProfileFile() const;
     /** Why the file could not be read at start ("" = read, or no file). */
@@ -1105,6 +1116,7 @@ private:
     std::array<bool, AudioEngineHost::kMaxStrips> stripBypassed {};
     std::array<float, AudioEngineHost::kMaxStrips> userGainDb {};
     std::array<std::array<float, kNumComparisonSlots>, AudioEngineHost::kMaxStrips> comparisonTrimDb {}; // docs/11 E37, per session and slot
+    std::array<bool, AudioEngineHost::kMaxStrips> comparisonsHeld {};                                       // docs/13 S14
     float chatMix = 0.0f;
 
     // Automatic profiles (message thread)

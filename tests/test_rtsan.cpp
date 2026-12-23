@@ -587,4 +587,17 @@ TEST_CASE ("RTSan: the neural worker's wake-up call is exempted on purpose (RTSa
 static_assert (std::is_same_v<decltype (&ProcessingChain::setDeltaListen), void (ProcessingChain::*) (bool) noexcept FLUB_NONBLOCKING>);
 static_assert (std::is_same_v<decltype (&ProcessingChain::setModuleDeltaListen), bool (ProcessingChain::*) (int, bool) noexcept FLUB_NONBLOCKING>);
 
+// The blind test's loops (docs/13 S14, tests/test_loop_player.cpp): the
+// recording of a strip's input and the player, both called once per block by
+// the app's AudioEngineHost, and the mixer's strip replacement. select() and
+// finish() are the control thread's, atomics only.
+#include "flub/analysis/LoopCapture.h"
+#include "flub/engine/LoopPlayer.h"
+
+static_assert (std::is_same_v<decltype (&LoopCapture::write), void (LoopCapture::*) (const float* const*, int, int) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&LoopPlayer::process), void (LoopPlayer::*) (int) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&LoopPlayer::select), void (LoopPlayer::*) (int) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&LoopPlayer::finish), void (LoopPlayer::*)() noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&MixEngine::setStripReplacement), void (MixEngine::*) (const MixEngine::StripReplacement&) noexcept FLUB_NONBLOCKING>);
+
 #endif // FLUB_RTSAN

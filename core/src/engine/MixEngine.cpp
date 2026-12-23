@@ -141,6 +141,8 @@ void MixEngine::build (const std::vector<StripConfig>& configs, double sr, int m
     master.setParams (lp);
 
     mixBuffer.setSize (2, maxBlockSize);
+    replacementBuffer.setSize (2, maxBlockSize);
+    replacement = {};
 }
 
 void MixEngine::setStripGainDb (int strip, float db) noexcept
@@ -310,6 +312,12 @@ void MixEngine::process (const AudioBlock* const* inputs, const AudioBlock& out)
     // its own strip and the sum is taken in the same order as in one pass,
     // so the output is the same bit for bit.
     std::array<bool, kMaxStrips> processed {};
+    // docs/13 S14: the strip whose output a sound replaces in this call.
+    const StripReplacement swapIn = replacement;
+    replacement = {};
+    const size_t replaced = swapIn.strip >= 0 && swapIn.strip < getNumStrips() && swapIn.left != nullptr && swapIn.right != nullptr && swapIn.liveGain != nullptr
+                                ? static_cast<size_t> (swapIn.strip)
+                                : static_cast<size_t> (kMaxStrips);
     for (size_t i = 0; i < strips.size(); ++i)
     {
         auto& s = *strips[i];
@@ -337,6 +345,9 @@ void MixEngine::process (const AudioBlock* const* inputs, const AudioBlock& out)
                 }
                 s.preRollPos = static_cast<int> ((s.preRollPos + n) % s.preRollLength);
                 s.preRollFill = std::min (s.preRollLength, s.preRollFill + n);
+                s.frozenBlocks.fetch_add (1, std::memory_order_relaxed);
+                if (i == replaced)
+                    continue; // its gains and duck run below, on the sound in its place
                 s.gain.skip (n);
                 s.mixGain.skip (n);
                 if (s.role == StripRole::Game || s.role == StripRole::Music)
@@ -344,7 +355,6 @@ void MixEngine::process (const AudioBlock* const* inputs, const AudioBlock& out)
                     s.ducker.skip (n, voiceActive);
                     duckNow = std::max (duckNow, s.ducker.getAmount());
                 }
-                s.frozenBlocks.fetch_add (1, std::memory_order_relaxed);
                 continue;
             }
             wake (s);
@@ -384,6 +394,24 @@ void MixEngine::process (const AudioBlock* const* inputs, const AudioBlock& out)
         processed[i] = true;
     }
 
+    // The strips' outputs: in the caller's blocks, or the replacement's own
+    // buffer for a strip that gave none in this block (docs/13 S14).
+    const auto outputOf = [&] (size_t i) noexcept
+    { return processed[i] ? inputs[i]->firstChannels (2).subBlock (0, n) : replacementBuffer.block (2, n); };
+    if (replaced < strips.size())
+    {
+        const AudioBlock st = outputOf (replaced);
+        if (! processed[replaced])
+            st.clear();
+        for (int c = 0; c < 2; ++c)
+        {
+            const float* sound = c == 0 ? swapIn.left : swapIn.right;
+            float* d = st.channel (c);
+            for (int k = 0; k < n; ++k)
+                d[k] = swapIn.liveGain[k] > 0.0f ? swapIn.liveGain[k] * d[k] + sound[k] : sound[k];
+        }
+    }
+
     // The room (docs/11 E22): the Chat strip's share of this block's sum
     // (its output after its gain, ChatRoomEnvelope), for the Game strips'
     // ducks; only while one of them may duck, so off it costs nothing.
@@ -395,9 +423,9 @@ void MixEngine::process (const AudioBlock* const* inputs, const AudioBlock& out)
     if (chatDuck && roomFloorDb < 0.0f && chatStrip >= 0 && hasGameStrip && (voiceActive || anyGameDucking))
     {
         const auto& c = *strips[static_cast<size_t> (chatStrip)];
-        if (processed[static_cast<size_t> (chatStrip)])
+        if (processed[static_cast<size_t> (chatStrip)] || replaced == static_cast<size_t> (chatStrip))
         {
-            const AudioBlock chatOut = inputs[chatStrip]->firstChannels (2).subBlock (0, n);
+            const AudioBlock chatOut = outputOf (static_cast<size_t> (chatStrip));
             LinearSmoothedValue gain = c.gain, mixGain = c.mixGain; // the glide the sum below takes
             const float g0 = gain.getCurrent() * mixGain.getCurrent();
             const float g1 = gain.skip (n) * mixGain.skip (n);
@@ -416,10 +444,10 @@ void MixEngine::process (const AudioBlock* const* inputs, const AudioBlock& out)
 
     for (size_t i = 0; i < strips.size(); ++i)
     {
-        if (! processed[i])
+        if (! processed[i] && i != replaced)
             continue;
         auto& s = *strips[i];
-        const AudioBlock st = inputs[i]->firstChannels (2).subBlock (0, n);
+        const AudioBlock st = outputOf (i);
 
         // The voice-keyed duck (docs/11 E22), after the idle decision (it
         // judges the strip's own output) and before the strip gain. Off,
@@ -441,8 +469,9 @@ void MixEngine::process (const AudioBlock* const* inputs, const AudioBlock& out)
                 dc.roomFloorDb = roomFloorDb;
             }
             // The Game chain's Voice & Score lift (Gaming mode band 7, as
-            // its MeterBus published it for this block).
-            if (s.role == StripRole::Game && (voiceActive || ! s.ducker.isIdle())
+            // its MeterBus published it for this block; not the lift of a
+            // sound in the strip's place).
+            if (s.role == StripRole::Game && i != replaced && (voiceActive || ! s.ducker.isIdle())
                 && std::lround (s.chain->effectiveValue (param::Mode)) == static_cast<long> (param::ModeValue::Gaming))
                 dc.liftDb = std::max (0.0f, s.chain->meters().dynEqGainDb[static_cast<size_t> (ProcessingChain::kFirstModeBand + 3)].load (
                                                 std::memory_order_relaxed));

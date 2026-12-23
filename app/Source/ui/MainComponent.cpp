@@ -115,7 +115,7 @@ MainComponent::MainComponent (EngineController& c)
 
 MainComponent::~MainComponent()
 {
-    abx.reset(); // puts the bank back that played before a running blind test
+    abx.reset(); // a running blind test ends: the live sound comes back
     closeVisualiserWindow();
     // The settings and export windows talk to the controller: close them
     // while that exists (closing the export window aborts a running export).
@@ -236,8 +236,11 @@ void MainComponent::openBlindTest()
     if (abx != nullptr)
         return;
     rack.releaseListening();
-    header.getDeltaButton().stop(); // a latched delta listen (docs/13 S08) ends before the blind test
-    abx = std::make_unique<AbxPanel> (controller, controller.getSelectedStrip(), header.getComparison().isEnabled());
+    // The other comparisons end first (docs/06 §6.1b): a module listen, a
+    // latched delta listen (docs/13 S08) and a preset preview.
+    header.getDeltaButton().stop();
+    header.closePresetBrowser();
+    abx = std::make_unique<AbxPanel> (controller, controller.getSelectedStrip());
     abx->onClose = [this]
     {
         // Closed asynchronously: onClose runs inside the panel's own handlers.

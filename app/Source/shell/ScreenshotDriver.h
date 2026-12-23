@@ -144,6 +144,7 @@ private:
     void timerCallback() override;
     void setUpScene();
     void applyStates (int gameStrip, int focusStrip);
+    void applyListeningStates(); // docs/13 S14: the blind test's pages (needs the generator)
     void finish();
 
     EngineController& controller;
