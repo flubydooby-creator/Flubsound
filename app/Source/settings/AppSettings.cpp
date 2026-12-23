@@ -52,6 +52,7 @@ constexpr const char* deviceCorrections = "device.corrections";
 constexpr const char* deviceEndpoints = "device.endpoints";
 constexpr const char* contourFollowVolume = "contour.followVolume";
 constexpr const char* contourReferenceVolume = "contour.referenceVolumeDb";
+constexpr const char* contourReferenceCorrection = "contour.referenceCorrectionDb";
 constexpr const char* allowedLoopbackPairs = "device.allowedLoopbackPairs";
 constexpr const char* tournamentMode = "tournament.mode";
 constexpr const char* tournamentAuto = "tournament.auto";
@@ -1110,6 +1111,20 @@ void AppSettings::setContourReferenceVolumeDb (float volumeDb)
 {
     if (std::isfinite (volumeDb))
         properties->setValue (Keys::contourReferenceVolume, std::clamp (volumeDb, flub::platform::EndpointVolume::kSilentDb, 24.0f));
+}
+
+std::optional<float> AppSettings::getContourReferenceCorrectionDb() const
+{
+    if (! properties->containsKey (Keys::contourReferenceCorrection))
+        return std::nullopt;
+    const auto db = static_cast<float> (properties->getDoubleValue (Keys::contourReferenceCorrection, 0.0));
+    return std::isfinite (db) ? std::optional<float> (std::clamp (db, -60.0f, 60.0f)) : std::nullopt;
+}
+
+void AppSettings::setContourReferenceCorrectionDb (float earLevelDb)
+{
+    if (std::isfinite (earLevelDb))
+        properties->setValue (Keys::contourReferenceCorrection, std::clamp (earLevelDb, -60.0f, 60.0f));
 }
 
 std::vector<AppSettings::LoopbackPair> AppSettings::getAllowedLoopbackPairs() const

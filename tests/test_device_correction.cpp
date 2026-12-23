@@ -512,15 +512,21 @@ TEST_CASE ("DeviceCorrection (E15): off is a bit-exact passthrough; compare keep
     }
     CHECK (off->getPreampDb() == 0.0f);
 
-    // Compare: flat at the correction's broadband gain (file preamp + automatic preamp).
+    // Compare: flat at the correction's broadband gain (file preamp + automatic
+    // preamp), trimmed to the corrected side's loudness at the ear (docs/13 S03;
+    // test_device_correction_ear.cpp measures that).
     s.enabled = true;
     s.compare = true;
     auto cmp = makeCorrection (s);
-    const double expected = c.gainDb[0] + cmp->getPreampDb();
+    const double expected = c.gainDb[0] + cmp->getPreampDb() + cmp->getCompareTrimDb();
     for (double f : { 50.0, 1000.0, 5400.0, 12000.0 })
         CHECK_NEAR (measureGainDb (*cmp, f, kFs), expected, 0.01);
     auto on = makeCorrection (settingsFor (c));
     CHECK (on->getPreampDb() == cmp->getPreampDb());
+    CHECK (on->getCompareTrimDb() == cmp->getCompareTrimDb());
+    CHECK (on->getEarLevelDb() == cmp->getEarLevelDb());
+    CHECK (off->getCompareTrimDb() == 0.0f);
+    CHECK (off->getEarLevelDb() == 0.0f);
 }
 
 TEST_CASE ("DeviceCorrection (E15): process is allocation-free, recovers from NaN / Inf and does not depend on the block size")

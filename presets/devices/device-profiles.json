@@ -1,7 +1,7 @@
 {
   "format": "flubsound-device-profiles",
   "version": 1,
-  "about": "Output-device profiles. Matching only adds device-aware advice and safety caps; every standard output device works without a profile. Tokens match whole words in the endpoint name, case-insensitively. labVerified=false means the entry is based on the product family's documented connection types and features and still has to be confirmed in the device lab. Flubsound is not affiliated with or endorsed by the vendors named here. A matchAny entry written as {\"token\": ..., \"generic\": true} is an ordinary word (atlas, stealth, recon, pdp, elite pro) that counts only next to one of the profile's vendorWords or one of the headsetWords, and never next to one of the speakerWords or otherVendorWords (a vendor word of the profile overrides otherVendorWords, not speakerWords).",
+  "about": "Output-device profiles. Matching only adds device-aware advice and safety caps; every standard output device works without a profile. Tokens match whole words in the endpoint name, case-insensitively. labVerified=false means the entry is based on the product family's documented connection types and features and still has to be confirmed in the device lab. Flubsound is not affiliated with or endorsed by the vendors named here. A matchAny entry written as {\"token\": ..., \"generic\": true} is an ordinary word (atlas, stealth, recon, pdp, elite pro) that counts only next to one of the profile's vendorWords or one of the headsetWords, and never next to one of the speakerWords or otherVendorWords (a vendor word of the profile overrides otherVendorWords, not speakerWords). publishedCorrections (docs/13 S01) point to a published headphone correction for one model of a family (model tokens match like matchAny): Flubsound ships no curve data and shows the location as plain text. A fallback onto an output that matches any profile keeps its headphone voicing (every profile here is a headset).",
   "headsetWords": ["headset", "headsets", "headphone", "headphones", "earphone", "earphones", "earbud", "earbuds", "hands free", "handsfree", "transmitter", "dongle"],
   "speakerWords": ["speaker", "ceiling", "soundbar", "sound bar", "subwoofer", "monitor", "monitors", "tv", "television", "hdmi", "displayport", "projector"],
   "otherVendorWords": ["jabra", "razer", "logitech", "logi", "steelseries", "arctis", "hyperx", "corsair", "sony", "bose", "sennheiser", "epos", "beyerdynamic", "audio technica", "akg", "apple", "airpods", "beats", "samsung", "jbl", "skullcandy", "astro", "plantronics", "poly", "anker", "soundcore", "audeze", "hifiman", "creative", "sound blaster", "asus", "rog", "msi", "lenovo", "dell", "alienware", "hp", "nzxt", "cooler master", "shure", "rode", "focusrite", "atlas sound", "lg", "philips", "yamaha", "denon", "sonos", "klipsch", "edifier", "bang olufsen"],
@@ -42,6 +42,17 @@
       "notes": [
         "Wireless Stealth models connect through a 2.4 GHz USB transmitter that the computer sees as a standard USB audio device - use that connection for games. Their Bluetooth link (where available) adds latency and switches to narrowband audio when the microphone is used.",
         "Turn off Superhuman Hearing and any on-headset EQ preset while Flubsound's Gaming mode is active (or disable Flubsound's Footsteps macro instead)."
+      ],
+      "publishedCorrections": [
+        {
+          "model": "Turtle Beach Stealth 600 Gen 3",
+          "matchAny": ["stealth 600pc gen 3", "stealth 600 gen 3"],
+          "file": "Turtle Beach Stealth 600 Gen 3 ParametricEQ.txt",
+          "source": "AutoEq results > Rtings > Bruel & Kjaer 5128 over-ear",
+          "target": "Harman over-ear target, 48000 Hz",
+          "locations": ["github.com/jaakkopasanen/AutoEq", "autoeq.app"],
+          "headsetMode": "Set the headset to its default EQ with its on-board enhancement (Superhuman Hearing) off."
+        }
       ],
       "labVerified": false
     },

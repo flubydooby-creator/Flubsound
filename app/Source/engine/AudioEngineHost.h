@@ -128,7 +128,9 @@
 //     (firstRetryMs doubling to maxRetryMs, maxAttempts tries, then the
 //     device error banner stays; the next device event tries again).
 //   * Safe speaker profile: while an unplanned fallback plays to anything
-//     not known to be headphones or a headset, every strip's virtualiser is
+//     not known to be headphones or a headset (by the platform's form
+//     factor, a headphone word in the name, or a device profile match:
+//     setHeadsetRecogniser), every strip's virtualiser is
 //     bypassed (ProcessingChain::setAuditionBypass: its click-free bypass
 //     fade, nothing stored), its bass lift (the bass engine's boost and the
 //     preset's EQ low shelves and low bells together) is capped at
@@ -585,7 +587,17 @@ public:
     static OutputSelection selectOutput (const OutputChoice& chosen, const juce::StringArray& outputs, int defaultIndex,
                                          const std::vector<flub::platform::OutputEndpointIdentity>& endpoints,
                                          const juce::String& inputDeviceName, bool inputFeedsStrip,
-                                         const juce::StringArray& unavailable = {});
+                                         const juce::StringArray& unavailable = {},
+                                         const std::function<bool (const juce::String&)>& knownHeadset = {});
+
+    /** docs/13 (correction-6): tells whether an output name is a known
+        headset (EngineController: it matches a device profile, every one of
+        which is a headset). A fallback onto one keeps the headphone voicing
+        whatever the platform's form factor says: the Turtle Beach Stealth
+        600PC Gen 3's dongle reports Speakers ("Speakers (Stealth 600PC Gen
+        3)"). Message thread; empty = form factor and name only. */
+    void setHeadsetRecogniser (std::function<bool (const juce::String& outputName)> recogniser);
+    bool isRecognisedHeadset (const juce::String& outputName) const { return headsetRecogniser && headsetRecogniser (outputName); }
 
     /** A virtual output (cable, Voicemeeter, BlackHole, Soundflower, a
         Flubsound endpoint, or the platform says so): never a fallback. Pure. */
@@ -709,6 +721,12 @@ public:
     {
         return latest->engine.getDeviceCorrection().getPrediction();
     }
+    /** docs/13 S03: Compare's trim to the corrected side's estimated
+        loudness at the ear, and the correction's estimated level change at
+        the ear (dB; 0 while off; DeviceCorrection::getCompareTrimDb /
+        getEarLevelDb). */
+    float getDeviceCorrectionCompareTrimDb() const noexcept { return latest->engine.getDeviceCorrection().getCompareTrimDb(); }
+    float getDeviceCorrectionEarLevelDb() const noexcept { return latest->engine.getDeviceCorrection().getEarLevelDb(); }
 
     /** True while the strip receives audio (device input, a capture, or the
         silence hang-over that lets tails decay after a source stops). */
@@ -1154,6 +1172,7 @@ private:
     juce::String lastExplicitOutput; // JUCE's explicit output as last seen: a change is the user's choice
     std::vector<flub::platform::OutputEndpointIdentity> endpointCache;
     juce::StringArray unavailableOutputs; // failed to open; skipped until the next retry or device event
+    std::function<bool (const juce::String&)> headsetRecogniser; // setHeadsetRecogniser (docs/13, correction-6)
     juce::CriticalSection eventLock;
     std::vector<flub::platform::AudioDeviceEvent> pendingEvents; // guarded by eventLock
     uint32_t deviceEventsHandled = 0;

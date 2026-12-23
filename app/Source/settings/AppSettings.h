@@ -451,6 +451,13 @@ public:
         nullopt until the user (or switching the follow on) sets one. */
     std::optional<float> getContourReferenceVolumeDb() const;
     void setContourReferenceVolumeDb (float volumeDb);
+    /** docs/13 S03: the headphone correction's estimated level change at
+        the ear (DeviceCorrection::getEarLevelDb) when the reference volume
+        was set; the contour counts the change since (EngineController).
+        nullopt for a reference stored before S03 (the controller then
+        takes the output's correction at the first open output as it). */
+    std::optional<float> getContourReferenceCorrectionDb() const;
+    void setContourReferenceCorrectionDb (float earLevelDb);
 
     // ---- Feedback-loop guard override (docs/11 E51) ----------------------------------------
     /** Input / output device pairs the user allowed although they look like a

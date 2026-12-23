@@ -201,6 +201,7 @@ TEST_CASE ("DeviceProfiles: the embedded database is identical to presets/device
         CHECK (a.notes == b.notes);
         CHECK (a.specificity == b.specificity);
         CHECK (a.gamingPreset == b.gamingPreset);
+        CHECK (a.publishedCorrections == b.publishedCorrections);
     }
     CHECK (builtIn.headsetWords() == shipped.headsetWords());
     CHECK (builtIn.speakerWords() == shipped.speakerWords());
@@ -322,4 +323,60 @@ TEST_CASE ("DeviceProfiles: generic tokens need a vendor or headset word and no 
     CHECK (idOf (user.match ("ACME Probe", 48000.0, 2)) == "probe");
     CHECK (idOf (user.match ("Probe Headset", 48000.0, 2)) == "probe");
     CHECK (idOf (user.match ("Probe Headset Speaker", 48000.0, 2)) == "(generic)");
+}
+
+TEST_CASE ("DeviceProfiles (docs/13 S01): the Stealth 600 Gen 3 names its published correction (a pointer, no data); other outputs do not")
+{
+    const auto& db = shippedDatabase();
+    const auto pointerFor = [&db] (const std::string& name, double rate = 48000.0, int channels = 2, Connection hint = Connection::Unknown)
+    { return publishedCorrectionFor (db.match (name, rate, channels, hint), name); };
+
+    // The owner's dongle (Windows calls it "Speakers"), and the A2DP link.
+    for (const char* name : { "Speakers (Stealth 600PC Gen 3)", "Headphones (Stealth 600 Gen 3 Bluetooth)", "Turtle Beach Stealth 600 Gen 3" })
+    {
+        const auto* p = pointerFor (name);
+        REQUIRE (p != nullptr);
+        CHECK (p->model == "Turtle Beach Stealth 600 Gen 3");
+        CHECK (p->file == "Turtle Beach Stealth 600 Gen 3 ParametricEQ.txt");
+        CHECK (p->source == "AutoEq results > Rtings > Bruel & Kjaer 5128 over-ear");
+        CHECK (p->target == "Harman over-ear target, 48000 Hz");
+        CHECK ((p->locations == std::vector<std::string> { "github.com/jaakkopasanen/AutoEq", "autoeq.app" }));
+        CHECK (p->headsetMode.find ("Superhuman Hearing") != std::string::npos);
+        CHECK (p->headsetMode.find ("default EQ") != std::string::npos);
+        for (const auto& l : p->locations)
+            CHECK (l.find ("://") == std::string::npos); // plain text, not a link
+    }
+    // The hands-free link, another Stealth model, another generation, other devices: none.
+    CHECK (pointerFor ("Headset (Stealth 600 Gen 3 Hands-Free AG Audio)", 16000.0, 1) == nullptr);
+    CHECK (pointerFor ("Headphones (Stealth 600 Gen 3 Bluetooth)", 16000.0, 1, Connection::Bluetooth) == nullptr);
+    CHECK (pointerFor ("Headset Earphone (Stealth 700 Gen 2)") == nullptr);
+    CHECK (pointerFor ("Speakers (Stealth 600X Gen 2 USB)") == nullptr);
+    CHECK (pointerFor ("Speakers (Realtek(R) Audio)") == nullptr);
+    CHECK (pointerFor ("Gen 3 Speakers (Generic USB)") == nullptr);
+}
+
+TEST_CASE ("DeviceProfiles (docs/13 S01): a published correction for another headset is data only (a user file adds one without code)")
+{
+    const char* text = R"({"format":"flubsound-device-profiles","version":1,"profiles":[
+        {"id":"x-family","displayName":"X headphones","matchAny":["x phones"],
+         "publishedCorrections":[
+            {"model":"X Phones 2","matchAny":["X Phones 2"],"file":"X Phones 2 ParametricEQ.txt","source":"AutoEq results > oratory1990",
+             "target":"Harman over-ear target","locations":["github.com/jaakkopasanen/AutoEq", 7, ""],"headsetMode":"Use its flat mode."},
+            {"model":"","matchAny":["x phones 3"]},
+            {"model":"X Phones 4","matchAny":[]}]}]})";
+    flub::json::Value v;
+    std::string err;
+    REQUIRE (flub::json::parse (text, v, err));
+    Database db;
+    REQUIRE (db.load (v, err));
+    REQUIRE (db.profiles().size() == 1);
+    REQUIRE (db.profiles()[0].publishedCorrections.size() == 1); // entries without a model or tokens are skipped
+    const auto& pc = db.profiles()[0].publishedCorrections[0];
+    CHECK (pc.matchAny == std::vector<std::string> { "x phones 2" }); // normalised
+    CHECK (pc.locations == std::vector<std::string> { "github.com/jaakkopasanen/AutoEq" }); // non-strings and empty ones left out
+    const auto m = db.match ("Headphones (X Phones 2)", 48000.0, 2);
+    REQUIRE (publishedCorrectionFor (m, "Headphones (X Phones 2)") != nullptr);
+    CHECK (publishedCorrectionFor (m, "Headphones (X Phones 2)")->model == "X Phones 2");
+    CHECK (publishedCorrectionFor (db.match ("Headphones (X Phones 1)", 48000.0, 2), "Headphones (X Phones 1)") == nullptr);
+    CHECK (publishedCorrectionFor (Match {}, "Headphones (X Phones 2)") == nullptr);
 }
