@@ -47,8 +47,11 @@
 //               contour's curve at that level, read-only), and the meter
 //               palette (standard / colour-blind safe). Smart macros
 //               (docs/11 E34) for the selected strip, under the preamp;
-//               Voice chat (docs/11 E22): the chat duck's switch and depth,
-//               as on the routing panel's Chat row.
+//               Preset switching (docs/13 S02): "Match loudness on preset
+//               switch" (compare.presetSwitch, off by default; the header's
+//               PresetSwitchLevel follows it); Voice chat (docs/11 E22): the
+//               chat duck's switch and depth, as on the routing panel's Chat
+//               row.
 //   Routing     per-app routing method; "Move the app's own sound away
 //               automatically" (docs/11 E47, R4.5; Windows, off by default)
 //               with what it does now, and the silent device (Automatic, or

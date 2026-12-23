@@ -1251,6 +1251,16 @@ bool AudioEngineHost::setOutputTap (flub::StreamTap* tap)
     return tap != nullptr || waitForAudioThreadToPass (counter);
 }
 
+bool AudioEngineHost::setStripInputTap (int strip, flub::StreamTap* tap)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (strip < 0 || strip >= kMaxStrips)
+        return tap == nullptr;
+    stripInputTaps[static_cast<size_t> (strip)].store (tap, std::memory_order_seq_cst);
+    uint64_t counter = 0;
+    return tap != nullptr || waitForAudioThreadToPass (counter);
+}
+
 // =============================================================================
 // Offline
 // =============================================================================
@@ -1442,6 +1452,10 @@ void AudioEngineHost::processBlock (const float* const* inputs, int numInputs, f
             current.stripBlocks[si] = block;
             current.stripInputs[si] = fed ? &current.stripBlocks[si] : nullptr;
             stripActive[si].store (fed, std::memory_order_relaxed);
+            // docs/13 S02: the strip's input for the preset switch's level change.
+            if (fed)
+                if (auto* tap = stripInputTaps[si].load (std::memory_order_seq_cst))
+                    tap->write (block.ch.data(), block.numChannels, n);
         }
 
         // ---- 1b. During a swap the old engine gets the same input (copied:

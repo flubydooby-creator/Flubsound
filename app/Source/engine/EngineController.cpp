@@ -625,7 +625,10 @@ float EngineController::getTotalComparisonTrimDb (int strip) const noexcept
     if (strip < 0 || strip >= AudioEngineHost::kMaxStrips)
         return 0.0f;
     const auto& t = comparisonTrimDb[static_cast<size_t> (strip)];
-    return std::max (-kMaxComparisonTrimDb, t[0] + t[1]);
+    float sum = 0.0f;
+    for (const float slot : t)
+        sum += slot;
+    return std::max (-kMaxComparisonTrimDb, sum);
 }
 
 void EngineController::setStripMuted (int strip, bool muted)
@@ -643,7 +646,7 @@ void EngineController::setStripLayout (const std::vector<flub::StripConfig>& new
     stripBypassed.fill (false);
     deltaModuleStrip = deltaModuleId = -1; // a module's delta listen ends with the layout (docs/13 S08)
     for (int i = 0; i < getNumStrips(); ++i) // the host's gains are read back below
-        for (const auto slot : { ComparisonSlot::Banks, ComparisonSlot::Listen })
+        for (const auto slot : { ComparisonSlot::Banks, ComparisonSlot::Listen, ComparisonSlot::PresetSwitch })
             setComparisonTrimDb (i, 0.0f, slot);
 
     // The host carries the voice cleanup with the Chat strip (models follow
