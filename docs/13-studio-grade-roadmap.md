@@ -317,7 +317,7 @@ Tests measure the problems behind these two items clearly. Whether you hear the 
 
 #### S05 · Clean width on real stereo music (effort M)
 
-Status (2026-12-23, local, Windows, MSVC 19.51; CI: pending): built with your provisional decision (Boost keeps adding width). The width stage itself now meets every target below. In the whole chain Signature's two tones meet theirs too; three figures stay above their target because of other stages (Clarity on the pads, [S06](#s06--punch-boost-and-tighten-leave-sustained-synths-alone-effort-m); the tape saturator on Synthwave's tones). Not heard yet.
+Status (2026-12-23, local, Windows, MSVC 19.51; flub_tests 1282 / 1282, flub_app_tests 479 / 479; CI 51332625999 on `wip/studio2-width` (f0bf209) all 12 jobs green, the macOS app job in its third attempt because GitHub had no runner for it before; gcc's strict render diff 0 of 5287): built with your provisional decision (Boost keeps adding width). The width stage itself now meets every target below. In the whole chain Signature's two tones meet theirs too; three figures stay above their target because of other stages (Clarity on the pads, [S06](#s06--punch-boost-and-tighten-leave-sustained-synths-alone-effort-m); the tape saturator on Synthwave's tones). Not heard yet.
 
 - **Built** (`WidthGuard`, [03 §7.3.1](03-dsp-design.md#731-width-a-complementary-shelf-not-an-lr4)): the guard judges four frequency ranges (split at 700, 2200 and 6500 Hz) from 1.5 s averages of how loud the sides are against the centre and whether they sit on one side only. The averages stand still on steady sound, so the width no longer wobbles with the waveform.
 - **The width stage alone** (before → after):
