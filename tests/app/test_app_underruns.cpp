@@ -212,13 +212,16 @@ TEST_CASE ("App: S12 output underruns: a device without a probe measures nothing
     RealTimeBuffer buffer;
     host.setOutputBufferProbeFactory ([&] (juce::AudioIODevice&) { return std::make_unique<BufferProbe> (buffer); });
     openVirtualDevice (host);
-    auto* device = dynamic_cast<SoakVirtualDevice*> (host.getDeviceManager().getCurrentAudioDevice());
-    REQUIRE (device != nullptr);
+    CHECK (host.getStatus().outputUnderruns.measured);
+    // The host's own callback: JUCE's device manager in front of it takes a lock.
+    std::vector<float> left (480), right (480);
+    const std::array<float*, 2> outs { left.data(), right.data() };
+    const auto callback = [&] { host.audioDeviceIOCallbackWithContext (nullptr, 0, outs.data(), 2, 480, juce::AudioIODeviceCallbackContext {}); };
     for (int b = 0; b < 20; ++b)
-        device->process();
+        callback();
     flubapptest::RealtimeProbe probe;
     for (int b = 0; b < 200; ++b)
-        device->process();
+        callback();
     CHECK (probe.allocations() == 0);
     CHECK (probe.deallocations() == 0);
     if (flubapptest::lockCountingAvailable())
