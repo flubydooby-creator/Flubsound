@@ -1018,7 +1018,7 @@ Why each piece is there:
   | 60 random equal pairs beating at 4–25 Hz, −8 … −1 dBFS (worst / median) | −22.0 / −45.3 → −59.2 / −119.9 dB |
   | the same, unequal levels (worst); three notes (worst / median) | −26.2; −22.5 / −33.7 → −53.1; −43.5 / −63.9 dB |
 
-  - *The cost is a later recovery after a chord, and only there:* the boost is back to within 0.5 dB 191 ms after 50 + 63 Hz stop (100 ms before), 238 ms for an 8 Hz beat (101), 379 ms for a 4 Hz beat (102). After a single note, an 808 or a kick nothing changes (equal within 1e-4 dB).
+  - *The cost is a later recovery, after a chord or a repeated bass note only (an 8th-note line: 312 → 394 ms):* the boost is back to within 0.5 dB 191 ms after 50 + 63 Hz stop (100 ms before), 238 ms for an 8 Hz beat (101), 379 ms for a 4 Hz beat (102). After a single note, an 808 or a kick nothing changes (equal within 1e-4 dB).
   - *With a kick* the gain moves no more than before: four on the floor and kicks with an off-beat or sustained bass note are unchanged; kicks with a sidechained fifth travel 11.0 → 7.7 dB/s; an 8th-note bass line at 128 BPM (loud, decaying notes) 14.3 → 0 dB/s, with 0.7 dB less boost on average, because the boost no longer comes back between the notes.
 
 Measured (48 kHz, cap 0 dBFS, boost 12 dB, 40 Hz sine at −6 dBFS, default subsonic):

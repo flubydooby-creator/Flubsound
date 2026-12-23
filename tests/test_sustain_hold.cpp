@@ -26,8 +26,6 @@ constexpr double kTick = 3000.0;     // control ticks per second at 48 kHz
 constexpr double kFall = 57.9;       // dB per second: a 150 ms release
 constexpr float kFloorDb = -160.0f;
 
-int ticks (double ms) { return static_cast<int> (std::lround (ms * 0.001 * kTick)); }
-
 /** Runs a level (dB) through a fresh hold. */
 std::vector<float> held (const std::vector<float>& level, double rate = kTick)
 {
@@ -202,8 +200,6 @@ TEST_CASE ("SustainHold: the hold ends one peak spacing + 1/8 after the last pea
 namespace
 {
 constexpr double kFs = 48000.0;
-
-float dbfs (double db) { return static_cast<float> (std::pow (10.0, db / 20.0)); }
 
 /** The audit's shelf (a Synthwave-type one): 5.5 dB at 55 Hz, protect -4 dB, nothing else on. */
 BassEngineParams shelf()
