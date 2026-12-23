@@ -420,7 +420,7 @@ TEST_CASE ("App UI: the preview is a never-saved audition bank - a preset save o
     };
 
     Browser browser (c, shared);
-    const auto& club = preset (c, "Club Loud");
+    const auto club = preset (c, "Club Loud"); // a copy: the save below rebuilds the manager's list
     REQUIRE (browser.selectPreset (club.id));
     REQUIRE (soundOf (bankValues (store, Bank::A)) != soundOf (aBefore)); // Club Loud plays
 
