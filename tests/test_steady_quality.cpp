@@ -362,7 +362,7 @@ TEST_CASE ("Settled quality (docs/13 S05): Signature leaves -80 dB or less on tw
     CHECK_LE (t.side.residualDb, -80.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S05, S06) - Signature leaves -47.1 dB on a wide pad (target -60 dB): the width adds nothing, the rest is Clarity's")
+TEST_CASE ("KNOWN_GAP (docs/13 S05, S06) - Signature leaves -48.3 dB on a wide pad (target -60 dB): the width adds nothing, the rest is Clarity's, -65.1 dB without it")
 {
     const auto whole = steadyWith (signature(), kSteadyPad, {}, false);
     const auto noWidth = steadyWith (signature(), kSteadyPad, { param::SpatialOn }, false);
@@ -370,10 +370,14 @@ TEST_CASE ("KNOWN_GAP (docs/13 S05, S06) - Signature leaves -47.1 dB on a wide p
     measured ("Signature pad worst", worst);
     measured ("Signature pad S", rowOf (whole, "pad").side.residualDb);
     measured ("Signature pad worst, the spatial stage held off", without);
-    // KNOWN_GAP: target <= -60 dB per docs/13 S05 (-36.07 dB before it).
-    // Clarity's envelopes ripple with the pad (alone: -47.4 dB; docs/13 S06).
-    CHECK_NEAR (worst, -47.09, 0.5);
+    const double noClarity = rowOf (steadyWith (signature(), kSteadyPad, { param::ClarityOn }, false), "pad").worstDb;
+    measured ("Signature pad worst, Clarity held off", noClarity);
+    // KNOWN_GAP: target <= -60 dB per docs/13 S05 (-36.07 dB before it, -47.09
+    // with S05 alone). Clarity's envelopes ripple with the pad (alone -47.8 dB
+    // after S06).
+    CHECK_NEAR (worst, -48.26, 0.5);
     CHECK_LE (worst, without + 0.5);
+    CHECK_LE (noClarity, -60.0);
 }
 
 TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -76.3 dB on two panned tones (target -80 dB): the tape saturator's, -89 dB without it")
@@ -409,7 +413,8 @@ TEST_CASE ("KnownGap closed (docs/13 S06) - Signature: a 50 + 63 Hz bass interva
     measured ("Signature bass interval -6 dBFS IMD", rowOf (r, "bassInterval", -6.0).imdDb);
     // Every product m 50 +- k 63 up to order 5 in band. Before, Punch's onset
     // lift and Tighten read the interval's 13 Hz beat as a string of hits.
-    // At -6 dBFS (-33.3 -> -39.4 dB) the bass protection is left (docs/13 S11).
+    // At -6 dBFS -33.3 dB before, -39.4 dB with S06 alone and -50.2 dB with
+    // S11's steady protection too.
     CHECK_LE (rowOf (r, "bassInterval", -12.0).imdDb, -50.0);
 }
 
@@ -436,7 +441,7 @@ TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: dense chords at -18 dBFS read -
     CHECK_LE (rowOf (held, "chords", -18.0).worstDb, -45.0);
 }
 
-TEST_CASE ("KnownGap closed (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interval at -12 dBFS reads -50 dB or lower (-62.0 dB; -43.1 dB before)")
+TEST_CASE ("KnownGap closed (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interval at -12 dBFS reads -50 dB or lower (-81.5 dB with S11; -43.1 dB before)")
 {
     const auto r = steadyWith (synthwave(), kSteadyBass, {}, false, { -12.0 });
     REQUIRE (r.rows.size() == 1u);
@@ -444,16 +449,16 @@ TEST_CASE ("KnownGap closed (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interva
     CHECK_LE (rowOf (r, "bassInterval", -12.0).imdDb, -50.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords at -18 dBFS read -35.9 dB (target -45 dB); -47.8 dB with the dynamic EQ and the bass engine held off")
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords at -18 dBFS read -36.1 dB (target -45 dB); -47.8 dB with the dynamic EQ and the bass engine held off")
 {
     const auto whole = steadyWith (synthwave(), kSteadyChords, {}, false, { -18.0 });
     const auto held = steadyWith (synthwave(), kSteadyChords, { param::DynEqOn, param::BassOn }, false, { -18.0 });
     measured ("Synthwave chords -18 dBFS", rowOf (whole, "chords", -18.0).worstDb);
     measured ("Synthwave chords -18 dBFS, the dynamic EQ and the bass engine held off", rowOf (held, "chords", -18.0).worstDb);
     // KNOWN_GAP: target <= -45 dB at -18 dBFS per docs/13 S06 (-35.01 dB
-    // before): the dynamic EQ's de-boom band, then the bass protection (S11;
-    // -41.8 dB with only the dynamic EQ held off).
-    CHECK_NEAR (rowOf (whole, "chords", -18.0).worstDb, -35.94, 0.5);
+    // before): the dynamic EQ's de-boom band (-43.9 dB with only that held
+    // off, S11 included), then what the bass protection still moves.
+    CHECK_NEAR (rowOf (whole, "chords", -18.0).worstDb, -36.10, 0.5);
     CHECK_LE (rowOf (held, "chords", -18.0).worstDb, -45.0);
 }
 

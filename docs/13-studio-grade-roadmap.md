@@ -17,6 +17,43 @@ Each item has a Status line like docs/11's E-items: update it in the change that
 - S12: code only; soaks run on the silent S/PDIF output, never on the headset, until the owner allows it.
 - S13 and S16 wait for the owner (question 5).
 
+**Build state (2026-12-23).** Batch 1 (S01, S02, S03, S04, S07, S08, S10, S15) is combined on `wip/studio-batch1`, batch 2
+(S05, S06, S09, S11, S12, S14) on top of it on `wip/studio-batch2`. Neither is reviewed or merged into the development
+branch: the owner asked for building only. Each item's own Status below was written on its own branch; the figures of the
+combined tree are these. Locally (MSVC 19.51, warnings as errors) flub_tests pass 1346 / 1346, flub_app_tests 539 / 539, and
+the strict render diff reads 0 of 5287 against the baseline re-recorded once on the combined tree. Nothing has been heard yet.
+
+- **The three sound changes add up.** Of the 5287 values of the strict render diff none differs by more than 0.05 dB from
+  the sum of what S05, S06 and S11 move alone. Against batch 1, 46 values move by more than 0.5 dB, all of them S06's
+  (Rock & Metal, Club Loud and Punchy Pop up to +0.6 LU on the drum and bass programme, S06 below).
+- **Together they reach further than alone**, because each had left the others' by-products standing (settled leftovers in
+  dB, batch 1 → batch 2; `flubsound-cli quality`, worst of left and right, the bass interval its IMD products):
+
+| Preset | Two panned tones | Wide pad | 50 + 63 Hz, -12 dBFS | the same, -6 dBFS | Chords -24 | Chords -18 | Chords -12 dBFS |
+|---|---|---|---|---|---|---|---|
+| Flubsound Signature | -42 → -89 | -36 → -48 | -37 → -90 | -33 → -50 | -32 → -50 | -30 → **-35** | -29 → -49 |
+| Synthwave | -76 → -76 | -35 → -46 | -43 → -81 | -34 → -48 | -42 → -50 | -35 → **-36** | -27 → -37 |
+| Electronic & Ambient | -89 → -89 | -34 → -48 | -42 → -126 | -34 → -47 | -41 → -51 | -35 → **-36** | -27 → -37 |
+| Punchy Pop | -41 → -78 | -35 → -43 | -28 → -42 | -32 → -40 | -26 → -41 | -24 → -32 | -27 → -41 |
+| Rock & Metal | -44 → -84 | -39 → -52 | -30 → -87 | -31 → -53 | -27 → -52 | -26 → -34 | -27 → -52 |
+| Wide Stage | -92 → -92 | -37 → -48 | -42 → -100 | -42 → -53 | -41 → -51 | -34 → -35 | -41 → -50 |
+| R&B & Vocal | -44 → -76 | -38 → -48 | -41 → -82 | -33 → -51 | -39 → -50 | -34 → -36 | -29 → -50 |
+
+- **Kicks keep their punch** (twelve presets read): the first 10 ms move by at most 0.16 dB (Rock & Metal, up), the body
+  by at most 0.01 dB (Racing 0.04). Club Loud
+  and Bass Head stay dense by design (about -10 to -18 dB on every row but the panned tones), and Studio Reference does
+  not change at all.
+- **What is left, by stage** (`--stages`): the chords at -18 dBFS are the dynamic EQ's 120 Hz de-boom band, which rides on
+  the chord's beats (alone -34.9 dB; Signature without it -49.4, Synthwave -43.9 dB); the wide pad is Clarity's (alone
+  -47.8 / -45.9 dB; Signature without it -65.1, Synthwave -76.5 dB); Synthwave's and Electronic's chords at -12 dBFS are
+  the bass stage's (alone -36.8 / -37.6 dB, without it -47.3 / -49.4 dB). A calmer de-boom band is the largest single step left.
+- **Header room:** S12's counter now always shows on shared Windows Audio (34 px), beside S08's Δ. At 1100 px, the
+  tightest window, the preset box is 106 px wide (140 before S08) and cuts a long preset name. Left for the owner (hide the zero count in tight windows, or switch to the narrow header a little earlier).
+- **A blind test's side is the live strip** also with the new stages: -107 dB or lower from a 4 s loop up (the bench
+  records 10 to 20 s). Its test used a 2 s loop, too short for the width guard's 1.5 s averages (-53 dB), and uses 4 s now.
+- **Two tests that failed at random are fixed:** the wake-up test counted a stale wake-up, which `WakeEvent.h` allows, as a
+  1 s timeout; the control server counted a request only after its reply was on the way.
+
 *How this was made: six audits of your build (HEAD b655fcb), one for each meaning of "studio level". An independent reviewer re-ran each audit and corrected it, and wherever the reviewer corrected an auditor this report uses the corrected figure. Most numbers come from renders, test runs or code reads on your PC. Some are published third-party data: the Rtings / AutoEq measurement of your headset, SoundGuys, the EBU, and listening studies such as Lindau's. A few are estimates (CPU shares, engineer-weeks, how much fit moves the bass), and each one is marked as an estimate.*
 
 ## 1. The short answer
@@ -554,7 +591,7 @@ Status (2026-12-23, local, Windows, MSVC 19.51): done in software; not heard yet
 - **Presets moved** (baseline re-recorded once, MSVC): only the 7.1 programme (a 50 Hz LFE tone under pink), 15 of 160 renders, all from the slightly deeper steady withdrawal, none by more than 0.30 dB. 63 Hz band / loudness: Punchy Pop -0.29 dB / -0.27 LU, Classical & Jazz and Lo-Fi -0.18, Rock & Metal and Warm Vinyl -0.17, Laptop Speakers -0.16, Racing -0.14 / -0.12, Orchestral and Crystal Clarity -0.10, Wide Stage -0.09, Club Loud -0.06, Audiophile -0.05, Cinematic -0.04, Bluetooth -0.02, Horror -0.01 dB. Limiter share 0 everywhere. The music, tone-kicks, game and ambush programmes do not move, nor do the kick rows. The parameter golden files are unchanged.
 - **Tests:** `tests/test_sustain_hold.cpp` (13 cases; 7 of them and the S11 row fail with the hold taken out, one headroom case with the model's old figure; the others pin that hits, kicks, the cap, blocks and reset stay as they were), `S11.shelf.bass6` at its target. Two S06 rows of Synthwave improved with it and are re-pinned (the -12 dBFS interval -43.1 → -43.9, the -18 dBFS dense chord -35.0 → -35.5 dB). The 2-minute offline soak finds the same 9 clicks in the preset rows and 8 → 6 in the fuzz row, none new.
 - **CI** on `wip/studio2-bass-protection`: run 51331247680 (c501706) all 12 jobs green in attempt 2; gcc's strict render diff reads 0 of 5287 values different from the MSVC baseline. In attempt 1 GitHub had no macOS runner for the core leg. Before it, 51322082089 failed on two unused test helpers (gcc / clang), and 51323755740 had every core leg green and the Linux and macOS app jobs red on an older preset browser test (a reference into a list that the save rebuilds; not this item's, fixed with the same commit as on `wip/studio2-virtualiser-notice`). Locally (MSVC) the full ctest: flub_tests 1277 / 1277, flub_app_tests 479 / 479.
-- **Listen:** docs/12 §12 row 72.
+- **Listen:** docs/12 §12 row 74.
 
 - **What:** while a loud bass chord is sustained, the protection on the bass boost holds a steady amount instead of following the beat between the two notes. It still catches a single loud hit within 10 ms. This is already the first engine follow-up named after the preset audit.
 - **Numbers:**
@@ -654,7 +691,7 @@ Status (2026-12-23, local, Windows; CI 51357272511: 11 of 12 jobs green, the mac
 - **Cost:** the loop's playback adds under 1 ns per sample (engine 1231 ns with a test, 1231 without, Signature at Boost 0); the strip's CPU is not doubled, because both sides are rendered beforehand: 1.8-2.6 s on one worker thread for two 15 s sides, about 1 s more per rated preset. Memory for 15 s at 48 kHz: 5.8 MB recording (23 MB on 7.1), then 5.8 MB per side. Closed: one atomic read per strip and block.
 - **Tests:** `tests/test_loop_player.cpp` (10 cases), `tests/app/test_app_blind_test.cpp` (31); they replace the three E37 cases of the old test. Checked by breaking the code on purpose: a skipped press on the playing side, no match, no blend at the seam, trims not held, a preset switch ignored and no interrupt on a device stop each fail their cases. Two bugs were found by the tests while building: the match ignored the seam (0.14 LU off over three turns of a 2 s loop), and seeds that follow each other gave the rating nearly the same order. The macOS app job found a third: the reason shown when a test ends depended on which notice came first (a rebuilt engine could be called a device restart, and the other way round).
 - **Not built:** live matching of both sides at once for the preset preview and the module ear (they keep their estimate and its refinement). It would need a second live chain in the preview and shares S02's input tap; it is a change of its own.
-- **The loop is the strip:** at the default protection (Off) a side differs from the live strip with the same settings by -109 dB (Signature at Boost 50 and 100 with a personal profile). At Normal and Strict the protection loop learns anew during the 10 s run-in, the same for every side: -61 / -52 dB at Boost 50, -39 / -29 dB at Boost 100. The unprocessed side is the recording within 3e-8.
+- **The loop is the strip:** at the default protection (Off) a side differs from the live strip with the same settings by -109 dB or less on a 10 s loop (Signature at Boost 50 and 100 with a personal profile; re-measured with S05, S06 and S11 in). At Normal and Strict the protection loop learns anew during the 10 s run-in and goes on for up to a minute, the same for every side, so a side is only near the live strip: -18 to -41 dB on 10 and 20 s loops (the -29 to -61 dB given here before were read on a 2 s loop). Handing the live strip's protection state to the sides would close that; not built. The unprocessed side is the recording within 3e-8.
 - **Limits:** the loops hold the strip's processing; what comes after it plays live. A loop with a hard cut in it repeats the cut. The mixer's replacement is stereo, after the strip's fold.
 - **CI:** run 51357272511 (4fbe0b4, the final code): 11 of 12 jobs green; the macOS app job was dropped five times because GitHub had no runner for it, so the fix of the end reason is **not confirmed on macOS** (both orders are tested on Windows and Linux). The run before it, 51331637798, did reach macOS: the app built there and 504 of 505 cases passed, all but the end reason. Its first sanitizer attempt failed in `WakeEvent wakes its waiter ...` (the neural worker's wake-up of 2026-10-08, not this item: a 1 s wait returned after under 1 ms and was counted as a timeout) and passed when run again on the same code.
 

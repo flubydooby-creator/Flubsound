@@ -553,12 +553,16 @@ TEST_CASE ("App blind test: the unprocessed side is the recording itself, sample
         }
 }
 
-TEST_CASE ("App blind test: a side sounds like the live strip with the same settings (S14)")
+/** The recording's loop fed to the running strip, over and over: its second
+    turn is what the renderer makes of it (it runs in on the first). 4 s, not
+    the bench's 10 to 20 s: long enough for the slowest stage to forget how it
+    started (the width guard's 1.5 s averages, docs/13 S05). With 2 s it had
+    not: -79 / -53 dB at Boost 50 / 100, -104 / -106 dB with the spatial stage
+    held off. 4 s reads -108 / -107 dB, 10 s -111 / -109 dB. */
+static void checkSideAgainstLiveStrip (float boost)
 {
-    // The recording's loop fed to the running strip, over and over: its
-    // second turn is what the renderer makes of it (it runs in on the first).
-    constexpr int kFrames = 96000;
-    const auto cap = record (TestSignalGenerator::Programme::Music, 2, 2.0, 48000.0, -9.0f);
+    constexpr int kFrames = 4 * 48000;
+    const auto cap = record (TestSignalGenerator::Programme::Music, 2, 4.0, 48000.0, -9.0f);
     const auto period = LoopRenderer::makePeriodic (cap->getAudio(), kFrames, 48000.0);
     struct LoopSource final : StripSignalSource
     {
@@ -574,9 +578,9 @@ TEST_CASE ("App blind test: a side sounds like the live strip with the same sett
         }
     };
     // (Protection Off, the default. At Normal and Strict the protection loop
-    // learns anew in the run-in, so the loop is only near the live strip:
-    // measured -61 / -52 dB at Boost 50 and -39 / -29 dB at Boost 100.)
-    for (const float boost : { 0.5f, 1.0f })
+    // learns anew in the run-in and goes on for up to a minute, so the loop is
+    // only near the live strip: measured -18 to -41 dB on 10 and 20 s loops at
+    // Boost 50 and 100.)
     {
         Rig rig;
         rig.load ("Flubsound Signature");
@@ -613,6 +617,16 @@ TEST_CASE ("App blind test: a side sounds like the live strip with the same sett
         CHECK (power > 1.0);
         CHECK (db < -90.0);
     }
+}
+
+TEST_CASE ("App blind test: a side sounds like the live strip with the same settings (S14) - Boost 50")
+{
+    checkSideAgainstLiveStrip (0.5f);
+}
+
+TEST_CASE ("App blind test: a side sounds like the live strip with the same settings (S14) - Boost 100")
+{
+    checkSideAgainstLiveStrip (1.0f);
 }
 
 // =============================================================================

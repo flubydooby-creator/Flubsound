@@ -2452,20 +2452,18 @@ TEST_CASE ("KnownGap closed: hot master - the automatic preamp (auto.preamp, all
     // lift Punch gives reaches the limiter and clipper) 43.47 / 6.93 % /
     // -36.47 / -50.17 dB -> the values below. The Done-when row (preamp on +
     // hot programme <= 2 %) still holds: 1.07 / 0.00 %.
-    // Re-based by docs/13 S05 (the width guard no longer modulates the side
-    // of this uncorrelated programme with its peaks, so less of it reaches
-    // the limiter and clipper): Signature 19.47 / 8.00 % / -33.93 / -40.44 dB
-    // and Punchy Pop 44.80 / 8.27 % / -29.18 / -42.29 dB -> the values below;
-    // the Done-when row still reads 1.07 / 0.00 %.
-    // Re-based by docs/13 S06 (Tighten, 0.1 / 0.2, no longer thins the
+    // Re-based by docs/13 S05, S06 and S11 together: Signature 19.47 / 8.00 %
+    // / -33.93 / -40.44 dB and Punchy Pop 44.80 / 8.27 % / -29.18 / -42.29 dB
+    // -> the values below; preamp on + hot programme still <= 2 %: 0.80 /
+    // 0.00 %. S05: the width guard no longer modulates the side of this
+    // uncorrelated programme with its peaks, so less of it reaches the
+    // limiter and clipper. S06: Tighten (0.1 / 0.2) no longer thins the
     // sustained bass under the kicks, so 0.1 dB more level reaches the
-    // limiter, and Punch no longer lifts the chords' beats into the clipper):
-    // Signature 19.47 / 8.00 % / -33.93 / -40.44 dB, Punchy Pop 44.80 /
-    // 8.27 % / -29.18 / -42.29 dB -> the values below; preamp on + hot
-    // programme still <= 2 %: 0.80 / 0.00 %.
+    // limiter (alone 20.00 / 53.07 %), and Punch no longer lifts the chords'
+    // beats into the clipper.
     const Row rows[] = {
-        { "music-flubsound-signature.json", 20.00, 8.00, -35.10, -41.91 },
-        { "music-punchy-pop.json", 53.07, 8.27, -30.75, -45.14 },
+        { "music-flubsound-signature.json", 19.47, 8.00, -35.50, -42.48 },
+        { "music-punchy-pop.json", 51.47, 8.27, -31.12, -45.97 },
     };
     for (const auto& row : rows)
     {
