@@ -391,10 +391,10 @@ struct FakePath
         explicit Capture (FakePath& p) : path (p) { path.capture = this; }
         ~Capture() override { path.capture = nullptr; }
         bool isSupported() const override { return true; }
-        bool start (uint32_t processId, bool, double, int channels, FrameCallback callback, std::string&) override
+        bool start (uint32_t processId, bool, double, int numChannels, FrameCallback callback, std::string&) override
         {
             path.capturedProcess = processId;
-            path.channels = channels;
+            path.channels = numChannels;
             deliver = std::move (callback);
             return true;
         }

@@ -193,11 +193,11 @@ public:
     }
 
     bool isSupported() const override { return inner->isSupported(); }
-    bool start (uint32_t processId, bool includeProcessTree, double sampleRate, int numChannels, FrameCallback callback, std::string& error) override
+    bool start (uint32_t processId, bool includeProcessTree, double rate, int numChannels, FrameCallback callback, std::string& error) override
     {
         ++soak.captureStarts;
         deliver = std::move (callback);
-        return inner->start (processId, includeProcessTree, sampleRate, numChannels,
+        return inner->start (processId, includeProcessTree, rate, numChannels,
                              [this] (const float* samples, int numFrames, int channels)
                              {
                                  copy (samples, numFrames, channels);
@@ -946,7 +946,10 @@ void CaptureSoak::buildReport (const juce::String& reason)
     const uint64_t underrunsF = since (fifo.underruns, fifo0.underruns), overflowsF = since (fifo.overflows, fifo0.overflows),
                    droppedF = since (fifo.droppedFrames, fifo0.droppedFrames), corruptF = since (fifo.corruptSamples, fifo0.corruptSamples);
     const double lowest = static_cast<double> (fifo.lowestMs), highest = static_cast<double> (fifo.highestMs), target = static_cast<double> (fifo.targetMs);
-    const double saving = std::max (0.0, lowest - kFifoSpareMs);
+    // On one clock the packets keep their place between the callbacks, so what
+    // is left says nothing about two: there the level falls by up to a packet
+    // more each time one slides past a callback (docs/13 S12).
+    const double saving = sharedClock ? 0.0 : std::max (0.0, lowest - kFifoSpareMs);
     const double ppmMean = ppmCount > 0 ? ppmSum / static_cast<double> (ppmCount) : 0.0;
     auto* f = obj();
     f->setProperty ("underruns", v64 (underrunsF));
@@ -1046,6 +1049,8 @@ void CaptureSoak::buildReport (const juce::String& reason)
     if (settled && saving > 0.0 && ! captureFindings && ! fifoFindings)
         s << "            a target " << juce::String (saving, 2) << " ms lower would still have kept " << juce::String (kFifoSpareMs, 0)
           << " ms in this run (docs/11 E42b)\n";
+    else if (sharedClock)
+        s << "            on two clocks up to one packet less is left: this run cannot show what a smaller target would keep (docs/11 E42b)\n";
     s << "  detector  captured: " << captured->describe() << "\n            after the FIFO: " << afterFifo->describe() << "\n            engine output: "
       << output->describe() << "\n";
     s << "  device    "

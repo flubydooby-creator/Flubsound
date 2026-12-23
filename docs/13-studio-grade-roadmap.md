@@ -519,7 +519,33 @@ Status (2026-12-09): not started.
 
 #### S12 · Prove it glitch-free on your actual path (effort M to L)
 
-Status (2026-12-09): not started.
+Status (2026-12-23, local, Windows, MSVC 19.51; CI in the last bullet): the code part is built; the runs on your headset wait for you. All runs so far went to the silent S/PDIF output, where both ends share one clock. There 20 minutes of captured music arrived bit for bit (57 600 320 frames, 0 lost), and the full engine ran 10 minutes at 480 samples and 5 minutes at 128 with 0 output underruns and 0 late callbacks. No preset sounds different.
+
+- **Silent soak:** `--device-soak --silent-device` runs the whole engine and all its checks and hands the device zeros only. A test reads every sample a fake device gets, from the first callback to the last, over stops, late callbacks, an error, restarts at another rate and size, a latency probe and a device under another name: 288 480 samples, all exactly 0. It has not run on the headset. The stream is open while it runs, so the headset may wake up or stay awake.
+- **Output underruns, really measured.** JUCE counts none on Windows: its "xruns" there are the headset microphone's. Flubsound now reads how many frames the shared output buffer still holds at both ends of each callback, and counts a gap when the buffer was seen empty and at least 1 ms of frames is missing against the clock. One read takes 2.5 µs (99 % of 2000 under 6.3 µs, the longest 455 µs with the PC busy).
+  - Checked by holding one callback back on S/PDIF: 30 ms at 480 samples counts exactly 1 (8.4 ms lost), 20 ms at 128 samples 1 (12.9 ms), 40 ms on plain *Windows Audio* 1 (18.3 ms). A stall of up to 25 ms at 480 samples loses nothing, because Windows holds 1056 frames.
+  - Rejected: a late callback alone (it says nothing about a gap), an empty buffer alone (at 128 samples it reads 0 for a moment without a loss) and `IAudioClock` (it stops at the frames written, so it cannot show a gap).
+  - Exclusive mode has no such reading, and Settings says so.
+- **Names:** the header (*0 xr*) and its tooltip, Settings › Audio (one line of fixed height), the event log and the soak report say *output underruns* and *microphone glitches* for what they are. The overload warning and *Automatic buffer size* now follow real underruns, no longer late callbacks that Windows' buffer covered, nor the microphone.
+- **Capture gaps:** counted per app from the packets' time stamps. Windows 11 never set its discontinuity flag on a loss here; only the time jumps. The length is a minimum: a loss while the capture thread still holds a packet showed no jump at all.
+- **Capture soak:** `--device-soak --capture-source` starts a second copy of the program without a window, which plays known music to S/PDIF. Flubsound captures that program, and only that one, plays the result to the output (zeros unless `--audible`), and every captured frame is compared with the music. Holding the capture thread back for 150 ms: 1 break of exactly 5760 frames, 1 gap of *at least 120 ms*, 1 buffer underrun.
+- **The runs (S/PDIF, *Windows Audio (Low Latency Mode)*, 48 kHz):**
+
+  | Run | PC load | Late / over budget | Output underruns | Found |
+  |---|---|---|---|---|
+  | Capture soak, 20 min, 480 samples | 47 % (tests and builds beside it) | 0 / 0 of 120 001 | 0 | 0 frames lost or altered, 0 gaps, buffer 0 underruns / 0 overflows, 0 clicks or dropouts before and after the buffer and at the output |
+  | Silent soak, 10 min, 480 samples | 37 % | 0 / 0 of 60 001 (longest 5.4 of 10 ms) | 0 | 0 clicks, 0 dropouts, 6 DC steps on explosions |
+  | Silent soak, 5 min, 128 samples | 33 % | 0 / 0 of 112 504 (longest 2.35 of 2.67 ms) | 0 | 1 click and 4 DC steps on an explosion over full scale |
+
+  All 11 detections came back at the same frame when the sessions were replayed without a device, so they are the processing's own (the 7.1 fold's instant headroom, your open E28a decision, and explosions that read as DC steps), not dropouts.
+- **The capture buffer (docs/11 E42b):** the 20 ms target kept 10.06 to 20.08 ms in the 20 minutes. That margin comes from the shared clock. A one-hour simulation of the same buffer with two clocks 5 to 100 ppm apart leaves 0 to 0.3 ms in 26 of 28 runs, and 2 of the 28 had one underrun. So at 480 samples there is nothing to save, and the two-clock run may show that about 1 ms more is needed; the target is unchanged. At 128 samples (12.75 ms) 4 ms are left, so 2 to 3 ms could be saved there.
+- **The remaining click (user-music 107.79 s, -43.95 dBFS):** explained, not changed. It is Boost's loudness maximizer, driven 13 dB in the Voice Chat preset: its limiter goes from a level gain to falling 0.2 dB per sample within two samples, on a steep part of the wave, and takes 5.4 dB off in 1 ms. That corner reads 0.4 dB over the detector's threshold. It is the class you accepted on 2026-10-06 (Boost's own ticks at full drive). The smooth take-over that the bypass reference's limiter already has removes it, but it moves 11 of 5287 render values by 0.01 dB in 4 of 160 renders (Club Loud, Bass Head, Punchy Pop, Voice Chat). It is no clear win either: over the six 5-minute stress rows the clicks go from 35 to 30, but one row goes from 9 to 12. With the 32nd preset (Studio Reference) the automation draws other presets, so the 2-minute row now reads 0 clicks by itself.
+- **Tests:** 13 core and 21 app cases (`tests/test_glitch_counters.cpp`, `tests/app/test_app_silent_device.cpp`, `test_app_underruns.cpp`, `test_app_capture_soak.cpp`). Seen to fail without the change: the zeros (2 cases), the buffer reading (1), the microphone kept out of the watchdog (1), the rule that frames must be missing (1). Strict render diff: 0 moved values in 160 renders.
+- **Not checked:** the headset and its USB driver; two real clocks; exclusive mode; a real app such as Edge as the source.
+- **You:**
+  1. May the silent soak run on the headset (30 minutes, headset off your head the first time), and the capture soak with S/PDIF as the source and the headset as the silent output (1 hour)?
+  2. Should the maximizer get the smooth take-over, at the cost of 0.01 dB in four presets?
+- **CI:** run 51323791219 on `wip/studio2-soak` (the first commit): core on gcc, clang, MSVC and Apple Clang, the sanitizers, RTSan, fuzz and `asio` green, the strict render diff on gcc included; the Linux app builds stopped on a shadowed name in a new test, fixed in the next commit.
 
 - **What:**
   - **Silent soak on your headset:** a `--silent-device` option, so that the full engine stress test can run on the Stealth endpoint while writing silence to it.

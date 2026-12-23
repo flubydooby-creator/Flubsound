@@ -26,7 +26,7 @@ namespace
 class NamedDevice final : public juce::AudioIODevice
 {
 public:
-    NamedDevice (const juce::String& name, double sampleRate, int block) : juce::AudioIODevice (name, "Fake type"), rate (sampleRate), size (block) {}
+    NamedDevice (const juce::String& deviceName, double sampleRate, int block) : juce::AudioIODevice (deviceName, "Fake type"), rate (sampleRate), size (block) {}
 
     juce::StringArray getOutputChannelNames() override { return { "Left", "Right" }; }
     juce::StringArray getInputChannelNames() override { return {}; }

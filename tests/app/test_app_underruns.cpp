@@ -387,3 +387,33 @@ TEST_CASE ("App: S12 capture FIFO: the level's range since its reset is the real
     CHECK (fifo.getStats().lowestMs > 0.0f);
     CHECK (fifo.getStats().underruns == 1); // the counts are not the range's
 }
+
+TEST_CASE ("App: S12 capture FIFO: on two clocks the level falls a packet lower than on one, so one clock says nothing about a smaller buffer")
+{
+    // 480-frame packets and blocks, as Windows' capture and the headset's
+    // device have them; the packets come 4 ms after a callback. On clocks
+    // 50 ppm apart they slide past the callbacks once in 200 s.
+    const auto lowest = [] (double ppm)
+    {
+        DriftCompensatedFifo fifo;
+        fifo.prepare (2, 48000.0, 48000.0, 480);
+        std::vector<float> packet (2 * 480, 0.1f), left (480), right (480);
+        const std::array<float*, 2> outs { left.data(), right.data() };
+        const double packetSeconds = 0.01 / (1.0 + 1.0e-6 * ppm);
+        int64_t packets = 0;
+        for (int64_t b = 0; b < 42000; ++b) // 420 s
+        {
+            for (; 0.004 + static_cast<double> (packets) * packetSeconds <= 0.01 * static_cast<double> (b); ++packets)
+                fifo.push (packet.data(), 480, 2);
+            fifo.pull (outs.data(), 2, 480, false);
+            if (b == 6000)
+                fifo.resetLevelRange();
+        }
+        const auto s = fifo.getStats();
+        std::cout << "    " << ppm << " ppm apart: target " << s.targetMs << " ms, level " << s.lowestMs << " .. " << s.highestMs << " ms, " << s.underruns << " underruns\n";
+        CHECK (s.underruns == 0);
+        return s.lowestMs;
+    };
+    CHECK_NEAR (lowest (0.0), 10.06f, 0.1f); // the capture soak on S/PDIF read the same
+    CHECK (lowest (-50.0) < 0.5f);
+}
