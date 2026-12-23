@@ -12,7 +12,11 @@
 //      so the path is the input at unity gains. It crossfades in over
 //      50 ms once its shapers have warmed up, and out again when both
 //      offsets return to 0. Optional look-ahead (setLookaheadMs, docs/11
-//      E04 step 5): the latency.
+//      E04 step 5): the latency. With onsetGate (docs/13 S06; the chain
+//      switches it on in Music) the attack gains act only from an onset
+//      that stands clearly above the recent background or follows a gap,
+//      so the beats of a sustained interval, chord or reese are not lifted
+//      one by one.
 //   2. De-mud: dynamic cut, bell ~250 Hz Q 1.0, CutAbove, range up to -4 dB
 //      scaled by deMud, threshold tracks the broadband level (-12 dB rel.)
 //      so it only acts when the low-mids are disproportionately loud.
@@ -82,6 +86,7 @@ struct ClarityParams
     float attackHighDb = 0.0f;        // -12 .. +12, over attackDb above 4 kHz
     float lowSplitHz = 120.0f;        // 60 .. 200 Hz (25 ms log glide)
     float transientSpeed = 1.0f;      // 0.5 .. 2: the band shapers' slow attack and releases / speed
+    bool onsetGate = false;           // the attack gains act on clear onsets only (docs/13 S06; TransientShaper.h)
 
     bool operator== (const ClarityParams&) const = default;
 };

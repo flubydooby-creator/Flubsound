@@ -62,14 +62,29 @@
 //                      -12 dB * tighten, gated by the onset so it
 //                      never cuts an onset) detecting max_c |low_c|; its
 //                      gain g is applied as a dynamic low shelf, out_c = x_c
-//                      + (g - 1) LP1_150Hz (x_c) (docs/11 E04 step 2). The
+//                      + (g - 1) LP (x_c) (docs/11 E04 step 2), LP = a
+//                      one-pole at 170 Hz and one at 800 Hz (docs/13 S06;
+//                      before, one at 150 Hz): exactly x_c at g = 1. The
 //                      LR4 bands only feed the detector: their sum is an
 //                      all-pass (about 3 ms of group delay under 100 Hz),
 //                      which as the output (g low + high, before) took
 //                      1.5 dB off a kick's first 10 ms at any setting.
-//                      The one-pole's lag bounds the cut: -6 dB (tighten
-//                      0.5) reads -4.9 / -3.2 / -2.0 dB at 50 / 100 / 150 Hz,
-//                      and never lifts anything.
+//                      The low-pass's lag bounds the cut: -6 dB (tighten
+//                      0.5) reads -4.8 / -3.0 / -1.7 dB at 50 / 100 / 150 Hz
+//                      (one pole: -4.9 / -3.2 / -2.0). While it lasts it
+//                      moves nothing above 300 Hz by more than +0.4 dB
+//                      (one pole: -0.7 dB), and what it adds there,
+//                      |g - 1| |LP|, is 3 / 7.5 / 13 dB lower at 1 / 2 /
+//                      4 kHz. (Two equal poles at 250 Hz leak 5 dB less at
+//                      1 kHz still, but turn the cut into +0.6 dB at
+//                      400 Hz: the steeper, the more it lifts.)
+//                      Sustained sounds (docs/13 S06): the shaper's sustain
+//                      floor of 4 dB keeps the dips between the beats of an
+//                      interval or a chord from reading as decays, and the
+//                      cut fades out as the held low band falls from 12 to
+//                      20 dB under the held full band (a mid note's start
+//                      click and its leak through the split are no bass
+//                      decay): on both g is exactly 1.
 //
 // Control rate: every kControlInterval samples of absolute stream time (the
 // counter survives across process() calls, so the output does not depend on
@@ -174,6 +189,13 @@ constexpr float kImpactEnvFloor = 1.0e-4f;
 // 5. Tighten.
 constexpr float kTightenHz = 150.0f;
 constexpr float kTightenMaxDb = -12.0f;
+// docs/13 S06: the corners of the cut's two one-poles over the detector's split.
+constexpr double kTightenCutRatios[2] = { 170.0 / 150.0, 800.0 / 150.0 };
+// The first 4 dB of a fall are no decay (with 3 dB, dense chords at tighten 0.5
+// still read -23 .. -46 dB; with 4 dB, 8 of 10 phase sets are exactly alone).
+constexpr float kTightenSustainFloorDb = 4.0f;
+constexpr float kTightenShareFrom = 0.1f, kTightenShareTo = 0.251f; // -20 / -12 dB: the low band's share over which the cut fades in
+constexpr float kTightenHoldMs = 25.0f, kTightenMaxPeak = 1.0e6f;   // the share's peak holds (as the shaper's) and their cap
 
 // Parameter ranges (header).
 constexpr float kMaxBoostDb = 15.0f;
@@ -389,7 +411,14 @@ void BassEngine::prepare (const ProcessSpec& newSpec)
     harmEnv.prepare (sr, kHarmEnvAttackMs, kHarmEnvReleaseMs);
     harmonicsMix.reset (sr, kParamSmoothMs, 0.0f);
 
+    {
+        TransientShaper::Timing t;
+        t.sustainFloorDb = kTightenSustainFloorDb;
+        tightShaper.setTiming (t);
+    }
     tightShaper.prepare (sr);
+    tightLowHold.prepare (sr, kTightenHoldMs);
+    tightFullHold.prepare (sr, kTightenHoldMs);
     tightShaper.setSustainGatedByAttack (true); // never on the onset (docs/11 E04 step 2)
     distortionWindow.prepare (sr);
 
@@ -564,9 +593,11 @@ void BassEngine::updateTargets() noexcept
     if (setStage (tight, params.tighten > 0.0f, kTightenHz))
     {
         tightState.fill ({});
-        tightLp.fill (0.0f);
+        tightLp.fill ({});
         tightXo = designLr4 (tight.hz, sr);
         tightShaper.reset();
+        tightLowHold.reset();
+        tightFullHold.reset();
     }
 }
 
@@ -784,11 +815,13 @@ void BassEngine::clearAllStates() noexcept
     replaceState.fill ({});
     startImpact();
     tightState.fill ({});
-    tightLp.fill (0.0f);
+    tightLp.fill ({});
     detectorHold.reset();
     detectorEnv.reset (0.0f);
     clearHarmonics();
     tightShaper.reset();
+    tightLowHold.reset();
+    tightFullHold.reset();
 }
 
 float BassEngine::flushStates() noexcept
@@ -817,9 +850,12 @@ float BassEngine::flushStates() noexcept
             sum += flushTiny (s);
         for (auto& s : tightState[ch])
             sum += flushTiny (s);
-        if (std::abs (tightLp[ch]) < kStateFlush)
-            tightLp[ch] = 0.0f;
-        sum += tightLp[ch];
+        for (float& z : tightLp[ch])
+        {
+            if (std::abs (z) < kStateFlush)
+                z = 0.0f;
+            sum += z;
+        }
         sum += flushTiny (shelfState[ch]) + flushTiny (detectorState[ch]) + flushTiny (impactBellState[ch])
              + flushTiny (impactLevelState[ch]);
     }
@@ -1279,24 +1315,38 @@ void BassEngine::processSegment (const AudioBlock& block, int numCh, int pos, in
         {
             const float b = tight.blend.next();
             const SvfCoeffs xo = tight.glide.active ? withG (tightXo, tight.glide.at (t)) : tightXo;
-            float lowPeak = 0.0f;
+            float lowPeak = 0.0f, fullPeak = 0.0f;
             for (int c = 0; c < numCh; ++c)
             {
                 const size_t ch = static_cast<size_t> (c);
+                fullPeak = std::max (fullPeak, std::abs (x[ch]));
                 lr4Split (xo, tightState[ch], x[ch], low[ch], high[ch]);
                 lowPeak = std::max (lowPeak, std::abs (low[ch]));
             }
-            const float g = tightShaper.computeGain (lowPeak);
-            // Applied as x + (g - 1) LP1 (x): exactly x at unity gain, so the
+            // Capped, so an infinite input sample cannot make the ratio NaN.
+            const float lowHeld = tightLowHold.process (std::min (lowPeak, kTightenMaxPeak));
+            const float fullHeld = tightFullHold.process (std::min (fullPeak, kTightenMaxPeak)) + kEnvFlush;
+            const float share = std::clamp ((lowHeld / fullHeld - kTightenShareFrom) / (kTightenShareTo - kTightenShareFrom), 0.0f, 1.0f);
+            const float g = tightShaper.computeGain (lowPeak, 0.0f, 0.0f, share);
+            // Applied as x + (g - 1) LP (x): exactly x at unity gain, so the
             // split's all-pass never reaches the output (see the header).
-            const float lpG = static_cast<float> (xo.g / (1.0 + xo.g));
+            float lpG[2];
+            for (size_t k = 0; k < 2; ++k)
+            {
+                const double cutG = kTightenCutRatios[k] * xo.g;
+                lpG[k] = static_cast<float> (cutG / (1.0 + cutG));
+            }
             for (int c = 0; c < numCh; ++c)
             {
                 const size_t ch = static_cast<size_t> (c);
-                float& z = tightLp[ch];
-                const float v = (x[ch] - z) * lpG;
-                const float lp = v + z;
-                z = lp + v;
+                float lp = x[ch];
+                for (size_t k = 0; k < 2; ++k)
+                {
+                    float& z = tightLp[ch][k];
+                    const float v = (lp - z) * lpG[k];
+                    lp = v + z;
+                    z = lp + v;
+                }
                 x[ch] += b * (g - 1.0f) * lp;
             }
         }

@@ -861,7 +861,9 @@ TEST_CASE ("KnownGap closed: Music Punch at high Boost - the soak's Music scene 
     // From Boost 70 % Punch's attack rows add nothing, so Boost 100 + Punch
     // 100 reads what Boost 100 alone reads: on Windows / MSVC 0, on Linux and
     // macOS 2 (the maximizer's own gain at full drive; the detector's verdict
-    // on it differs by a hair between compilers), never Punch's.
+    // on it differs by a hair between compilers), never Punch's. Since
+    // docs/13 S06 (Boost's onset lift skips the beats of the chords) MSVC
+    // reads 2 at Boost 100 as well, 0 at 40 - 95 %.
     float worst100 = 0.0f, worst72 = 0.0f, worstAlone = 0.0f;
     const int at100 = sceneClicks (0.0, 1.0f, 1.0f, worst100), at72 = sceneClicks (0.0, 0.72f, 0.77f, worst72);
     const int alone = sceneClicks (0.0, 1.0f, 0.0f, worstAlone);
@@ -886,8 +888,9 @@ TEST_CASE ("KnownGap: Music Punch at high Boost - the soak's Loud scene reads no
     CHECK (at100 == alone);
     // KNOWN_GAP (left by the owner, 2026-10-06): on Windows / MSVC Boost alone
     // reads clicks in this scene from 75 % (Boost 75 / 80 / 85 / 92 / 100:
-    // 2 / 5 / 1 / 2 / 3), the maximizer's gain on the scene's onsets at full
-    // drive; on Linux and macOS this scene reads 0 at Boost 100 (the
-    // detector's verdict differs by a hair between compilers), so the count
-    // is printed, not pinned.
+    // 2 / 5 / 1 / 2 / 3; since docs/13 S06, Boost 75 / 80 / 85 / 90 / 95 /
+    // 100: 2 / 5 / 1 / 2 / 6 / 3 -> 3 / 2 / 0 / 2 / 1 / 2), the maximizer's
+    // gain on the scene's onsets at full drive; on Linux and macOS this scene
+    // reads 0 at Boost 100 (the detector's verdict differs by a hair between
+    // compilers), so the count is printed, not pinned.
 }

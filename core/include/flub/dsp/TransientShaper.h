@@ -19,6 +19,11 @@
 // the full-band timing above. A band shaper can also release its attack
 // pair program-dependently (fast after a real decay or gap, slow on a
 // sustained sound's shallow dips) and scale its timing with a speed.
+//
+// Onset gate (docs/13 S06, optional per timing): the attack gain acts only
+// from an onset that stands clearly above the recent background, or that
+// follows a gap, so the beats of a sustained interval, chord, reese or
+// supersaw are not lifted one by one; a real hit keeps its lift unchanged.
 #pragma once
 
 #include "EnvelopeFollower.h"
@@ -36,6 +41,73 @@ namespace flub
 class TransientShaper
 {
 public:
+    /** The onset gate's evidence (docs/13 S06; off while noveltyToDb is 0).
+        The attack gain is multiplied by a gate that opens on any of these
+        kinds of evidence, each a ramp from ...FromDb (closed) to ...ToDb
+        (open); a ...ToDb of 0 leaves that kind out:
+          novelty  the fast attack envelope over the recent background (a
+                   follower with the slow attack and a 150 ms release)
+          gap      the rise after a gap, read with a 14 ms hold and a 2 ms
+                   release: a repeated note at the level of the last one (a
+                   rolling bass) is no news against the background, but it
+                   starts from a gap that a beat does not have
+          rise     the attack pair's own rise (the indicator's ratio)
+          hit      a smaller rise in this band at the moment another shaper
+                   sees a weak gap (its getWeakGap(), handed to
+                   computeGain()): the hits of a ringing drum roll. Beats
+                   have the one or the other, not both at once
+        and then stays open for 4 slow attacks, so the whole lift of a hit
+        passes. */
+    struct OnsetGate
+    {
+        float noveltyFromDb = 0.0f, noveltyToDb = 0.0f;
+        float gapFromDb = 0.0f, gapToDb = 0.0f;
+        float weakGapFromDb = 0.0f, weakGapToDb = 0.0f; // getWeakGap() only; no evidence by itself
+        float riseFromDb = 0.0f, riseToDb = 0.0f;
+        float hitFromDb = 0.0f, hitToDb = 0.0f;
+
+        /** ClarityEnhancer's shapers: the full band (the only one that reads
+            gaps) and the three bands of its 3-band path. */
+        static OnsetGate fullBand() noexcept
+        {
+            OnsetGate g;
+            g.noveltyFromDb = 2.75f;
+            g.noveltyToDb = 3.75f;
+            g.gapFromDb = 8.0f;
+            g.gapToDb = 9.2f;
+            g.weakGapFromDb = 4.6f;
+            g.weakGapToDb = 5.6f;
+            return g;
+        }
+        static OnsetGate lowBand() noexcept
+        {
+            OnsetGate g;
+            g.noveltyFromDb = 2.2f;
+            g.noveltyToDb = 3.4f;
+            return g;
+        }
+        static OnsetGate midBand() noexcept
+        {
+            OnsetGate g;
+            g.noveltyFromDb = 3.5f;
+            g.noveltyToDb = 4.5f;
+            g.riseFromDb = 6.5f;
+            g.riseToDb = 8.0f;
+            g.hitFromDb = 3.4f;
+            g.hitToDb = 4.4f;
+            return g;
+        }
+        static OnsetGate highBand() noexcept
+        {
+            OnsetGate g;
+            g.noveltyFromDb = 3.0f;
+            g.noveltyToDb = 4.5f;
+            g.hitFromDb = 2.4f;
+            g.hitToDb = 3.4f;
+            return g;
+        }
+    };
+
     /** Detector timing (docs/11 E04 step 3). The defaults are the full-band
         shaper's timing, which Clarity without band offsets and BassEngine's
         Tighten run (bit-exact with the shaper before the struct existed). */
@@ -56,6 +128,15 @@ public:
             dB or two in a short hold, are not read as onsets (the high band,
             docs/11 E04 step 4). */
         float onsetFloorDb = 0.0f;
+
+        /** Default off: ClarityEnhancer sets it on its shapers. */
+        OnsetGate gate;
+
+        /** > 0: the sustain indicator ignores a fall of the first
+            sustainFloorDb (it then reaches full weight at 6 dB as before),
+            so the dips between the beats of a sustained interval are not
+            read as decays (BassEngine's Tighten, docs/13 S06). */
+        float sustainFloorDb = 0.0f;
 
         /** The 3-band path of ClarityEnhancer (docs/11 E04 step 3): the band
             below the 60 - 200 Hz split (25 ms anti-ripple hold), the band up
@@ -92,9 +173,25 @@ public:
         off (Clarity's sustain as before). */
     void setSustainGatedByAttack (bool gated) noexcept FLUB_NONBLOCKING { sustainGated = gated; }
 
+    /** Whether the timing's onset gate acts on the attack gain (default
+        yes; no effect without one). A switch glides over ~20 ms; the gate
+        runs only while it is on or gliding. RT-safe. */
+    void setOnsetGateEnabled (bool enabled) noexcept FLUB_NONBLOCKING;
+    /** The onset gate after the last computeGain(): 0 = closed .. 1 = open
+        (0 without a gate in the timing). */
+    float getOnsetGate() const noexcept FLUB_NONBLOCKING { return gate; }
+    /** How far the last sample passed the timing's weak-gap ramp (0 .. 1),
+        for another shaper's computeGain(). */
+    float getWeakGap() const noexcept FLUB_NONBLOCKING { return weakGap; }
+
     /** Returns the linear gain to apply to the current sample, given the
-        linked detector input max_c |x_c[n]|. Call exactly once per sample. */
-    float computeGain (float linkedAbs) noexcept;
+        linked detector input max_c |x_c[n]|. Call exactly once per sample.
+        otherGate (0 .. 1): another shaper's onset gate; the attack gain
+        passes whichever is more open (an onset seen in one band opens the
+        others). otherWeakGap (0 .. 1): its getWeakGap(), for this gate's
+        "hit" evidence. sustainScale (0 .. 1) scales the sustain gain ahead
+        of the gain smoothing. */
+    float computeGain (float linkedAbs, float otherGate = 0.0f, float otherWeakGap = 0.0f, float sustainScale = 1.0f) noexcept;
 
     /** The attack indicator alone (0 .. 1: the fast attack envelope's rise
         over the slow one, full at 6 dB), for a detector that keys something
@@ -232,11 +329,28 @@ private:
         return isNeutral() && attackAmount.getCurrent() == 0.0f && sustainAmount.getCurrent() == 0.0f && gainDbState == 0.0f;
     }
 
+    /** 0 .. 1 while num / den goes from fromDb to toDb (linear in the ratio,
+        so no log per sample, and no division below the ramp); always 0 when
+        toDb is 0. */
+    struct RatioRamp
+    {
+        void set (float fromDb, float toDb) noexcept;
+        float at (float num, float den) const noexcept
+        {
+            return num > from * den ? std::clamp ((num / den - from) * slope, 0.0f, 1.0f) : 0.0f;
+        }
+        float from = 1.0e20f, slope = 0.0f; // unset: num never gets there (kMaxDetector / kDetectorFloor)
+    };
+
     void updateTimes() noexcept;
     /** The hold and the attack pair for one detector sample (both paths). */
     void updateAttackPair (float held, float& aFast, float& aSlow) noexcept;
     /** The attack indicator's weight of aFast / aSlow, with timing.onsetFloorDb. */
     float attackWeight (float ratio) const noexcept;
+    /** The sustain indicator's weight of sSlow / sFast, with timing.sustainFloorDb. */
+    float sustainWeight (float ratio) const noexcept;
+    /** The onset gate for one detector sample. */
+    void updateOnsetGate (float x, float held, float aFast, float aSlow, float otherWeakGap) noexcept;
 
     double sr = 48000.0;
     Timing timing;
@@ -255,5 +369,15 @@ private:
     float progFast = 0.0f, progSlow = 0.0f;           // A_fast / A_slow
     float progFastAttack = 0.0f, progSlowAttack = 0.0f, progSlowRelease = 0.0f, progFastRelease = 0.0f;
     float onsetFloorRatio = 1.0f, onsetFloorScale = 0.0f; // timing.onsetFloorDb as a ratio, and the weight's slope over it
+    float sustainFloorRatio = 1.0f, sustainFloorScale = 0.0f; // the same for timing.sustainFloorDb
+    // The onset gate (timing.gate.noveltyToDb > 0; docs/13 S06).
+    bool hasGate = false, readsGaps = false, gateEnabled = true;
+    OnePoleSmoother gateAmount;                       // 1 = the gate acts, 0 = the plain indicator
+    float gate = 0.0f, gateFade = 0.0f;               // its fade: the slow attack
+    int gateHold = 0, gateHoldLeft = 0;               // samples it stays open after the last evidence
+    RatioRamp novelty, gap, weakGapRamp, rise, hit;
+    float background = 0.0f, backgroundRelease = 0.0f;
+    PeakHold gapHold;                                 // 14 ms
+    float gapFast = 0.0f, gapSlow = 0.0f, gapRelease = 0.0f, weakGap = 0.0f;
 };
 } // namespace flub

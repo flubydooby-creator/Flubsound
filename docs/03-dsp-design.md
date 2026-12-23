@@ -951,8 +951,9 @@ The bass engine delivers "more bass" without the three usual costs: limiter pump
   ├─ replace fundamental (optional): HP4 @ cutoff' on every channel             [parked stage, park 10 Hz]
   ├─ x_c += h   (same harmonics added to every channel)
   ├─ 5. Tighten: LR4 @ 150 Hz (detector only); g = TransientShaper(attack 0,
-  │        sustain = −12 dB·tighten', gated by the onset) on max_c|low_c|;
-  │        out_c = x_c + (g − 1)·LP1_150Hz(x_c)                                  [parked stage, park 10 Hz]
+  │        sustain = −12 dB·tighten' above a 4 dB floor, gated by the onset and
+  │        scaled by the low band's share) on max_c|low_c|;
+  │        out_c = x_c + (g − 1)·LP1_800Hz(LP1_170Hz(x_c))                       [parked stage, park 10 Hz]
   ▼
  y_c
 ```
@@ -1061,6 +1062,7 @@ H2 sits below the 120 Hz cutoff and is attenuated by the post-HP, which is why t
 
 - **Replace fundamental.** An HP4 Butterworth at `harmonicsCutoff` on every channel, applied *before* the harmonics are added. It removes the content the transducer cannot reproduce anyway, which reclaims headroom. Measured: 50 Hz with a 120 Hz cutoff, **−30.4 dB**.
 - **Tighten.** An LR4 split at a fixed 150 Hz per channel feeds the detector: a `TransientShaper` (§5.3.1) with attack 0 and sustain `−12 dB × tighten` on `max_c|low_c|` (linked), its sustain gated by the onset (`setSustainGatedByAttack`). Its gain g is applied as a dynamic low shelf, `out_c = x_c + (g − 1)·LP1_150Hz(x_c)` (a TPT one-pole on the stage's corner), which is exactly `x_c` whenever g is 1. Negative sustain shortens the decay of bass notes ("punchy rather than boomy"). [11 E04](11-enhancement-report.md#e04) step 2 changed two things. (1) The output used to be the band sum `g·low_c + high_c`; LP4 + HP4 is an all-pass (§0.4) with about 3 ms of group delay under 100 Hz, which took 1.5 dB off a kick's first 10 ms at any Tighten above 0. (2) The sustain pair still read the previous note's decay (S_slow high, S_fast at the floor) through a new note's first 2–3 ms, so the cut sat on the kick's first half-cycle; the gate lifts it there and the lifted cut returns in 0.5 ms. Kicks (50 + 80 Hz chirp, every 500 ms) at Tighten 0.5, re Tighten 0: 0–10 ms −1.69 → −0.20 dB (Done-when ≥ −0.5 dB), 60–150 / 150–300 ms −1.79 / −4.98 → −1.65 / −5.11 dB. The one-pole's lag bounds the cut (−6 dB of g reads −4.9 / −3.2 / −2.0 dB at 50 / 100 / 150 Hz, tighten 1, g ≥ −12 dB, about −8 dB at 50 Hz), it never lifts a frequency, and above the corner it leaves a small phase wobble while a cut moves (a 1 kHz tone during the release after a start transient: THD+N −91.7 → −42.3 dB at Tighten 0.5 on the E59 suite's 1 kHz sine; the level change at 1 kHz is under 0.1 dB). Tests *BassEngine: tighten shortens low-frequency decays and leaves highs alone* and *BassEngine: tighten keeps a kick's first 10 ms, still shortens its tail and never lifts a frequency (docs/11 E04 step 2)* check this.
+- **Tighten leaves sustained sounds alone** ([13 S06](13-studio-grade-roadmap.md)). Three things in the paragraph above changed on 2026-12-23. (1) The shaper has a **sustain floor** of 4 dB (§5.3.1): the dips between the beats of an interval or a chord are no decays. A 50 + 63 Hz interval and dense chords moved the gain by several dB per beat (−17 … −24 dB re the signal at Tighten 0.5); now g is exactly 1. With a 3 dB floor the chords still read −23 … −46 dB. (2) The cut is scaled by the **low band's share** of the sound, `clamp((L − 0.1) / 0.151, 0, 1)` with L = the 25 ms peak hold of `max_c|low_c|` over that of `max_c|x_c|` (0.1 / 0.251 = −20 / −12 dB): what a mid note's start click leaves under 150 Hz is no bass decay, so a 1 kHz sine passes exactly at every Tighten. (3) The cut goes through **two one-poles, 170 and 800 Hz**, still exactly `x_c` at g = 1. −6 dB of g reads −4.8 / −3.0 / −1.7 dB at 50 / 100 / 150 Hz (one pole −4.9 / −3.2 / −2.0), and what it adds above is 3 / 7.5 / 13 dB lower at 1 / 2 / 4 kHz. Two real poles do lift a little where the low-pass has turned by more than 90°: at most +0.4 dB above 300 Hz while a −6 dB cut lasts (one pole: −0.7 dB there). Two equal poles at 250 Hz leak 5 dB less at 1 kHz but lift 0.6 dB at 400 Hz. Costs and what stays: a cut starts about 20 ms later (kick at Tighten 0.5: 100–150 ms −3.85 → −1.43 dB, 150–200 ms −5.10 → −5.07 dB); a dying 50 Hz note is still cut by 4.8 dB; a kick's first 10 ms −0.20 → −0.03 dB re Tighten 0. Tests: `tests/test_sustained_synths.cpp` (§5.8).
 
 #### 4.3.6 Click-free switching: parked stages
 
@@ -1118,7 +1120,7 @@ harmonics the generator of §4.3.4 gets 0.5 · punch · b · r of extra mix, r t
 | Speaker Low Limit | `bass.harmonicsCutoff` | 40 … 250 | 120 | Hz | harmonics band [cutoff, 6·cutoff]; replace-fundamental corner (25 ms log glide) |
 | Harmonic Character | `bass.character` | 0 … 1 | 0.5 | % | even/warm ↔ odd/punchy weight morph |
 | Small Speaker Mode | `bass.replaceFundamental` | off/on | off | toggle | HP4 at the cutoff on the original (parked stage) |
-| Tighten | `bass.tighten` | 0 … 1 | 0 | % | low-band sustain 0 … −12 dB (parked stage below 150 Hz) |
+| Tighten | `bass.tighten` | 0 … 1 | 0 | % | low-band sustain 0 … −12 dB on clear decays (parked stage below 150 Hz; §4.3.5) |
 | Mono Bass Below | `bass.monoBelow` | 0 … 250 | 0 (off) | Hz | LR4 mono-bass corner; values in (0, 40) clamp to 40 Hz |
 | Subsonic Filter | `bass.subsonic` | 0 … 40 | 20 | Hz | HP4 corner; 0 = off, values in (0, 10) clamp to 10 Hz |
 | Subsonic Slope | `bass.subsonicOrder` | 12 dB/oct, 24 dB/oct | 24 dB/oct | choice | the subsonic's order (2nd / 4th); 20 ms crossfade ([11 E02](11-enhancement-report.md#e02), layout version 5) |
@@ -1158,7 +1160,7 @@ Macro contributions (section 14 has the full tables):
 
 - **Music.**
   - **Boost Intensity:** boost +5 dB over 20–80 % and harmonics +0.30 over 35–90 %, both governed.
-  - **Punch:** no longer drives tighten (docs/11 E04: tighten 0.5 took 2 dB off a kick's first 10 ms; since E04 step 2 it takes 0.2 dB, §4.3.5).
+  - **Punch:** no longer drives tighten (docs/11 E04: tighten 0.5 took 2 dB off a kick's first 10 ms; since E04 step 2 it takes 0.2 dB, since [13 S06](13-studio-grade-roadmap.md) 0.03 dB, §4.3.5).
   - **Warmth:** no bass rows since [11 E14](11-enhancement-report.md#e14)'s remap: its low end is the Warmth tilt's body bell (+3.5 dB at 200 Hz at 100 %, level compensated, §14.13), which lifts the upper bass and low mids rather than the sub-bass. With `warmth.tapeGrit` on (Lo-Fi Chill, Warm Vinyl) it keeps the v1 rows: engages Bass; harmonics +0.20 over 40–100 % and boost +2 dB over 30–100 %, both governed.
   - Boost Intensity also scales the de-boom dynamic-EQ band (120 Hz, §3.4), which holds boomy passages in check while the shelf boosts.
 - **Gaming.**
@@ -1256,7 +1258,8 @@ Sources:
   │     (either offset clarity.attackLow / attackHigh ≠ 0: 3 bands at split' / 4 kHz, one
   │      TransientShaper per band on its detector band (LR2 below the split, LR4 above), the gains
   │      on complementary one-pole bands: y_c = x_c + Σ_b (g_b − 1)·band1_b,c; §5.3.5, §5.3.6;
-  │      look-ahead L: the gains land on x_c[n − L])
+  │      look-ahead L: the gains land on x_c[n − L]; onset gate (Music): the attack gain
+  │      only from a clear onset on, §5.3.7)
   ├─ 2. De-mud:   bell 250 Hz, Q 1, gain = deMud' · G_mud              detectors on THIS stage's input:
   │                                                                     BP 250 Hz Q 1 and the broadband signal,
   │                                                                     linked mean squares (20 ms)
@@ -1291,6 +1294,10 @@ g    = 10^( smooth_1ms(gdB) / 20 )                         (symmetric 1 ms one-p
 gated sustain (setSustainGatedByAttack, Tighten only):
 wS  ← wS · (1 − clamp( 20 log10(e / A_slow) / 6 dB, 0, 1 ))   the onset lifts the sustain cut
        a rising gain then smooths with 0.5 ms instead of 1 ms
+sustain floor (timing.sustainFloorDb F, Tighten only: 4 dB; docs/13 S06):
+wS   = clamp( (20 log10(S_slow / S_fast) − F) / (6 dB − F), 0, 1 )
+onset gate (timing.gate, Clarity's shapers; on in Music; §5.3.7):
+gdB  = attackDb' · wA · gate + sustainDb' · wS
 ```
 
 - **Level independence.** Only *ratios* of envelopes enter the gain, so the shaping follows the envelope's *shape*, not its level. The −100 dBFS floor keeps silence and fading hiss from reading as a "decay".
@@ -1444,6 +1451,48 @@ speed (transientSpeed 0.5 … 2, default 1; a module setting): the A_slow attack
 - **The onset floor** (mid and high band): the first 1.5 dB of the fast envelope's rise over the slow one is not an onset, `wA = clamp((20 log10(A_fast / A_slow) − 1.5 dB) / 4.5 dB, 0, 1)`. Their short holds follow the peaks of steady noise, which rise by a dB or two within 3–12 ms: steady Gaussian noise at +12 dB attack 0.23 / 0.53 → 0.00 / 0.00 dB (mid / high), hits 75 ms apart 10.69 / 10.28 → 10.56 / 10.06 dB. The low band (25 ms hold, 0.14 dB) and the full-band shaper keep no floor.
 - **Look-ahead** (`ClarityEnhancer::setLookaheadMs`, structural, 0–5 ms, default 0; the chain sets 1 ms in Quality, 0 otherwise). Every detector reads x[n] and the gains apply to x[n − L] in both paths, so an onset's lift is in place when it arrives; the module's latency is L (neutral: the input delayed by L, bit for bit). 1 ms, +12 dB attack, the first millisecond of an onset: 4.18 → 8.90 dB (full band, 1 kHz plucks), 9.50 → 11.85 dB (high band, clicks); the first 10 ms within 0.5 dB (*Clarity (E04 step 5): ...*). **In the chain** (Quality, [11 E04](11-enhancement-report.md#e04) step 5): Quality's total is 1400 samples at 48 kHz instead of 1352 ([01 §5.1](01-architecture.md#51-algorithmic-latency-per-profile-48-khz-the-only-latency-sources-in-the-chain)), and the plug-in reports it to the host through the chain's latency. The bass engine's 2 ms look-ahead (§4.9) is still not set: it only acts with `bass.splitProtect`, which no factory preset turns on, and would otherwise only add delay.
 
+#### 5.3.7 The onset gate: sustained synths are no hits ([13 S06](13-studio-grade-roadmap.md))
+
+`wA` alone reads every beat of a sustained low interval, a dense chord, a reese or a supersaw as an onset: the held level dips and re-rises by 2–5 dB, 5 to 20 times a second. Punch 100 on a 50 + 63 Hz interval left −23.0 dB of modulation products. A higher onset floor would take the same dB off every real hit, so `wA` stays and the attack gain is multiplied by a gate:
+
+```
+B     = background of e: attack = the A_slow attack, release 150 ms
+G     = the attack pair once more on a 14 ms hold with a 2 ms release           (full band only)
+ramp(a / b; lo, hi) = clamp( (a/b − 10^(lo/20)) / (10^(hi/20) − 10^(lo/20)), 0, 1 )
+
+evidence          full band       low             mid             high
+novelty A_fast/B  2.75 … 3.75 dB  2.2 … 3.4 dB    3.5 … 4.5 dB    3.0 … 4.5 dB
+gap G_fast/G_slow 8.0 … 9.2 dB    –               –               –
+rise A_fast/A_slow –              –               6.5 … 8.0 dB    –
+hit  weakGap ·    –               –               3.4 … 4.4 dB    2.4 … 3.4 dB    (A_fast/A_slow)
+     weakGap = the full band's G ramp from 4.6 to 5.6 dB
+
+gate_b = max(evidence), held for 4 slow attacks, then falling to the evidence with the slow attack's time
+applied: max(gate_b, gate_full), and in the low band also gate_mid
+```
+
+- **Novelty.** Beats return to the level they fell from, so they never stand out of a background with a 150 ms release: sines, saws, chords and supersaws read at most 2.2 dB in the full band and 1.6 dB in the low band. A kick, snare, hat or a note after a rest does.
+- **Gap.** 16th notes at one level (128 BPM, 117 ms apart) are no news against the background either, but each starts from a gap. With the short hold and release a 25 ms gap reads as a rise of 9 to 17 dB, the narrow dips of beats as 7 dB (pairs) to 9 dB (the deepest of many chords of pure sines).
+- **Across the bands.** A gated bass note and a 13 Hz beat look alike under 120 Hz; only the note has harmonics that start with it. So the mid band's gate also opens the low one, and the full band's opens all three.
+- **Hits that ring into the next.** A snare roll's 32nds over a 40 ms tail stand 1 dB out of the background and start from a 7 dB gap. A weak gap and a smaller rise in the mid or the high band at the same moment open the gate: sustained sounds have the one (beats of sines and chords: 5–6 dB dips, at most 3 dB mid and 1.3 dB high rise) or the other (the waveform peaks of bright low saws: 3–14 dB rises, dips of at most 4.4 dB), not both.
+- **Where it runs.** `ClarityParams::onsetGate`, off by default (bit-exact with renders before it existed); the chain sets it in **Music**. **Gaming keeps every rise**: with the gate the Startle Guard's onset jump moved by up to 0.58 dB and an event over its ambience by 0.57 LU, over the 0.2 dB S06 allows its cues. A switch glides over 20 ms.
+- **Sustained signals** (Clarity alone, plain indicator → gate; residual re the signal). Punch 100: bass intervals, a triad and dense chords −17 … −27 → −200 dB (exactly the input); a 7-voice supersaw chord −29.1 → −67.7; reeses at 55 / 41 Hz −24.0 / −26.2 → −45.9 / −66.2. Boost 60's +2 dB attack: exactly the input on all of them.
+- **Hits** (Punch 100, lift of the first 10 ms | of 10–30 ms, plain → gated):
+
+| Programme | 0–10 ms | 10–30 ms |
+|---|---|---|
+| kicks at 120, 128, 140, 150, 175 BPM | 5.92 … 5.87 dB, unchanged | 2.12 … 2.10 dB, unchanged |
+| rolling 16th bass, 128 BPM, gated notes (saw, square, sine, pluck, 3 saws) | at most −0.02 dB | at most −0.01 dB |
+| rolling bass, near-legato saw (108 of 117 ms) | 0.01 → 0.00 | 1.67 → 1.26 |
+| rolling bass, near-legato 3 detuned saws | 0.88 → 0.19 | 1.27 → 0.54 |
+| 16th hats, closed / open | 6.51 unchanged / 5.42 → 5.38 | |
+| snare rolls, 16ths / 32nds (short hits) | 5.24 → 5.22 / 4.46 → 4.45 | |
+| 32nd roll, 40 / 50–70 ms tails | −0.31 / −1.07 … −1.09 | |
+| claps, snare, speech | 7.42 / 5.85 / 4.59, unchanged | 2.79 (clap), 3.18 (speech), unchanged |
+| kick over a pad at −24 / −18 / −12 dBFS | 3.97 → 3.94 / 2.92 → 2.78 / 1.42 → 1.00 | |
+
+- **What it costs.** Notes that leave a gap of 17 ms or more lose at most 0.38 dB. Under about 13 ms, 32nds that ring for 50 ms or longer, and a kick under a pad about as loud as itself lose up to 1.1 dB of Punch 100's lift.
+
 ### 5.4 Parameters
 
 | Name | Key | Range | Default | Unit | Effect |
@@ -1459,7 +1508,7 @@ speed (transientSpeed 0.5 … 2, default 1; a module setting): the A_slow attack
 | Air | `clarity.air` | 0 … 1 | 0 | % | exciter mix 0 … −12 dB and 10 kHz shelf 0 … +2 dB (forced to 0 below 42 kHz fs) |
 | De-Mud | `clarity.demud` | 0 … 1 | 0 | % | scales the 250 Hz dynamic cut (≤ −4 dB) |
 
-At module level NaN keeps the previous value, other values are clamped, and unchanged parameters return early. `ClarityParams` also carries two module settings of the 3-band path without a parameter: `lowSplitHz` (60–200 Hz, 120) and `transientSpeed` (0.5–2, 1).
+At module level NaN keeps the previous value, other values are clamped, and unchanged parameters return early. `ClarityParams` also carries two module settings of the 3-band path without a parameter: `lowSplitHz` (60–200 Hz, 120) and `transientSpeed` (0.5–2, 1), and `onsetGate` (off; the chain sets it from the mode, §5.3.7).
 
 ### 5.5 Smoothing & click-freeness
 
@@ -1474,6 +1523,7 @@ At module level NaN keeps the previous value, other values are clamped, and unch
 | switching off | a stage runs until its amount and EQ gain are exactly 0, then stops |
 | module on/off | `ModuleSlot` 20 ms crossfade |
 | 3-band path on / off (§5.3.5) | 50 ms warm-up (output unchanged), then a 50 ms smoothstep crossfade between the full-band shaper's gain and the band gains (both on x, no dip); the band shapers' amounts as above |
+| onset gate on / off (a mode change, §5.3.7) | 20 ms one-pole between the gate and the plain indicator |
 | low split | 25 ms one-pole in log frequency; the LR4, LR2 and one-pole coefficients per sample while it glides |
 | speed, mid hold | coefficients / window changed in place; the envelopes and the held value never step |
 
@@ -1491,6 +1541,7 @@ Test *TransientShaper: parameter changes and onsets move the gain smoothly* boun
 | 3-band path (§5.3.5): attack +6, sustain −3, attackHigh +3, rest off | 176 (full band 31) | 0.84 % |
 | 3-band path with all stages on | 335 (full band 189) | 1.61 % |
 | 3-band path, step 4's application (the LR2 detector and three one-poles per channel): attack +6, sustain −3, attackHigh +3 | 174 (full band 31); with a 1 ms look-ahead 172 | 0.84 % |
+| onset gate on (Music, §5.3.7), MSVC, before → after in one session: neutral / Boost 60's attack / Punch 100 | 9.7 → 19 / 20 → 29 / 95–109 → 128 | 0.09 / 0.14 / 0.61 % |
 
 The 3-band rows were measured in one session (Release, gcc 13, 48 kHz, 256-sample blocks) with another build running on the machine, so they read about 25 % over the older rows; the band path adds about 145 ns per stereo sample: 7 SVF sections per channel and three more shaper gains (a log and an exp each). On the Low Latency strip see [11 E04](11-enhancement-report.md#e04)'s Status. The exciter telemetry (§5.3.4) adds about 20 ns at this setting: 124–130 before, 147–149 ns after, in a same-session comparison (most of it the two extra SVF sections of the linear branch).
 
@@ -1499,6 +1550,7 @@ The 3-band rows were measured in one session (Release, gcc 13, 48 kHz, 256-sampl
 - **Music.**
   - **Boost Intensity:** presence +0.35 (0–50 %), air +0.30 (10–60 %), attack +2 dB (10–60 %).
   - **Punch:** attack +6 dB and the attack high offset +2.5 dB (the 3-band path, §5.3.6), fading out with Boost from 60 to 70 % (§5.3.6).
+  - The attack gain acts from clear onsets on only (the onset gate, §5.3.7); Gaming keeps the plain indicator.
   - **Clarity:** presence +0.8, air +0.7 (20–100 %), de-mud +0.5 (0–70 %). It also drives the dynamic-EQ de-harsh (3.5 kHz) and air-lift (12 kHz) bands, so the static-looking brightness is dynamically policed.
 - **Gaming.**
   - **Boost Intensity:** presence +0.3 (0–50 %), attack +2 dB (20–70 %).
@@ -1554,6 +1606,8 @@ The 3-band rows were measured in one session (Release, gcc 13, 48 kHz, 256-sampl
 - *Clarity (E04 step 3): with both offsets at 0 the shaper stays full band; an offset starts the 3-band path, which leaves the output alone while it warms up, then crossfades in and back out without a click, and stops*
 - *Clarity (E04 step 3): switching the band offsets, the split and the speed is click-free; the split decides which band a note is in; the output does not depend on the block size and decays to exact silence* (air off: see §5.3.5's switching note; the allocation and robustness tests above also run the band path)
 
+`tests/test_sustained_synths.cpp` (docs/13 S06; the onset gate §5.3.7 and Tighten §4.3.5): the sustained signals and the hits of §5.3.7 one case per group with the plain indicator printed beside it, the gate at 44.1 / 48 / 96 / 192 kHz and speed 0.5 / 1 / 2, block sizes 64 … 4096, the click-free switch, silence, a re-prepare from another rate, the chain setting it in Music only, and Tighten on intervals, chords, a reese, note starts, a dying 50 Hz note and a kick.
+
 - *Clarity (E04 step 5): a look-ahead is the module's latency - neutral it delays the input bit for bit - and an onset's lift is in place when it arrives, in both paths; it allocates nothing and does not depend on the block size*
 
 `tests/test_transparency.cpp`: *Transparency (E04 step 3): with clarity.attackLow / attackHigh at 0 Clarity's stage 1 is the full-band shaper bit for bit; neutral is an exact pass-through; the chain hands the offsets over*.
@@ -1581,6 +1635,7 @@ Chain level: *Chain: runs at every sample rate a headset may use (8 kHz hands-fr
   - This is a **tuning item**: a threshold of about broadband − 6…8 dB, or a milder ratio, would leave pink-ish spectra alone.
 - **Absolute level thresholds.** The presence thresholds of the default Absolute law (−18 / −42 dB RMS, floor −80 dB RMS) and the de-mud gate (−70 dB RMS) are absolute, so they assume the chain's nominal level. AutoLevel, when enabled, keeps the input near its target. `clarity.presenceMode` Relative (§5.3.3) removes the presence's level dependence; making it the default would re-voice every preset that lifts presence (an owner decision), so it ships off. What stays level-dependent in the chain around it are the dynamic EQ's mode bands over fixed thresholds: Music Boost 100 + Clarity 100 still lifts the presence of −45 dBFS pink 2.0 dB more than of −12 dBFS pink at protection strength Normal with Relative presence (3.2 dB with Absolute), from the Clarity macro's de-harsh band (§14.5).
 - **Residual attack gain after a click.** Both envelopes of the attack pair release with the same 60 ms time constant, so the onset ratio A_fast/A_slow built up by an isolated click decays only slowly. Quiet material that follows within about 100–200 ms can receive a few dB of residual attack gain. The peak hold reduces this but does not remove it; it is inherent to the specified topology. The 3-band path's program-dependent release (§5.3.5) removes most of it (40–60 ms after a hit 0.04–0.34 dB instead of 3.3–3.5 dB); the full-band shaper keeps it so that renders without band offsets stay bit-exact.
+- **The onset gate judges loudness contours, not notes.** A free-running reese or supersaw whose beats line up now and then still opens it for a moment (−46 … −68 dB instead of −24 … −29 dB), and a legato line's note changes get no lift by design (§5.3.7).
 - **The 3-band path is engaged by an offset, not by its timing.** At `clarity.attackLow` = `clarity.attackHigh` = 0 the shaper stays full band with the timing above; any non-zero offset also brings the bands' faster timing and onset floor to the other bands. So a small offset changes more than its own band: since [11 E04](11-enhancement-report.md#e04) step 4 every preset with Punch, Footsteps, Impact or Detail above 0 runs the bands (the all-pass phase that step 3's band sum brought along is gone, §5.3.6).
 - **The one-pole application overlaps.** A band's lift reaches its neighbours' content as a shelf of that gain would (§5.3.6), and each band shaper is level-independent, so it lifts what it reads of another band's onset: a 1 kHz pluck with only the low band at +12 dB rises 0.60 dB (0.10 dB when step 3 applied the gains to the LR4 bands). At the macros' own offsets (+2 … +4 dB) the overlap is a few tenths of a dB. A relevance gate (lift a band only while its own content dominates what the gain is applied to) is not implemented.
 - **Level independence per band.** Each band shaper reads only its band's envelope shape, so content that leaks through an LR4 slope is shaped as fully as the band's own: at a 60 Hz split, a 150 Hz pluck (at −16 dB in the low band) still gets 2.7 dB with the low band at +12 dB (10.5 dB at a 200 Hz split).

@@ -67,8 +67,10 @@
 //   5. Tighten: TransientShaper detecting the LR4 low band (< 150 Hz) with
 //      negative sustain = shorter, drier bass decay ("punchy" rather than
 //      "boomy"), gated by the onset so the first 30-50 ms of a note keep
-//      their level, applied as a one-pole low shelf (unity = the input
-//      itself; docs/11 E04 step 2).
+//      their level, applied as a dynamic low shelf (unity = the input
+//      itself; docs/11 E04 step 2). Sustained sounds are left exactly
+//      alone: the beats of an interval or chord are no decays, and neither
+//      is what a mid note leaves in the low band (docs/13 S06).
 //
 // Telemetry: getDistortionDb() = the share of the generated harmonics in the
 // stage output over the last completed 25 ms analysis window
@@ -341,11 +343,12 @@ private:
     std::array<Hp4State, kMaxChannels> replaceState {};
 
     // 5. Tighten: transient shaper (negative sustain) detecting the LR4 low
-    // band, applied through a one-pole low-pass at the same corner.
+    // band, applied through one-poles at 170 and 800 Hz (docs/13 S06).
     ParkedStage tight;
     SvfCoeffs tightXo;
     std::array<Lr4State, kMaxChannels> tightState {};
-    std::array<float, kMaxChannels> tightLp {}; // TPT one-pole state
+    std::array<std::array<float, 2>, kMaxChannels> tightLp {}; // the cut's two TPT one-poles
     TransientShaper tightShaper;
+    TransientShaper::PeakHold tightLowHold, tightFullHold; // the low band's share of the sound
 };
 } // namespace flub

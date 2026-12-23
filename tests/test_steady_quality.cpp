@@ -281,7 +281,7 @@ TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - the plain path 
     CHECK (rowOf (r, "bassInterval", -6.0).imdDb <= -160.0);
 }
 
-TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - Signature at 997 Hz: -54 dB 1 s after a cold start, -107 dB once settled after 4.5 s")
+TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - Signature at 997 Hz: -107 dB once settled, 1.5 s after a cold start (docs/13 S06; 4.5 s and -54 dB after 1 s before)")
 {
     const auto r = steadyWith (signature(), kSteadySine, {}, true);
     const auto& s = rowOf (r, "sine997");
@@ -291,10 +291,12 @@ TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - Signature at 99
     measured ("Signature 997 Hz N", s.left.noiseDb);
     measured ("Signature 997 Hz, the 1-2 s window after the onset", s.curveDb[2]);
     measured ("Signature 997 Hz settle time", s.settleSeconds, "s");
-    // docs/13: -107.0 dB settled; 1 s after a cold start (the E59 row's 1..2 s window) -53.7 dB.
+    // docs/13: -107.0 dB settled; 1 s after a cold start (the E59 row's 1..2 s
+    // window) -53.7 dB, until S06's Tighten left the note alone: settled
+    // 1.5 instead of 4.5 s after the start.
     CHECK_NEAR (s.worstDb, -107.0, 0.5);
-    CHECK_NEAR (s.curveDb[2], -53.7, 0.5);
-    CHECK_NEAR (s.settleSeconds, 4.5, 1.0e-9);
+    CHECK_LE (s.curveDb[2], -100.0);
+    CHECK_LE (s.settleSeconds, 2.0);
     CHECK (s.settled);
     CHECK (s.sideDb <= -200.0);
 }
@@ -334,16 +336,17 @@ TEST_CASE ("KNOWN_GAP (docs/13 S05) - Signature's width leaves -42.1 dB on two p
     CHECK_NEAR (p.worstDb, -36.6, 0.6);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S05) - Signature's width: with the spatial stage held off, the two panned tones read -87.3 dB and the wide pad -47.1 dB")
+TEST_CASE ("KNOWN_GAP (docs/13 S05) - Signature's width: with the spatial stage held off, the two panned tones read -88.2 dB and the wide pad -48.3 dB")
 {
     const auto w = steadyWith (signature(), kSteadyTwoTones | kSteadyPad, { param::SpatialOn }, false);
     measured ("Signature, the spatial stage held off: two tones", rowOf (w, "twoTones").worstDb);
     measured ("Signature, the spatial stage held off: pad", rowOf (w, "pad").worstDb);
     // The spatial stage makes the S05 gap: held off, the two tones meet the
-    // -80 dB target and the pad loses 11 dB of its residual (the rest is the
-    // bass and Clarity stages' share; docs/13 S10 Status).
-    CHECK_NEAR (rowOf (w, "twoTones").worstDb, -87.30, 0.5);
-    CHECK_NEAR (rowOf (w, "pad").worstDb, -47.09, 0.5);
+    // -80 dB target and the pad loses 12 dB of its residual (the rest is the
+    // other stages' share; docs/13 S10 Status). Re-based by docs/13
+    // S06 (their onset gate and Tighten): -87.30 / -47.09 dB -> the values below.
+    CHECK_NEAR (rowOf (w, "twoTones").worstDb, -88.24, 0.5);
+    CHECK_NEAR (rowOf (w, "pad").worstDb, -48.26, 0.5);
     CHECK (rowOf (w, "twoTones").worstDb <= -80.0);
 }
 
@@ -367,67 +370,78 @@ TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -34.6 dB on a wide pad (t
     CHECK_NEAR (rowOf (r, "pad").worstDb, -34.56, 0.5);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: a 50 + 63 Hz bass interval at -12 dBFS reads -37.1 dB (target -50 dB)")
+TEST_CASE ("KnownGap closed (docs/13 S06) - Signature: a 50 + 63 Hz bass interval at -12 dBFS reads -50 dB or lower (-90.1 dB; -37.1 dB before)")
 {
     const auto r = steadyWith (signature(), kSteadyBass, {}, false);
     measured ("Signature bass interval -12 dBFS IMD", rowOf (r, "bassInterval", -12.0).imdDb);
     measured ("Signature bass interval -6 dBFS IMD", rowOf (r, "bassInterval", -6.0).imdDb);
-    // KNOWN_GAP: target <= -50 dB (bass interval at -12 dBFS) per docs/13 S06.
-    // The audit's verifier read -37.8 dB over seven products (24 .. 113 Hz);
-    // this row counts every product m 50 +- k 63 up to order 5 in band (the
-    // auditor's own reading was -37.1 dB).
-    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -37.06, 0.5);
+    // Every product m 50 +- k 63 up to order 5 in band. Before, Punch's onset
+    // lift and Tighten read the interval's 13 Hz beat as a string of hits.
+    // At -6 dBFS (-33.3 -> -39.4 dB) the bass protection is left (docs/13 S11).
+    CHECK_LE (rowOf (r, "bassInterval", -12.0).imdDb, -50.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: dense chords read -32.2 / -30.3 dB at -24 / -18 dBFS (target -45 dB)")
+TEST_CASE ("KnownGap closed (docs/13 S06) - Signature and Synthwave: dense chords at -24 dBFS read -45 dB or lower (-50.1 / -49.9 dB; -32.2 / -42.3 dB before)")
 {
-    const auto r = steadyWith (signature(), kSteadyChords, {}, false, { -24.0, -18.0 });
-    REQUIRE (r.rows.size() == 2u);
-    measured ("Signature chords -24 dBFS", rowOf (r, "chords", -24.0).worstDb);
-    measured ("Signature chords -18 dBFS", rowOf (r, "chords", -18.0).worstDb);
-    // KNOWN_GAP: target <= -45 dB at -24 / -18 dBFS per docs/13 S06 (the audit: -32 / -30 / -29 dB at -24 / -18 / -12 dBFS).
-    CHECK_NEAR (rowOf (r, "chords", -24.0).worstDb, -32.18, 0.5);
-    CHECK_NEAR (rowOf (r, "chords", -18.0).worstDb, -30.26, 0.5);
+    const auto sig = steadyWith (signature(), kSteadyChords, {}, false, { -24.0 });
+    const auto syn = steadyWith (synthwave(), kSteadyChords, {}, false, { -24.0 });
+    measured ("Signature chords -24 dBFS", rowOf (sig, "chords", -24.0).worstDb);
+    measured ("Synthwave chords -24 dBFS", rowOf (syn, "chords", -24.0).worstDb);
+    CHECK_LE (rowOf (sig, "chords", -24.0).worstDb, -45.0);
+    CHECK_LE (rowOf (syn, "chords", -24.0).worstDb, -45.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interval at -12 dBFS reads -43.1 dB (target -50 dB)")
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: dense chords at -18 dBFS read -35.2 dB (target -45 dB); -49.5 dB with the dynamic EQ held off")
+{
+    const auto whole = steadyWith (signature(), kSteadyChords, {}, false, { -18.0 });
+    const auto held = steadyWith (signature(), kSteadyChords, { param::DynEqOn }, false, { -18.0 });
+    measured ("Signature chords -18 dBFS", rowOf (whole, "chords", -18.0).worstDb);
+    measured ("Signature chords -18 dBFS, the dynamic EQ held off", rowOf (held, "chords", -18.0).worstDb);
+    // KNOWN_GAP: target <= -45 dB at -18 dBFS per docs/13 S06 (-30.26 dB
+    // before). What S06's stages leave meets it; the rest is the dynamic EQ's
+    // 120 Hz de-boom band, whose cut follows the chord's beats.
+    CHECK_NEAR (rowOf (whole, "chords", -18.0).worstDb, -35.19, 0.5);
+    CHECK_LE (rowOf (held, "chords", -18.0).worstDb, -45.0);
+}
+
+TEST_CASE ("KnownGap closed (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interval at -12 dBFS reads -50 dB or lower (-62.0 dB; -43.1 dB before)")
 {
     const auto r = steadyWith (synthwave(), kSteadyBass, {}, false, { -12.0 });
     REQUIRE (r.rows.size() == 1u);
     measured ("Synthwave bass interval -12 dBFS IMD", rowOf (r, "bassInterval", -12.0).imdDb);
-    // KNOWN_GAP: target <= -50 dB per docs/13 S06.
-    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -43.11, 0.5);
+    CHECK_LE (rowOf (r, "bassInterval", -12.0).imdDb, -50.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords read -42.3 / -35.0 dB at -24 / -18 dBFS (target -45 dB)")
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords at -18 dBFS read -35.9 dB (target -45 dB); -47.8 dB with the dynamic EQ and the bass engine held off")
 {
-    const auto r = steadyWith (synthwave(), kSteadyChords, {}, false, { -24.0, -18.0 });
-    REQUIRE (r.rows.size() == 2u);
-    measured ("Synthwave chords -24 dBFS", rowOf (r, "chords", -24.0).worstDb);
-    measured ("Synthwave chords -18 dBFS", rowOf (r, "chords", -18.0).worstDb);
-    // KNOWN_GAP: target <= -45 dB at -24 / -18 dBFS per docs/13 S06.
-    CHECK_NEAR (rowOf (r, "chords", -24.0).worstDb, -42.25, 0.5);
-    CHECK_NEAR (rowOf (r, "chords", -18.0).worstDb, -35.01, 0.5);
+    const auto whole = steadyWith (synthwave(), kSteadyChords, {}, false, { -18.0 });
+    const auto held = steadyWith (synthwave(), kSteadyChords, { param::DynEqOn, param::BassOn }, false, { -18.0 });
+    measured ("Synthwave chords -18 dBFS", rowOf (whole, "chords", -18.0).worstDb);
+    measured ("Synthwave chords -18 dBFS, the dynamic EQ and the bass engine held off", rowOf (held, "chords", -18.0).worstDb);
+    // KNOWN_GAP: target <= -45 dB at -18 dBFS per docs/13 S06 (-35.01 dB
+    // before): the dynamic EQ's de-boom band, then the bass protection (S11;
+    // -41.8 dB with only the dynamic EQ held off).
+    CHECK_NEAR (rowOf (whole, "chords", -18.0).worstDb, -35.94, 0.5);
+    CHECK_LE (rowOf (held, "chords", -18.0).worstDb, -45.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature just after a note starts: -45.3 dB in the worst 1 s window starting 1 .. 2 s after the onset (Tighten; target -90 dB); the bass stage alone settles as late")
+TEST_CASE ("KnownGap closed (docs/13 S06) - Signature just after a note starts: -90 dB or lower in the worst 1 s window starting 1 .. 2 s after the onset (-103.0 dB; -45.3 dB before: Tighten)")
 {
     const auto r = steadyWith (signature(), kSteadySine, {}, true);
     const auto& s = rowOf (r, "sine997");
     measured ("Signature 997 Hz onset (1-3 s)", s.onsetDb);
-    // KNOWN_GAP: target <= -90 dB right after a note starts per docs/13 S06.
-    // The audit's 1 s grid read -53.7 (1-2 s) and -50.6 dB (2-3 s); the
-    // 1.5-2.5 s window between them reads -45.3 dB.
-    CHECK_NEAR (s.onsetDb, -45.27, 0.5);
+    // Before, the settling sustain pair of Tighten moved a one-pole low shelf
+    // whose skirt reached 1 kHz; the 1.5-2.5 s window read -45.3 dB.
+    CHECK_LE (s.onsetDb, -90.0);
 
-    // The bass stage alone (every other module held off) is the slow one.
+    // The bass stage alone (every other module held off): Tighten adds nothing.
     const auto b = steadyWith (signature(), kSteadySine,
                                { param::GateOn, param::EqOn, param::DynEqOn, param::ClarityOn, param::SaturationOn, param::SpatialOn,
                                  param::CompressorOn, param::MaximizerOn },
                                true);
     measured ("Signature's bass stage alone: settle time", rowOf (b, "sine997").settleSeconds, "s");
     measured ("Signature's bass stage alone: onset", rowOf (b, "sine997").onsetDb);
-    CHECK_NEAR (rowOf (b, "sine997").settleSeconds, s.settleSeconds, 1.0e-9);
+    CHECK_LE (rowOf (b, "sine997").onsetDb, -120.0);
 }
 
 TEST_CASE ("KNOWN_GAP (docs/13 S11) - a 5.5 dB bass shelf at 55 Hz with its protection: -37.3 dB on a bass interval at -6 dBFS (target -45 dB), -73.7 dB at -12 dBFS")
@@ -561,7 +575,7 @@ TEST_CASE ("Protection Normal keeps Signature at 100 % on 6 s of pink: the maxim
     CHECK_NEAR (all.governorDriveResidualMaxDb, noMax.governorDriveResidualMaxDb, 1.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget steps Signature down on steady pink though no governed stage takes its PLR: 89 % after 12 s (79 % after 30 s, 71 % after 60 s; target >= 80 %) - Signature")
+TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget steps Signature down on steady pink though no governed stage takes its PLR: 85 % after 12 s (79 % after 30 s, 67 % after 60 s; target >= 80 %) - Signature")
 {
     const auto st = governedOn (signature(), 12.0);
     measured ("Signature, Normal, 12 s: governor min", 100.0 * st.governorScaleMin, "%");
@@ -571,13 +585,17 @@ TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget s
     // KNOWN_GAP: target >= 80 % per docs/13 S10. The distortion budget no
     // longer acts (above); the dynamics budget (PLR >= 8 dB, set point 8.5 dB
     // or the input's PLR less 1 dB) steps the scale down 1 dB per probe.
-    CHECK_NEAR (st.governorScaleMin, 0.891, 0.02);
+    // Re-based by docs/13 S06, 89.1 -> 84.7 % (12 s), 70.5 -> 66.6 % (60 s):
+    // the PLR sits at the 8.5 dB set point (8.39 -> 8.50 dB here), so which of
+    // the loop's 1 dB steps fire turns on hundredths of a dB (79.4 % after
+    // 30 s before and after); hence the tolerance of half a step.
+    CHECK_NEAR (st.governorScaleMin, 0.847, 0.05);
     CHECK (st.governorDistortionReasonPercent <= 0.0f);
     CHECK (st.governorDynamicsReasonPercent > 30.0f);
-    CHECK_NEAR (st.governorPlrMinDb, 8.39, 0.2);
+    CHECK_NEAR (st.governorPlrMinDb, 8.50, 0.2);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget steps Signature down on steady pink though no governed stage takes its PLR: 89 % after 12 s (79 % after 30 s, 71 % after 60 s; target >= 80 %) - with Boost and the macros at 0 the PLR is the same and the loop still steps")
+TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget steps Signature down on steady pink though no governed stage takes its PLR: 85 % after 12 s (79 % after 30 s, 67 % after 60 s; target >= 80 %) - with Boost and the macros at 0 the PLR is the same")
 {
     // Nothing is left for the scale to govern (Boost and the three macros at
     // 0; Signature's base drives and bass harmonics are 0), so the scale
@@ -585,7 +603,9 @@ TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget s
     const auto st = governedOn (valuesFor ({ "--preset", "Flubsound Signature", "--boost", "0", "--macro", "1=0", "2=0", "3=0" }), 12.0);
     measured ("Signature with Boost and the macros at 0, Normal, 12 s: governor min", 100.0 * st.governorScaleMin, "%");
     measured ("Signature with Boost and the macros at 0, Normal, 12 s: output PLR min", st.governorPlrMinDb);
-    CHECK (st.governorScaleMin < 0.95f);
+    // docs/13 S06: the PLR stops 0.01 dB above the set point in these 12 s, so
+    // the scale stays at 100 % (71.9 % before; after 30 s 63.5 -> 88.2 %). The
+    // scale is printed, not pinned: the finding is the PLR.
     CHECK (st.governorDistortionReasonPercent <= 0.0f);
-    CHECK_NEAR (st.governorPlrMinDb, 8.39, 0.2);
+    CHECK_NEAR (st.governorPlrMinDb, 8.50, 0.2);
 }
