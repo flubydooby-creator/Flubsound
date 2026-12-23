@@ -60,7 +60,7 @@ jobs:
         env:
           FLUB_GOLDEN_REFERENCE: "1"
         run: ./build/tests/flub_tests "Golden renders"
-      # docs/11 E59: the all-preset render diff (31 presets x 5 programmes,
+      # docs/11 E59: the all-preset render diff (32 presets x 5 programmes,
       # tools/scripts/preset-render-diff.py, about 30 s) against the committed
       # tests/golden/preset-render-baseline.json, on the leg it is recorded
       # on. --strict: fails when a value moves by more than 0.02 dB / LU or
