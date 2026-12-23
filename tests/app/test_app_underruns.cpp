@@ -294,6 +294,28 @@ TEST_CASE ("App: S12 the latency panel's dropout line keeps its height whatever 
         CHECK (panel.getMeasureButton().getBounds() == button);
     }
     controller.shutdown();
+
+    // With a device whose buffer can be read: the line, also for a screen
+    // reader, in the room it had.
+    DeviceSoakOptions o;
+    o.device = SoakVirtualDeviceType::kOutputName;
+    o.bufferSize = 480;
+    EngineController running (DeviceSoak::makeEngineOptions (o, DeviceSoak::Clock::Virtual, temp.file ("running.xml")));
+    RealTimeBuffer buffer;
+    running.getHost().setOutputBufferProbeFactory ([&] (juce::AudioIODevice&) { return std::make_unique<BufferProbe> (buffer); });
+    ui::LatencyPanel live (running);
+    live.setSize (640, live.getHeightForWidth (640));
+    live.refresh();
+    CHECK (live.getDropoutText() == "Dropouts: this device type does not say when the output ran dry."); // opened before the probe
+    const int height = live.getHeightForWidth (640);
+    auto setup = running.getDeviceManager().getAudioDeviceSetup();
+    setup.bufferSize = 512;
+    running.getDeviceManager().setAudioDeviceSetup (setup, true);
+    live.refresh();
+    CHECK (live.getDropoutText() == "Dropouts since the device started: 0 output underruns.");
+    CHECK (live.getDescription() == live.getDropoutText());
+    CHECK (live.getHeightForWidth (640) == height);
+    running.shutdown();
 }
 
 TEST_CASE ("App: S12 the event log names the output's underruns and the microphone's glitches")

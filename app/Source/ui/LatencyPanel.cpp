@@ -117,6 +117,7 @@ void LatencyPanel::refresh()
     {
         // Its height is reserved for the longest text (dropoutHeight): nothing moves.
         dropoutText = dropped;
+        setDescription (dropoutText); // for a screen reader: the line itself is only painted
         if (dropoutArea.getWidth() > 0)
             dropoutLayout = layoutText (dropoutText, dropoutArea.getWidth(), kTextSize, Palette::text.withAlpha (0.85f));
         repaint (dropoutArea);
