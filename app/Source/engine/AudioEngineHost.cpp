@@ -588,7 +588,6 @@ void AudioEngineHost::configureEngine (double sampleRate, int blockSize, bool fa
     JUCE_ASSERT_MESSAGE_THREAD
     currentSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
     currentBlockSize = std::clamp (blockSize > 0 ? blockSize : 512, 16, 16384);
-    listening.interrupt(); // docs/13 S14: a blind test's loops belong to the device start they were made in
 
     replaceEngineNow (buildEngine(), fadeIn);
 
@@ -751,6 +750,7 @@ void AudioEngineHost::handleAsyncUpdate()
         {
             deviceInputLatency = pendingInputLatency;
             deviceOutputLatency = pendingOutputLatency;
+            listening.interrupt(); // as in audioDeviceAboutToStart
             configureEngine (pendingSampleRate, pendingBlockSize, true);
             // The callback runs silent until engineReady (release) publishes
             // the guard's gain set here.
@@ -1270,6 +1270,7 @@ void AudioEngineHost::prepareOffline (double sampleRate, int blockSize)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     jassert (! callbackRunning.load());
+    listening.interrupt(); // as a device start
     configureEngine (sampleRate, blockSize, false);
     masterMeter.prepare (sampleRate); // docs/13 S15 (no callback runs)
 }
@@ -1733,6 +1734,7 @@ void AudioEngineHost::audioDeviceAboutToStart (juce::AudioIODevice* device)
         configurePending.store (false, std::memory_order_release);
         deviceInputLatency = device->getInputLatencyInSamples();
         deviceOutputLatency = device->getOutputLatencyInSamples();
+        listening.interrupt(); // docs/13 S14: a blind test's loops belong to the device start they were made in
         configureEngine (sampleRate, blockSize, true);
         applyDeviceStartSafety (device);
         engineReady.store (true, std::memory_order_release);

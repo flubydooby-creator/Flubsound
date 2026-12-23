@@ -100,6 +100,8 @@ public:
 private:
     void engineControllerChanged (EngineController::Change change) override;
     void setStage (Stage next);
+    /** Ends a recording or a test whose slot a device stop or start cut off (ListeningSlot::interrupt). */
+    bool endIfInterrupted();
     ListeningSlot& slot() { return controller.getHost().getListeningSlot(); }
 
     EngineController& controller;

@@ -856,6 +856,28 @@ TEST_CASE ("App blind test: a device restart ends the test at once and the live 
         },
         "audio device restarted");
 }
+TEST_CASE ("App blind test: the reason names what happened, whether the bench's poll or the engine's notice comes first (S14)")
+{
+    // Which comes first depends on the message queue (macOS and Windows differ).
+    for (const bool restart : { false, true })
+        for (const bool pollFirst : { false, true })
+        {
+            Rig rig;
+            rig.boostBanks();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20); // the notices of the set-up
+            ListeningBench bench (rig.c, 0);
+            bench.start (rig.bankSides(), 0.6);
+            REQUIRE (rig.runTo (bench, Stage::Playing));
+            if (restart)
+                rig.c.getHost().prepareOffline (48000.0, 480);
+            else
+                rig.c.getHost().reconfigure();
+            if (pollFirst)
+                bench.poll();
+            REQUIRE (flubapptest::pumpMessagesUntil ([&] { return bench.getStage() == Stage::Ended; }, 5000)); // no poll: the notice alone ends it
+            CHECK (bench.getMessage().contains (restart ? "audio device restarted" : "engine was rebuilt"));
+        }
+}
 TEST_CASE ("App blind test: a device that stops while recording, a silent strip and one that never runs end with their reason (S14)")
 {
     Rig rig;

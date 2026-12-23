@@ -115,11 +115,7 @@ bool ListeningBench::poll()
                 setStage (Stage::Preparing);
             }
         }
-        else if (! slot().isCapturing())
-        {
-            end ("The audio device restarted while recording. Record again.");
-        }
-        else if (now - lastMoveMs > kStallMs)
+        else if (! endIfInterrupted() && now - lastMoveMs > kStallMs)
         {
             end ("No audio device is running, so nothing can be recorded.");
         }
@@ -147,11 +143,22 @@ bool ListeningBench::poll()
             }
         }
     }
-    else if (stage == Stage::Playing && ! slot().isPlaying())
+    else
     {
-        end ("The audio device restarted, so the test ended. The live sound is back.");
+        endIfInterrupted();
     }
     return std::exchange (changed, false);
+}
+
+bool ListeningBench::endIfInterrupted()
+{
+    if (stage == Stage::Recording && ! slot().isCapturing())
+        end ("The audio device restarted while recording. Record again.");
+    else if (stage == Stage::Playing && ! slot().isPlaying())
+        end ("The audio device restarted, so the test ended. The live sound is back.");
+    else
+        return false;
+    return true;
 }
 
 float ListeningBench::getProgress() const noexcept
@@ -188,7 +195,8 @@ void ListeningBench::engineControllerChanged (EngineController::Change change)
 {
     if (stage != Stage::Recording && stage != Stage::Preparing && stage != Stage::Playing)
         return;
-    if (change == EngineController::Change::Engine && controller.getHost().getStructureGeneration() != structureAtStart)
+    // A device restart builds an engine too, and this notice may come before the next poll.
+    if (change == EngineController::Change::Engine && controller.getHost().getStructureGeneration() != structureAtStart && ! endIfInterrupted())
         end ("The audio engine was rebuilt (a device, latency or strip change), so the test ended. The live sound is back.");
     else if (change == EngineController::Change::Preset && controller.getCurrentPresetId (strip) != presetAtStart)
         end ("The strip's preset was changed, so the test ended. The live sound is back.");
