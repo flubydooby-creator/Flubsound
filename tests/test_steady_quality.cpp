@@ -314,57 +314,90 @@ TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - the matched byp
     CHECK (s.settleSeconds <= 2.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S05) - Signature's width leaves -42.1 dB on two panned tones and -36.1 dB on a wide pad (targets -80 / -60 dB)")
+namespace
 {
-    const auto r = steadyWith (signature(), kSteadyTwoTones | kSteadyPad, {}, false);
+/** docs/13 S05's own target: a preset's width stage with every other module held off, on L, R and S. */
+void checkWidthAlone (const char* name, const std::vector<float>& values)
+{
+    using namespace flub::param;
+    const auto r = steadyWith (values, kSteadyTwoTones | kSteadyPad,
+                               { GateOn, EqOn, DynEqOn, BassOn, ClarityOn, SaturationOn, VirtualizerOn, CompressorOn, MaximizerOn }, false);
+    for (const auto& [family, target] : { std::pair { "twoTones", -80.0 }, std::pair { "pad", -60.0 } })
+    {
+        const auto& row = rowOf (r, family);
+        for (const auto& [channel, c] : { std::pair { "L", &row.left }, std::pair { "R", &row.right }, std::pair { "S", &row.side } })
+        {
+            measured (std::string (name) + "'s width alone, " + family + ' ' + channel, c->residualDb);
+            CHECK_LE (c->residualDb, target);
+        }
+    }
+}
+} // namespace
+
+// Before S05 the width guard followed the waveform's peaks: Signature's width
+// alone read -41.7 dB on the two tones and -35.9 dB on the pad, Synthwave's
+// -119.6 and -42.4 dB.
+TEST_CASE ("Settled quality (docs/13 S05): Signature's width alone leaves -80 dB or less on two panned tones and -60 dB or less on a wide pad")
+{
+    checkWidthAlone ("Signature", signature());
+}
+
+TEST_CASE ("Settled quality (docs/13 S05): Synthwave's width alone leaves -80 dB or less on two panned tones and -60 dB or less on a wide pad")
+{
+    checkWidthAlone ("Synthwave", synthwave());
+}
+
+TEST_CASE ("Settled quality (docs/13 S05): Signature leaves -80 dB or less on two panned tones, on L, R and S")
+{
+    const auto r = steadyWith (signature(), kSteadyTwoTones, {}, false);
     const auto& t = rowOf (r, "twoTones");
-    const auto& p = rowOf (r, "pad");
     measured ("Signature two tones L", t.left.residualDb);
     measured ("Signature two tones R", t.right.residualDb);
     measured ("Signature two tones M", t.mid.residualDb);
     measured ("Signature two tones S", t.side.residualDb);
-    measured ("Signature pad worst", p.worstDb);
-    measured ("Signature pad S", p.side.residualDb);
-    // KNOWN_GAP: target <= -80 dB (two tones) and <= -60 dB (pad) per docs/13 S05.
-    CHECK_NEAR (t.worstDb, -42.14, 0.5);
-    CHECK_NEAR (p.worstDb, -36.07, 0.5);
-    // The audit: L / R -42.1, M -84.5, S -38.8 dB; the pad -36.6 dB.
-    CHECK_NEAR (t.mid.residualDb, -84.5, 0.5);
-    CHECK_NEAR (t.side.residualDb, -38.8, 0.5);
-    CHECK_NEAR (p.worstDb, -36.6, 0.6);
+    // Before S05: L -42.1, R -42.7, S -38.8 dB.
+    CHECK_LE (t.worstDb, -80.0);
+    CHECK_LE (t.side.residualDb, -80.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S05) - Signature's width: with the spatial stage held off, the two panned tones read -87.3 dB and the wide pad -47.1 dB")
+TEST_CASE ("KNOWN_GAP (docs/13 S05, S06) - Signature leaves -47.1 dB on a wide pad (target -60 dB): the width adds nothing, the rest is Clarity's")
 {
-    const auto w = steadyWith (signature(), kSteadyTwoTones | kSteadyPad, { param::SpatialOn }, false);
-    measured ("Signature, the spatial stage held off: two tones", rowOf (w, "twoTones").worstDb);
-    measured ("Signature, the spatial stage held off: pad", rowOf (w, "pad").worstDb);
-    // The spatial stage makes the S05 gap: held off, the two tones meet the
-    // -80 dB target and the pad loses 11 dB of its residual (the rest is the
-    // bass and Clarity stages' share; docs/13 S10 Status).
-    CHECK_NEAR (rowOf (w, "twoTones").worstDb, -87.30, 0.5);
-    CHECK_NEAR (rowOf (w, "pad").worstDb, -47.09, 0.5);
-    CHECK (rowOf (w, "twoTones").worstDb <= -80.0);
+    const auto whole = steadyWith (signature(), kSteadyPad, {}, false);
+    const auto noWidth = steadyWith (signature(), kSteadyPad, { param::SpatialOn }, false);
+    const double worst = rowOf (whole, "pad").worstDb, without = rowOf (noWidth, "pad").worstDb;
+    measured ("Signature pad worst", worst);
+    measured ("Signature pad S", rowOf (whole, "pad").side.residualDb);
+    measured ("Signature pad worst, the spatial stage held off", without);
+    // KNOWN_GAP: target <= -60 dB per docs/13 S05 (-36.07 dB before it).
+    // Clarity's envelopes ripple with the pad (alone: -47.4 dB; docs/13 S06).
+    CHECK_NEAR (worst, -47.09, 0.5);
+    CHECK_LE (worst, without + 0.5);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -76.3 dB on two panned tones (target -80 dB)")
+TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -76.3 dB on two panned tones (target -80 dB): the tape saturator's, -89 dB without it")
 {
-    const auto r = steadyWith (synthwave(), kSteadyTwoTones, {}, false);
-    measured ("Synthwave two tones worst", rowOf (r, "twoTones").worstDb);
-    measured ("Synthwave two tones S", rowOf (r, "twoTones").side.residualDb);
-    // KNOWN_GAP: target <= -80 dB per docs/13 S05.
-    CHECK_NEAR (rowOf (r, "twoTones").worstDb, -76.31, 0.5);
+    const auto whole = steadyWith (synthwave(), kSteadyTwoTones, {}, false);
+    const auto noTape = steadyWith (synthwave(), kSteadyTwoTones, { param::SaturationOn }, false);
+    measured ("Synthwave two tones worst", rowOf (whole, "twoTones").worstDb);
+    measured ("Synthwave two tones S", rowOf (whole, "twoTones").side.residualDb);
+    measured ("Synthwave two tones worst, the saturator held off", rowOf (noTape, "twoTones").worstDb);
+    // KNOWN_GAP: target <= -80 dB per docs/13 S05. The saturator's own
+    // intermodulation, a colour the preset wants: the width is not in it.
+    CHECK_NEAR (rowOf (whole, "twoTones").worstDb, -76.34, 0.5);
+    CHECK_LE (rowOf (noTape, "twoTones").worstDb, -80.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -34.6 dB on a wide pad (target -60 dB)")
+TEST_CASE ("KNOWN_GAP (docs/13 S05, S06) - Synthwave leaves -45.9 dB on a wide pad (target -60 dB): Clarity's, -76.5 dB without it")
 {
-    const auto r = steadyWith (synthwave(), kSteadyPad, {}, false);
-    measured ("Synthwave pad worst", rowOf (r, "pad").worstDb);
-    measured ("Synthwave pad S", rowOf (r, "pad").side.residualDb);
-    // KNOWN_GAP: target <= -60 dB per docs/13 S05. The audit read -33.0 dB on
-    // its own pad, whose phases are not recorded: with eight other phase seeds
-    // the same pad reads -32.2 to -40.5 dB here (docs/13 S10 Status).
-    CHECK_NEAR (rowOf (r, "pad").worstDb, -34.56, 0.5);
+    const auto whole = steadyWith (synthwave(), kSteadyPad, {}, false);
+    const auto noClarity = steadyWith (synthwave(), kSteadyPad, { param::ClarityOn }, false);
+    measured ("Synthwave pad worst", rowOf (whole, "pad").worstDb);
+    measured ("Synthwave pad S", rowOf (whole, "pad").side.residualDb);
+    measured ("Synthwave pad worst, Clarity held off", rowOf (noClarity, "pad").worstDb);
+    // KNOWN_GAP: target <= -60 dB per docs/13 S05 (-34.56 dB before it, and
+    // -32.2 to -40.5 dB with other phase seeds; docs/13 S10 Status).
+    CHECK_NEAR (rowOf (whole, "pad").worstDb, -45.86, 0.5);
+    CHECK_LE (rowOf (noClarity, "pad").worstDb, -60.0);
 }
 
 TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: a 50 + 63 Hz bass interval at -12 dBFS reads -37.1 dB (target -50 dB)")

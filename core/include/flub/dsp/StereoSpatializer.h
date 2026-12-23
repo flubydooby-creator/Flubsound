@@ -15,11 +15,13 @@
 //               complementary (S_low + S_high = S, a 2nd-order Q 0.707 shelf
 //               transition with LR4-like magnitude): an LR4 pair would sum to
 //               an all-pass that turns S by 180 degrees against M at the cut.
-//               Width polarity guard (docs/11 E12): the added side signal
-//               S_high * (width - 1) is applied only in the share that keeps
-//               S' below M (band envelopes above the low cut), so widening
-//               never writes an anti-phase copy into the far ear: a
-//               hard-panned source stays hard-panned at any width.
+//               Width polarity guard (docs/11 E12, docs/13 S05; WidthGuard.h):
+//               the added side signal S_high * (width - 1) is applied, in
+//               each of four bands, only in the share that keeps S' below M
+//               and that is not hard-panned to one side, so widening writes
+//               no audible anti-phase copy into the far ear: a hard-panned
+//               source stays hard-panned at any width, alone (exactly) and
+//               under a louder centre (its copy at least 20 dB down).
 //   positionalFocus (gaming): +0..3 dB bell on S at 3 kHz (Q 0.5, ~1-6 kHz).
 //               Interaural level differences in this region are the main
 //               lateral localisation cue for broadband transients
@@ -60,6 +62,7 @@
 
 #include "Processor.h"
 #include "Svf.h"
+#include "WidthGuard.h"
 #include "flub/common/SmoothedValue.h"
 
 #include <algorithm>
@@ -119,7 +122,7 @@ private:
     // guarantee) it would rotate S by -180 degrees against M at the low cut,
     // mirroring the image there, and width 1 could never be transparent.
     // See StereoSpatializer.cpp for the full signal flow.
-    static constexpr int kControlInterval = 32;
+    static constexpr int kControlInterval = WidthGuard::kInterval; // 32 samples
 
     /** Power-of-two circular buffer; all lines share one write position. */
     struct DelayBuffer
@@ -137,8 +140,6 @@ private:
     void sanitiseState() noexcept;
     void controlTick() noexcept;
     void updateWidthTarget() noexcept;
-    void designShelf (float width, float g0) noexcept;
-    void designWidthDetect (float g0) noexcept;
     void designFocus (float gainDb) noexcept;
     void designCrossfeed (float ratio) noexcept;
     float prewarp (float hz) const noexcept;
@@ -153,19 +154,15 @@ private:
     double sr = 48000.0;
 
     // Width: complementary high shelf on S, re-derived only while width or
-    // low cut glide (per sample, so there are no control-rate steps).
+    // low cut glide (per sample, so there are no control-rate steps); above
+    // 1 the guard returns the side signal the shelf adds, in the share each
+    // band can take (it runs only then).
     OnePoleSmoother widthSmoother;     // effective width (user width x mono safety)
     OnePoleSmoother lowCutLogHz;       // ln (widthLowCutHz)
     float lowCutG0 = 0.0f;             // tan (pi fc / fs) of the current low cut
-    float shelfWidth = 1.0f, shelfG0 = 0.0f; // design the shelf coefficients hold
-    SvfCoeffs shelfCoeffs;
-    SvfState shelfState;
-    // Width polarity guard: envelopes of HP (M), HP (S) at the low cut and of
-    // the side signal the shelf adds; share of that signal that may be applied.
-    SvfCoeffs widthDetectCoeffs;
-    SvfState widthMidState, widthSideState;
-    float envWidthMid = 0.0f, envWidthSide = 0.0f, envWidthAdd = 0.0f, widthGuard = 1.0f;
-    bool widthGuardLive = false; // detectors run only while the width is above 1
+    float shelfWidth = 1.0f, shelfG0 = 0.0f; // design the guard's shelf holds
+    WidthGuard widthGuard;
+    bool widthGuardLive = false;
 
     // Positional focus: 3 kHz bell on S.
     OnePoleSmoother focusDb;

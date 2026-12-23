@@ -107,6 +107,7 @@ Flubsound/
 │   │   │   ├── ClarityEnhancer.h           module: transients, de-mud, dynamic presence, air exciter
 │   │   │   ├── Saturator.h                 module: oversampled tape / tube / digital saturation, unity small-signal gain
 │   │   │   ├── StereoSpatializer.h         module: side-only width / focus / space (mono sum preserved exactly), L/R headphone crossfeed
+│   │   │   ├── WidthGuard.h                the spatializer's width polarity guard: four bands, control-rate decisions, steady on steady sound (docs/11 E12, docs/13 S05)
 │   │   │   ├── HeadphoneVirtualizer.h      module: 5.1 / 7.1 → binaural (parametric renderer or HRIR convolution)
 │   │   │   ├── Compressor.h                module: look-ahead, channel-linked, downward + upward compressor (Gaming: upward floor follows the background, docs/11 E19)
 │   │   │   ├── BackgroundTracker.h         slow background estimate of a level (rises ≤ 5 dB/s, falls 400 ms, floored): the Compressor's relative floor, SceneEvents
@@ -198,6 +199,7 @@ Flubsound/
 │       │   ├── ToneTilt.cpp
 │       │   ├── TransientShaper.cpp
 │       │   ├── WeightedResidual.cpp
+│       │   ├── WidthGuard.cpp
 │       │   ├── TruePeakLimiter.cpp
 │       │   └── VoiceActivity.cpp
 │       ├── engine/
@@ -313,6 +315,7 @@ Flubsound/
 │   ├── test_clarity.cpp                    ClarityEnhancer
 │   ├── test_saturator.cpp                  Saturator
 │   ├── test_spatializer.cpp                StereoSpatializer
+│   ├── test_width_guard.cpp                docs/13 S05: the width guard - far-ear copy per octave, two tones, pads at any phases, onsets, width jumps, block sizes
 │   ├── test_virtualizer.cpp                HeadphoneVirtualizer
 │   ├── test_virtualizer_fold.cpp           Bs775Fold (LFE fold, passthrough) and ActiveChannelDetector: the 7.1 fold of docs/11 E01 / E27
 │   ├── test_virtualiser_idle.cpp           docs/13 S09: the detector's stereo-only count; stereo in an 8-channel strip equals the 2-channel strip, a 7.1 bed stays surround
@@ -352,7 +355,7 @@ Flubsound/
 │   ├── test_wav.cpp                        WAV reader/writer, including hostile input and UTF-8 (non-ASCII) paths
 │   ├── test_offline_render.cpp             flubsound-cli: OfflineRenderer vs ProcessingChain, --target-lufs, process export formats and report, batch
 │   ├── test_known_gaps.cpp                 docs/11 E59 slice: "KnownGap:" sound-quality metrics pinned at today's values (pumping, THD+N, 7.1 LFE, footstep bursts, Night Mode ambush, kick onset, 30 Hz audible band, focus ILD, 3.2 kHz lift at hands-free rates); the E19 cue enhancer's gunfire check; metric meta-validation; render.stats vs a hand computation
-│   ├── test_steady_quality.cpp             docs/13 S10: the settled rows' exact DFT, their meta-validation (THD / N, side, IMD, wobble, settling), the audit's numbers reproduced, the S05 / S06 / S11 / S10 KNOWN_GAP rows and the per-stage attribution
+│   ├── test_steady_quality.cpp             docs/13 S10: the settled rows' exact DFT, their meta-validation (THD / N, side, IMD, wobble, settling), the audit's numbers reproduced, S05's met rows, the S05 / S06 / S11 / S10 KNOWN_GAP rows and the per-stage attribution
 │   ├── test_scenes.cpp                     docs/11 E60 stage 1: seeded burst / quiet → combat / ambush programme at −14 / −24 / −40 LUFS through every gaming and night preset, nine scene metrics pinned (ratchet), metric validation, E19's Done-when; dialogue over effects, speech → music → silence and a track change; the SceneEvents detector
 │   ├── test_spatial_metrics.cpp            docs/11 E60 stage 2: IACC / ITD / DRR / band levels on synthetic responses, parametricHrir against the virtualiser, today's renderer's weak values (pinned), a synthetic pinna notch in the diffuse field, impulse splitting
 │   ├── test_focus_ild.cpp                  docs/11 E24: the HRTF-rendered ILD method (known ILDs read back, the model's own ILD) and the focus off / 50 / 100 % at 15° steps
@@ -1110,6 +1113,7 @@ cmake -S . -B build-asan -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DFLUB_SANITIZE=O
   - `test_protection_gaps.cpp`: the SafetyGovernor's clip-energy branch (as a unit and through the chain), ComparisonMatcher as a unit, click-free A/B bank switches and bypass toggles, the Music Width and Clarity macros, the master limiter at the headset ceiling caps and the air exciter's cut-off below 42 kHz;
   - `test_distortion.cpp`: the measured THD+N (the per-block least-squares estimator against a Goertzel harmonic analysis, the saturator's and the clipper's in-stage readings and their independence of the host block size, the DistortionMonitor, and the SafetyGovernor acting on it as a unit and through the chain, including the clip-energy floor under the clipper's share), and the readings of the bass harmonics generator and the air exciter (a two-reference estimator against a harmonic analysis, -160 dB on linear settings, block-size independence, kept apart in the DistortionMonitor and out of the governor input);
   - `test_offline_render.cpp`: the CLI's render-and-write path (`OfflineRenderer` against the chain run directly, the `--target-lufs` loop, float32 / PCM24 / PCM16 export and its report) and `batch` (folder walk, parallel jobs, per-file results, a corrupt file), in folders it creates below the system temp path and removes;
+  - `test_width_guard.cpp`: docs/13 S05, the spatializer's width guard alone: the far-ear copy of a hard-panned source under a centred one per octave (Signature's and Synthwave's width, 44.1 / 48 / 96 kHz), two panned tones, wide pads over several phase seeds, a pad under a centred chord, every band open = the linear shelf, hard-panned onsets, ambience after an explosion, width jumps, block sizes and the guard as a unit;
   - `test_steady_quality.cpp`: the settled ("studio") rows of `flubsound-cli quality` (docs/13 S10): the exact DFT, each reading against injected artefacts, the audit's numbers, the docs/13 S05 / S06 / S11 targets as `KNOWN_GAP` cases, the per-stage readings' attribution and the protection loop at Signature (6 s of pink and a kick and bass line at Normal, the dynamics budget's `KNOWN_GAP`);
   - `test_known_gaps.cpp`: the docs/11 E59 sound-quality metrics (`KnownGap:` cases pinned at today's values, `KnownGap closed:` cases for fixed defects), a meta-validation of every metric against injected artefacts, and the CLI's `render.stats` against a hand computation;
   - `test_scenes.cpp`: the docs/11 E60 stage 1 game scenes (burst, quiet → combat, ambush) at −14 / −24 / −40 LUFS through every gaming and night preset, nine scene metrics pinned as a ratchet, and the metrics' own validation; the stage 1 remainder (dialogue over effects, speech → music → silence, a quiet → loud track change) through the presets each is for; the `SceneEvents` detector on those programmes;

@@ -2444,9 +2444,14 @@ TEST_CASE ("KnownGap closed: hot master - the automatic preamp (auto.preamp, all
     // lift Punch gives reaches the limiter and clipper) 43.47 / 6.93 % /
     // -36.47 / -50.17 dB -> the values below. The Done-when row (preamp on +
     // hot programme <= 2 %) still holds: 1.07 / 0.00 %.
+    // Re-based by docs/13 S05 (the width guard no longer modulates the side
+    // of this uncorrelated programme with its peaks, so less of it reaches
+    // the limiter and clipper): Signature 19.47 / 8.00 % / -33.93 / -40.44 dB
+    // and Punchy Pop 44.80 / 8.27 % / -29.18 / -42.29 dB -> the values below;
+    // the Done-when row still reads 1.07 / 0.00 %.
     const Row rows[] = {
-        { "music-flubsound-signature.json", 19.47, 8.00, -33.93, -40.44 },
-        { "music-punchy-pop.json", 44.80, 8.27, -29.18, -42.29 },
+        { "music-flubsound-signature.json", 19.20, 8.00, -34.30, -40.96 },
+        { "music-punchy-pop.json", 43.47, 8.27, -29.50, -42.99 },
     };
     for (const auto& row : rows)
     {
