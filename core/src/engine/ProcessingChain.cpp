@@ -1250,6 +1250,11 @@ void ProcessingChain::applyParameters() noexcept
     // full-band shaper (bit-exact), anything else runs the 3-band path.
     cp.attackLowDb = e[ClarityAttackLowDb];
     cp.attackHighDb = e[ClarityAttackHighDb];
+    // Sustained synths get no onset lift (docs/13 S06). Gaming keeps every
+    // rise: its cues (Footsteps, Detail, Impact) are tuned on the plain
+    // indicator, and the gate moved the Startle Guard's onset jump by up to
+    // 0.6 dB.
+    cp.onsetGate = mode != ModeValue::Gaming;
     // The air exciter is alias-free only because its <= 3rd-order products of
     // <= 7 kHz content stay below 21 kHz. Headsets running at low rates (USB
     // 32 kHz modes, Bluetooth hands-free at 16 / 8 kHz) would fold them back,

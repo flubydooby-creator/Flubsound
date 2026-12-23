@@ -60,6 +60,43 @@
 //
 // computeOnset() (BassEngine's Impact punch, docs/11 E20) runs the hold and
 // the attack pair only and returns wA.
+//
+// Onset gate (docs/13 S06; ClarityEnhancer's shapers): wA alone reads every
+// beat of a sustained low interval, dense chord, reese or supersaw as an
+// onset (the held level dips and re-rises by 2-5 dB, 5 to 20 times a second:
+// Punch 100 on 50 + 63 Hz moved the gain by several dB per beat, a -23.0 dB
+// residual). Raising the onset floor would take the same dB off every real
+// hit, so the attack gain is gated instead: attackDb' * wA * max (gate,
+// other gate), where wA is unchanged and
+//
+//   B    = background: attack = the pair's slow attack, release 150 ms
+//   G    = the pair A_fast / A_slow once more on a 14 ms hold, release 2 ms
+//   e    = max (ramp (A_fast / B), ramp (G_fast / G_slow), ramp (A_fast / A_slow),
+//               weak gap of the full band * ramp' (A_fast / A_slow))
+//   gate = e while e rises; held for 4 slow attacks after the last e that
+//          reached it; then falls towards e with the slow attack's time
+//
+// B: a sustained sound's beats return to the level they fell from, so they
+// never stand out of it (steady sines, saws, chords, supersaws: 2.2 dB at
+// most in the full band, 1.6 dB in the low band); a kick, snare, hat or
+// note after a rest does. G: notes repeated at one level (16ths at 128 BPM,
+// 117 ms apart) do not stand out of B either, but each starts from a gap:
+// with the short hold and release a 25 ms gap reads as a rise of 9 to 17 dB,
+// the narrow dips of beats as 7 dB (pairs) to 9 dB (the deepest of many
+// chords of pure sines). The rise ramp (mid band only) catches bass notes
+// that follow each other almost without a gap. The last term catches hits
+// that ring into the next (a snare roll: 32nds over a 40 ms tail stand 1 dB
+// out of B and start from a gap of 7 dB): the full band's gap ramp from 4.6
+// dB on (getWeakGap()) times a smaller rise in the mid or the high band.
+// Sustained sounds have one or the other: the beats of sines and chords dip
+// 5 - 6 dB but rise 3 dB at most in the mid band and 1.3 dB in the high
+// one; the waveform peaks of bright low saws rise 3 - 14 dB there but leave
+// gaps of 4.4 dB at most.
+// setOnsetGateEnabled() crossfades the gate with 1 over 20 ms.
+//
+// Sustain floor (timing.sustainFloorDb, Tighten): wS = clamp ((20 log10
+// (S_slow / S_fast) - floor) / (6 dB - floor), 0, 1): exactly 0 on a steady
+// sound and on the dips of a beating one, as before from 6 dB on.
 #include "flub/dsp/TransientShaper.h"
 
 #include "flub/common/Math.h"
@@ -96,6 +133,13 @@ constexpr double kHoldMs = 25.0;
 // leaves steady noise alone (+12 dB attack: +0.23 / +0.53 -> 0.00 dB) and
 // hits 75 ms apart at 10.6 / 10.1 dB (10.7 / 10.3 without it).
 constexpr float kBandOnsetFloorDb = 1.5f;
+
+// The onset gate (docs/13 S06; see the header comment).
+constexpr float kGateBackgroundReleaseMs = 150.0f;
+constexpr double kGateGapHoldMs = 14.0; // half a period of 36 Hz: a bass note's own cycles are no gaps
+constexpr float kGateGapReleaseMs = 2.0f;
+constexpr float kGateHoldSlowAttacks = 4.0f;
+constexpr float kGateClosed = 1.0e-4f;  // a fading gate lands on 0 here
 
 // Added to the detector input (-100 dBFS). Adding a constant to a branching
 // one-pole follower adds the same constant to its output, so this equals a
@@ -160,6 +204,16 @@ TransientShaper::Timing TransientShaper::Timing::highBand() noexcept
     return t;
 }
 
+void TransientShaper::RatioRamp::set (float fromDb, float toDb) noexcept
+{
+    *this = {};
+    if (toDb > fromDb)
+    {
+        from = std::pow (10.0f, fromDb / 20.0f);
+        slope = 1.0f / (std::pow (10.0f, toDb / 20.0f) - from);
+    }
+}
+
 void TransientShaper::prepare (double sampleRate) noexcept
 {
     sr = sampleRate > 0.0 ? sampleRate : 48000.0;
@@ -174,6 +228,18 @@ void TransientShaper::prepare (double sampleRate) noexcept
     const float floorDb = std::clamp (timing.onsetFloorDb, 0.0f, kIndicatorRangeDb - 1.0f);
     onsetFloorRatio = std::pow (10.0f, floorDb / 20.0f);
     onsetFloorScale = 20.0f / (2.30258509f * (kIndicatorRangeDb - floorDb));
+    const float sustainFloor = std::clamp (timing.sustainFloorDb, 0.0f, kIndicatorRangeDb - 1.0f);
+    sustainFloorRatio = std::pow (10.0f, sustainFloor / 20.0f);
+    sustainFloorScale = 20.0f / (2.30258509f * (kIndicatorRangeDb - sustainFloor));
+    hasGate = timing.gate.noveltyToDb > 0.0f;
+    novelty.set (timing.gate.noveltyFromDb, timing.gate.noveltyToDb);
+    gap.set (timing.gate.gapFromDb, timing.gate.gapToDb);
+    weakGapRamp.set (timing.gate.weakGapFromDb, timing.gate.weakGapToDb);
+    rise.set (timing.gate.riseFromDb, timing.gate.riseToDb);
+    hit.set (timing.gate.hitFromDb, timing.gate.hitToDb);
+    readsGaps = timing.gate.gapToDb > 0.0f || timing.gate.weakGapToDb > 0.0f;
+    gapHold.prepare (sr, kGateGapHoldMs);
+    gapRelease = onePoleCoeff (kGateGapReleaseMs, sr);
     updateTimes();
     reset();
 }
@@ -188,6 +254,9 @@ void TransientShaper::updateTimes() noexcept
     progSlowAttack = onePoleCoeff (slowAttack, sr);
     progSlowRelease = onePoleCoeff (release, sr);
     progFastRelease = programRelease ? onePoleCoeff (timing.fastReleaseMs / speed, sr) : progSlowRelease;
+    backgroundRelease = onePoleCoeff (kGateBackgroundReleaseMs / speed, sr);
+    gateHold = msToSamples (kGateHoldSlowAttacks * slowAttack, sr);
+    gateFade = progSlowAttack;
 }
 
 void TransientShaper::setSpeed (float newSpeed) noexcept FLUB_NONBLOCKING
@@ -215,6 +284,11 @@ void TransientShaper::reset() noexcept FLUB_NONBLOCKING
     attackFast.reset (kDetectorFloor);
     attackSlow.reset (kDetectorFloor);
     progFast = progSlow = kDetectorFloor;
+    gapHold.reset();
+    gapFast = gapSlow = background = kDetectorFloor;
+    gate = weakGap = 0.0f;
+    gateHoldLeft = 0;
+    gateAmount.reset (sr, kParamSmoothMs, gateEnabled ? 1.0f : 0.0f);
     sustainSlow.reset (kDetectorFloor);
     sustainFast.reset (kDetectorFloor);
     attackAmount.reset (sr, kParamSmoothMs, attackDb);
@@ -236,6 +310,12 @@ void TransientShaper::setSustainDb (float db) noexcept FLUB_NONBLOCKING
         return;
     sustainDb = std::clamp (db, -kMaxDb, kMaxDb);
     sustainAmount.setTarget (sustainDb);
+}
+
+void TransientShaper::setOnsetGateEnabled (bool enabled) noexcept FLUB_NONBLOCKING
+{
+    gateEnabled = enabled;
+    gateAmount.setTarget (enabled ? 1.0f : 0.0f);
 }
 
 void TransientShaper::updateAttackPair (float d, float& aFast, float& aSlow) noexcept
@@ -284,7 +364,49 @@ float TransientShaper::attackWeight (float ratio) const noexcept
     return std::log (ratio / onsetFloorRatio) * onsetFloorScale;
 }
 
-float TransientShaper::computeGain (float linkedAbs) noexcept
+float TransientShaper::sustainWeight (float ratio) const noexcept
+{
+    if (sustainFloorRatio == 1.0f)
+        return indicatorWeight (ratio);
+    // clamp ((20 log10 (ratio) - floor) / (6 dB - floor), 0, 1).
+    if (ratio <= sustainFloorRatio)
+        return 0.0f;
+    if (ratio >= kFullScaleRatio)
+        return 1.0f;
+    return std::log (ratio / sustainFloorRatio) * sustainFloorScale;
+}
+
+void TransientShaper::updateOnsetGate (float x, float d, float aFast, float aSlow, float otherWeakGap) noexcept
+{
+    background = d + (d > background ? progSlowAttack : backgroundRelease) * (background - d);
+    float evidence = std::max ({ novelty.at (aFast, background), rise.at (aFast, aSlow), otherWeakGap * hit.at (aFast, aSlow) });
+    if (readsGaps)
+    {
+        const float g = gapHold.process (x) + kDetectorFloor;
+        gapFast = g + (g > gapFast ? progFastAttack : gapRelease) * (gapFast - g);
+        gapSlow = g + (g > gapSlow ? progSlowAttack : gapRelease) * (gapSlow - g);
+        evidence = std::max (evidence, gap.at (gapFast, gapSlow));
+        weakGap = weakGapRamp.at (gapFast, gapSlow);
+    }
+
+    if (evidence > 0.0f && evidence >= gate)
+    {
+        gate = evidence;
+        gateHoldLeft = gateHold;
+    }
+    else if (gateHoldLeft > 0)
+    {
+        --gateHoldLeft;
+    }
+    else
+    {
+        gate = evidence + gateFade * (gate - evidence);
+        if (gate < kGateClosed)
+            gate = 0.0f;
+    }
+}
+
+float TransientShaper::computeGain (float linkedAbs, float otherGate, float otherWeakGap, float sustainScale) noexcept
 {
     // NaN reads as silence, +inf / huge values saturate: the envelopes can
     // never be poisoned by a bad input sample.
@@ -295,6 +417,9 @@ float TransientShaper::computeGain (float linkedAbs) noexcept
     const float d = hold.process (x) + kDetectorFloor;
     float aFast, aSlow;
     updateAttackPair (d, aFast, aSlow);
+    const float gated = hasGate ? gateAmount.next() : 0.0f;
+    if (gated > 0.0f)
+        updateOnsetGate (x, d, aFast, aSlow, otherWeakGap);
     const float sSlow = sustainSlow.process (d);
     const float sFast = sustainFast.process (d);
 
@@ -303,9 +428,17 @@ float TransientShaper::computeGain (float linkedAbs) noexcept
 
     float targetDb = 0.0f;
     if (atk != 0.0f)
-        targetDb += atk * attackWeight (aFast / aSlow);
+    {
+        float open = 1.0f;
+        if (gated > 0.0f)
+        {
+            open = std::max (gate, otherGate);
+            open += (1.0f - gated) * (1.0f - open);
+        }
+        targetDb += atk * attackWeight (aFast / aSlow) * open;
+    }
     if (sus != 0.0f)
-        targetDb += sus * indicatorWeight (sSlow / sFast) * (sustainGated ? 1.0f - indicatorWeight (d / aSlow) : 1.0f);
+        targetDb += sus * sustainScale * sustainWeight (sSlow / sFast) * (sustainGated ? 1.0f - indicatorWeight (d / aSlow) : 1.0f);
 
     // ~1 ms smoothing of the gain in dB (symmetric, so the envelope shape is
     // not skewed), landing exactly on the target so neutral returns 1.0f.

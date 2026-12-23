@@ -34,6 +34,14 @@
 //      crossfade are gains on x, so it has no dip. The split glides in log
 //      frequency over 25 ms, per sample (the detectors' and the one-pole
 //      bands' corners), the mid hold resized without clearing.
+//      Onset gate (docs/13 S06, params.onsetGate; TransientShaper.cpp):
+//      every shaper multiplies its attack gain by a gate that opens on a
+//      clear onset, wA itself unchanged. The full-band shaper's gate, which
+//      also sees the gaps between repeated notes, opens every band's; the
+//      mid band's opens the low one as well (a gated bass note and a 13 Hz
+//      beat look alike below 120 Hz, but only the note has harmonics that
+//      start with it). A weak full-band gap opens the mid and the high band
+//      where they rise at the same moment (a drum roll's ringing hits).
 //      Look-ahead L (setLookaheadMs, docs/11 E04 step 5): every detector
 //      reads x[n], the gains apply to x[n - L] (in both paths), so an
 //      onset's lift is in place when it arrives; the module's latency is L
@@ -182,6 +190,7 @@ ClarityParams sanitise (const ClarityParams& in, const ClarityParams& prev) noex
     p.attackHighDb = clampOr (in.attackHighDb, -12.0f, 12.0f, prev.attackHighDb);
     p.lowSplitHz = clampOr (in.lowSplitHz, 60.0f, 200.0f, prev.lowSplitHz);
     p.transientSpeed = clampOr (in.transientSpeed, 0.5f, 2.0f, prev.transientSpeed);
+    p.onsetGate = in.onsetGate;
     return p;
 }
 
@@ -269,14 +278,22 @@ void ClarityEnhancer::prepare (const ProcessSpec& newSpec)
     const double sr = spec.sampleRate;
 
     msCoeff = onePoleCoeff (kDetectorMs, sr);
+    using Timing = TransientShaper::Timing;
+    using OnsetGate = TransientShaper::OnsetGate;
+    auto gated = [] (Timing t, const OnsetGate& g) { t.gate = g; return t; };
+    shaper.setTiming (gated ({}, OnsetGate::fullBand()));
+    shaper.setOnsetGateEnabled (params.onsetGate);
     shaper.prepare (sr);
     bands.splitHz = params.lowSplitHz;
     bands.splitter.prepare (sr, bands.splitHz, kBandHighHz);
-    bands.shapers[0].setTiming (TransientShaper::Timing::lowBand());
-    bands.shapers[1].setTiming (TransientShaper::Timing::midBand (bands.splitHz));
-    bands.shapers[2].setTiming (TransientShaper::Timing::highBand());
+    bands.shapers[0].setTiming (gated (Timing::lowBand(), OnsetGate::lowBand()));
+    bands.shapers[1].setTiming (gated (Timing::midBand (bands.splitHz), OnsetGate::midBand()));
+    bands.shapers[2].setTiming (gated (Timing::highBand(), OnsetGate::highBand()));
     for (auto& ts : bands.shapers)
+    {
+        ts.setOnsetGateEnabled (params.onsetGate);
         ts.prepare (sr);
+    }
     bands.highG = onePoleTptG (kBandHighHz, sr);
     lookahead = static_cast<int> (std::lround (lookaheadMs * 0.001 * sr));
     lookaheadBuf.assign (static_cast<size_t> (lookahead * spec.numChannels), 0.0f);
@@ -366,6 +383,7 @@ void ClarityEnhancer::setParams (const ClarityParams& newParams) noexcept FLUB_N
 
     shaper.setAttackDb (p.attackDb);
     shaper.setSustainDb (p.sustainDb);
+    shaper.setOnsetGateEnabled (p.onsetGate);
     setBandTargets();
     if (wantsBands())
     {
@@ -413,6 +431,7 @@ void ClarityEnhancer::setBandTargets() noexcept
     {
         ts.setSustainDb (p.sustainDb);
         ts.setSpeed (p.transientSpeed);
+        ts.setOnsetGateEnabled (p.onsetGate);
     }
     bands.logSplitHz.setTarget (std::log (p.lowSplitHz));
 }
@@ -815,9 +834,12 @@ void ClarityEnhancer::processBands (const AudioBlock& block, int numCh, int pos,
 
         // Every shaper runs every sample, so whichever path takes over is current.
         const float full = shaper.computeGain (linked);
-        const float gLow = bands.shapers[0].computeGain (peak[0]);
-        const float gMid = bands.shapers[1].computeGain (peak[1]);
-        const float gHigh = bands.shapers[2].computeGain (peak[2]);
+        // An onset the full-band shaper's gate sees opens every band's gate,
+        // and the mid band's opens the low one (docs/13 S06).
+        const float gate = shaper.getOnsetGate(), weakGap = shaper.getWeakGap();
+        const float gHigh = bands.shapers[2].computeGain (peak[2], gate, weakGap);
+        const float gMid = bands.shapers[1].computeGain (peak[1], gate, weakGap);
+        const float gLow = bands.shapers[0].computeGain (peak[0], std::max (gate, bands.shapers[1].getOnsetGate()));
 
         float m = 0.0f;
         if (bands.warmCountdown > 0)

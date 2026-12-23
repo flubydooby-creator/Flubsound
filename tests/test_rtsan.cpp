@@ -163,6 +163,11 @@ static_assert (std::is_same_v<decltype (&ParametricEq::setOutputGainDb), void (P
 static_assert (std::is_same_v<decltype (&TransientShaper::setAttackDb), void (TransientShaper::*) (float) noexcept FLUB_NONBLOCKING>);
 static_assert (std::is_same_v<decltype (&TransientShaper::setSustainDb), void (TransientShaper::*) (float) noexcept FLUB_NONBLOCKING>);
 static_assert (std::is_same_v<decltype (&TransientShaper::setSustainGatedByAttack), void (TransientShaper::*) (bool) noexcept FLUB_NONBLOCKING>);
+// The onset gate (docs/13 S06), switched by ClarityEnhancer::setParams; the
+// per-sample reads feed the other bands' shapers.
+static_assert (std::is_same_v<decltype (&TransientShaper::setOnsetGateEnabled), void (TransientShaper::*) (bool) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&TransientShaper::getOnsetGate), float (TransientShaper::*)() const noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&TransientShaper::getWeakGap), float (TransientShaper::*)() const noexcept FLUB_NONBLOCKING>);
 // The automatic preamp's static-boost prediction (docs/11 E11), run by
 // ProcessingChain::applyParameters when its inputs change.
 // Two overloads since docs/11 E11 p3b5 (the programme-level context): each

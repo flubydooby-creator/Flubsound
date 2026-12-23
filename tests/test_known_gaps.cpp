@@ -1290,7 +1290,9 @@ TEST_CASE ("KnownGap closed: kick onset - Punch 100 lifts the kick's first 10 ms
     // sum, an all-pass whose ~3 ms of group delay under 100 Hz took 1.5 dB
     // off the first 10 ms at any Tighten > 0 (now x + (g - 1) LP1 (x):
     // exactly x at unity gain). The tail is still cut (60-150 / 150-300 ms
-    // -1.79 / -4.98 -> -1.65 / -5.11 dB re Tighten 0, CLI).
+    // -1.79 / -4.98 -> -1.65 / -5.11 dB re Tighten 0, CLI). docs/13 S06 (the
+    // cut starts once the bass has fallen 4 dB and stays in a steeper low
+    // band): the lift -0.55 -> -0.38 dB, -0.20 -> -0.02 dB re Tighten 0.
     CHECK_NEAR (t0, -0.55, 0.3);
     CHECK_GE (t0 - n0, -0.5);
     CHECK_NEAR (t1 - n1, 0.0, 0.3);
@@ -1541,8 +1543,11 @@ TEST_CASE ("KnownGap: bass-line pumping - a 32 Hz line under 55 Hz kicks through
     // shaper, the glue and the maximizer at Boost 45 %). Re-based by docs/11
     // E04 step 4 (Bass Head's Punch 0.25 runs the shaper's 3-band path,
     // whose low band lifts the kicks' onsets, not the line): with the split
-    // 2.95 -> 2.26 dB, as shipped 5.07 -> 5.02 dB.
-    CHECK_NEAR (asShipped, 5.02, 0.3);
+    // 2.95 -> 2.26 dB, as shipped 5.07 -> 5.02 dB. Re-based by docs/13 S06,
+    // 5.02 -> 5.33 dB as shipped: without Tighten it reads 5.56 dB before and
+    // after; Bass Head's Tighten 0.1 used to cut the line between the kicks,
+    // which hid 0.5 dB of the protection's pumping, and now hides 0.2 dB.
+    CHECK_NEAR (asShipped, 5.33, 0.3);
     CHECK_NEAR (withSplit, 2.26, 0.3);
     CHECK_LE (withSplit, asShipped - 1.0);
 }
@@ -2168,7 +2173,10 @@ TEST_CASE ("KnownGap closed: a single 1e30 sample disturbs the output for under 
     // one-pole shelf whose state restarts with it. Re-based by docs/11 E04
     // step 4, 510.1 -> 457.5 ms: Signature's Punch 0.2 runs the Clarity
     // shaper's 3-band path, whose shapers restart with the path too.
-    CHECK_NEAR (burst.spanMs, 457.5, 20.0);
+    // Re-based by docs/13 S06, 457.5 -> 247.7 ms: on this steady pink noise
+    // Tighten no longer cuts and Punch lifts far less, so less of the output
+    // depends on the envelopes that restart.
+    CHECK_NEAR (burst.spanMs, 247.7, 20.0);
     CHECK_LE (burst.worstChangeDb, 0.3);
 }
 
@@ -2449,9 +2457,15 @@ TEST_CASE ("KnownGap closed: hot master - the automatic preamp (auto.preamp, all
     // the limiter and clipper): Signature 19.47 / 8.00 % / -33.93 / -40.44 dB
     // and Punchy Pop 44.80 / 8.27 % / -29.18 / -42.29 dB -> the values below;
     // the Done-when row still reads 1.07 / 0.00 %.
+    // Re-based by docs/13 S06 (Tighten, 0.1 / 0.2, no longer thins the
+    // sustained bass under the kicks, so 0.1 dB more level reaches the
+    // limiter, and Punch no longer lifts the chords' beats into the clipper):
+    // Signature 19.47 / 8.00 % / -33.93 / -40.44 dB, Punchy Pop 44.80 /
+    // 8.27 % / -29.18 / -42.29 dB -> the values below; preamp on + hot
+    // programme still <= 2 %: 0.80 / 0.00 %.
     const Row rows[] = {
-        { "music-flubsound-signature.json", 19.20, 8.00, -34.30, -40.96 },
-        { "music-punchy-pop.json", 43.47, 8.27, -29.50, -42.99 },
+        { "music-flubsound-signature.json", 20.00, 8.00, -35.10, -41.91 },
+        { "music-punchy-pop.json", 53.07, 8.27, -30.75, -45.14 },
     };
     for (const auto& row : rows)
     {

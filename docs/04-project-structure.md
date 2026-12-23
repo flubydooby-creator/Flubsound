@@ -312,6 +312,7 @@ Flubsound/
 │   ├── test_dynamic_eq.cpp                 DynamicEq
 │   ├── test_bass_engine.cpp                BassEngine
 │   ├── test_transient_shaper.cpp           TransientShaper
+│   ├── test_sustained_synths.cpp           docs/13 S06: Punch, Boost and Tighten leave intervals, chords, reeses and supersaws alone; the hits (kicks, rolling bass, hats, rolls, a kick over a pad) keep their lift
 │   ├── test_clarity.cpp                    ClarityEnhancer
 │   ├── test_saturator.cpp                  Saturator
 │   ├── test_spatializer.cpp                StereoSpatializer
