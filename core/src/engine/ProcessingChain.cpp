@@ -199,8 +199,11 @@ constexpr double kCompressorCrestDb = 10.1, kCompressorHoldSlope = 0.6, kCompres
 // log-interpolated in between.
 constexpr double kDynEqShortHoldCrestDb = 8.75, kDynEqShortHoldSpreadDb = 2.0;
 constexpr double kDynEqLongHoldCrestDb = 7.0, kDynEqLongHoldSpreadDb = 2.0;
-// The bass engine's protection detector (25 ms hold, 10 / 150 ms follower).
+// The bass engine's protection detector (25 ms hold, 10 / 150 ms follower)
+// and the level its sustain hold makes of it (docs/13 S11): on pink the held
+// level sits 0.8 dB higher (8.05 -> 8.88 dB over the LF RMS, 120 s).
 constexpr double kBassProtectCrestDb = 8.25, kBassProtectSpreadDb = 1.0;
+constexpr double kBassProtectHeldCrestDb = 9.0;
 // Gaming Impact's burst (BassEngine.cpp stage 3a, docs/11 E20): its bell,
 // its lift at punch 1, the LF level its headroom reads (LP2 150 Hz) and the
 // harmonics amount a burst adds (a mix of 0.5 on the generator's 2 x amount).
@@ -1827,7 +1830,7 @@ void ProcessingChain::buildStaticBoostModel (const float* e, double sampleRate, 
             // 6 dB soft knee), averaged over the held peak's spread.
             const double hz = std::clamp (static_cast<double> (e[BassBoostFreq]), 30.0, 200.0);
             const double boost = std::min (static_cast<double> (e[BassBoostDb]), kBassMaxBoostDb);
-            const double level = ctx.programmeDb + ctx.preampDb + kBassProtectCrestDb
+            const double level = ctx.programmeDb + ctx.preampDb + kBassProtectHeldCrestDb
                                  + pinkPowerDb (m, { SvfCoeffs::make (FilterType::LowPass, std::max (150.0, 1.5 * hz), kButterworthQ2, 0.0, sr) });
             const double withdraw = protectionWithdrawDb (level + boost - e[BassProtectDb], boost);
             if (boost - withdraw > 0.0)

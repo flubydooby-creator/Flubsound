@@ -390,16 +390,16 @@ TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: dense chords read -32.2 / -30.3
     CHECK_NEAR (rowOf (r, "chords", -18.0).worstDb, -30.26, 0.5);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interval at -12 dBFS reads -43.1 dB (target -50 dB)")
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interval at -12 dBFS reads -43.9 dB (target -50 dB)")
 {
     const auto r = steadyWith (synthwave(), kSteadyBass, {}, false, { -12.0 });
     REQUIRE (r.rows.size() == 1u);
     measured ("Synthwave bass interval -12 dBFS IMD", rowOf (r, "bassInterval", -12.0).imdDb);
-    // KNOWN_GAP: target <= -50 dB per docs/13 S06.
-    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -43.11, 0.5);
+    // KNOWN_GAP: target <= -50 dB per docs/13 S06 (-43.11 dB before S11's sustain hold).
+    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -43.91, 0.5);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords read -42.3 / -35.0 dB at -24 / -18 dBFS (target -45 dB)")
+TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords read -42.3 / -35.5 dB at -24 / -18 dBFS (target -45 dB)")
 {
     const auto r = steadyWith (synthwave(), kSteadyChords, {}, false, { -24.0, -18.0 });
     REQUIRE (r.rows.size() == 2u);
@@ -407,7 +407,7 @@ TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords read -42.3 / -35.0
     measured ("Synthwave chords -18 dBFS", rowOf (r, "chords", -18.0).worstDb);
     // KNOWN_GAP: target <= -45 dB at -24 / -18 dBFS per docs/13 S06.
     CHECK_NEAR (rowOf (r, "chords", -24.0).worstDb, -42.25, 0.5);
-    CHECK_NEAR (rowOf (r, "chords", -18.0).worstDb, -35.01, 0.5);
+    CHECK_NEAR (rowOf (r, "chords", -18.0).worstDb, -35.49, 0.5);
 }
 
 TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature just after a note starts: -45.3 dB in the worst 1 s window starting 1 .. 2 s after the onset (Tighten; target -90 dB); the bass stage alone settles as late")
@@ -430,15 +430,15 @@ TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature just after a note starts: -45.3 
     CHECK_NEAR (rowOf (b, "sine997").settleSeconds, s.settleSeconds, 1.0e-9);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S11) - a 5.5 dB bass shelf at 55 Hz with its protection: -37.3 dB on a bass interval at -6 dBFS (target -45 dB), -73.7 dB at -12 dBFS")
+TEST_CASE ("Bass protection (docs/13 S11) - a 5.5 dB bass shelf at 55 Hz with its protection: a bass interval at -6 dBFS reads the aim of -55 dB or lower (was -37.3 dB), at -12 dBFS too (was -73.7 dB)")
 {
     const auto r = steadyWith (valuesFor ({ "--mode", "music", "--set", "bass.boost=5.5", "bass.freq=55", "bass.protect=-4" }), kSteadyBass, {}, false);
     measured ("shelf, bass interval -6 dBFS IMD", rowOf (r, "bassInterval", -6.0).imdDb);
     measured ("shelf, bass interval -12 dBFS IMD", rowOf (r, "bassInterval", -12.0).imdDb);
-    // KNOWN_GAP: target <= -45 dB from the protection stage per docs/13 S11
-    // (the audit: -37.3 at -6 dBFS, -73.7 at -12 dBFS).
-    CHECK_NEAR (rowOf (r, "bassInterval", -6.0).imdDb, -37.30, 0.5);
-    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -73.7, 0.5);
+    // The target is -45 dB, the aim -55 dB; the protection's gain followed the
+    // 13 Hz beat until its level was held (SustainHold): -96.7 / -120.7 dB.
+    CHECK_LE (rowOf (r, "bassInterval", -6.0).imdDb, -55.0);
+    CHECK_LE (rowOf (r, "bassInterval", -12.0).imdDb, -73.7);
 }
 
 TEST_CASE ("Per-stage readings attribute a residual to the stage that makes it: the saturator at 12 dB drive alone reads it, the EQ alone and the chain without the saturator do not")
