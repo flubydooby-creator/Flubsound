@@ -806,11 +806,15 @@ TEST_CASE ("Neural: WakeEvent wakes its waiter, collapses signals sent while it 
     // hand-over gets 0.5 s (a healthy one takes microseconds, at most a few ms
     // on a busy machine), and the first one that takes longer, or any
     // timeout, ends the run: without the stop a broken primitive would take
-    // 1 s per item, about 33 minutes.
+    // 1 s per item, about 33 minutes. A TimedOut that comes back early is not
+    // a timeout but a stale wake-up, which WakeEvent.h allows: the producer
+    // was held between the state exchange and its OS call while the consumer
+    // took the signal and went back to sleep. It is counted and printed.
     constexpr uint32_t kItems = 2000, kQuietItems = kItems / 2;
     std::atomic<uint32_t> published { 0 }, consumed { 0 };
     std::atomic<int> timeouts { 0 };
     std::array<int, 2> woken {}, pending {}; // per half
+    int stale = 0;
     const auto nextJitter = [] (uint32_t& s) noexcept { // xorshift32: the same spins every run
         s ^= s << 13;
         s ^= s >> 17;
@@ -837,9 +841,15 @@ TEST_CASE ("Neural: WakeEvent wakes its waiter, collapses signals sent while it 
             const size_t half = seen < kQuietItems ? 0 : 1; // the half of the item awaited (seen + 1)
             if (half == 1)
                 spinFor (nextJitter (consumerJitter) % 16000u);
+            const auto asleep = std::chrono::steady_clock::now();
             switch (wake.wait (1000000))
             {
-                case WakeEvent::WaitResult::TimedOut: timeouts.fetch_add (1, std::memory_order_release); break;
+                case WakeEvent::WaitResult::TimedOut:
+                    if (std::chrono::steady_clock::now() - asleep >= std::chrono::milliseconds (500))
+                        timeouts.fetch_add (1, std::memory_order_release);
+                    else
+                        ++stale;
+                    break;
                 case WakeEvent::WaitResult::Woken: ++woken[half]; break;
                 case WakeEvent::WaitResult::Pending: ++pending[half]; break;
             }
@@ -882,9 +892,9 @@ TEST_CASE ("Neural: WakeEvent wakes its waiter, collapses signals sent while it 
     };
     std::printf ("    %u of %u hand-overs in %.1f ms (slowest %.2f ms), %d timeouts. First half: %d woken from a sleep, %d already "
                  "signalled; signal() median %.2f us, 99th percentile %.2f us, max %.2f us. Second half (random spins): %d woken, "
-                 "%d already signalled\n",
+                 "%d already signalled; %d stale wake-ups\n",
                  handOvers, kItems, seconds * 1000.0, slowestMs, timeouts.load(), woken[0], pending[0], signalAt (500), signalAt (990),
-                 signalAt (1000), woken[1], pending[1]);
+                 signalAt (1000), woken[1], pending[1], stale);
     CHECK (handedOver);
     CHECK (handOvers == kItems);
     CHECK (timeouts.load() == 0);

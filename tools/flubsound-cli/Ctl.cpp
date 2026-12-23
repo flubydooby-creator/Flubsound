@@ -764,8 +764,8 @@ void Server::run()
                 reply = { Status::Failed, "the action failed" };
             }
         }
+        ++handled; // before the reply: a client that has it may read the count
         sendAll (client.socket, encodeReply (reply));
-        ++handled;
     }
 }
 
