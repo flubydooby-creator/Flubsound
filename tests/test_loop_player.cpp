@@ -183,7 +183,7 @@ TEST_CASE ("LoopPlayer: every switch has the same envelope, X on the playing sid
     const auto reference = heardSwitch (flat, 0, 0, 480);
     REQUIRE (reference.size() == 960);
     for (const int block : { 64, 480, 960 })
-        for (const auto [from, to] : { std::pair { 0, 0 }, std::pair { 0, 1 }, std::pair { 1, 0 }, std::pair { 1, 1 }, std::pair { 2, 1 }, std::pair { 0, 2 } })
+        for (const auto& [from, to] : { std::pair { 0, 0 }, std::pair { 0, 1 }, std::pair { 1, 0 }, std::pair { 1, 1 }, std::pair { 2, 1 }, std::pair { 0, 2 } })
             CHECK (heardSwitch (flat, from, to, block) == reference);
 
     // The envelope: out over 2.5 ms, in over 2.5 ms, symmetric, then exactly the loop.

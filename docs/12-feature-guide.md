@@ -90,7 +90,7 @@ Louder almost always sounds better: brighter, fuller and "more detailed", even w
 - **What it is:** in the same panel, *Rate presets*: tick two to six presets, then *Record and start*. The same loop plays once per preset and once without any processing, all at one loudness, as sounds 1, 2, 3 … in a random order. Give each a score from 0 to 100 (the number keys play a sound, the arrow keys rate the one that plays). When every sound is rated, *Show result* (Enter) puts the names to the scores.
 - **Listen for:** which one you would keep on for an hour, not which one stands out most in the first second. The hidden unprocessed sound is the yardstick: a preset you score below it is not doing you a favour on this kind of music.
 - **Fair A/B:** one listener and one loop is a matter of taste, not a measurement, and scores that lie close can swap when you repeat it. Repeat it with another song before you change a habit.
-- **Demo pairs:** the `preset-...` pairs
+- **Demo pairs:** `preset-synthwave`, `preset-late-night`
 - **Limits:** as above. The presets play as they would on this strip (your latency profile stays); a gaming preset on music is possible but not what it is made for. A rating that is closed before the result is not saved.
 ### Why louder always sounds better
 
