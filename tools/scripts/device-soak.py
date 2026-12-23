@@ -4,8 +4,9 @@
 Runs `Flubsound Pro --device-soak` (app/Source/shell/DeviceSoak.h) once per
 row, one after the other (rows share the device, so they never overlap),
 and prints one table of what each found: callback timing (late and
-over-budget callbacks, the longest callback against its period), xruns,
-device restarts and errors, the discontinuity detector's findings on the
+over-budget callbacks, the longest callback against its period), output
+underruns (measured on shared-mode WASAPI, docs/13 S12) and xruns, device
+restarts and errors, the discontinuity detector's findings on the
 device-bound output by class, and memory growth. Every row writes its own
 JSON report and summary into --out.
 
@@ -18,6 +19,14 @@ The rows (--rows picks them by name, comma separated; default: the first three):
   low-min       the same at the smallest buffer the device offers
   shared        "Windows Audio" (shared mode) at its default buffer, Balanced
   default       the app's first-run configuration (as low-default), for long runs
+  capture       the capture soak (docs/13 S12, app/Source/shell/CaptureSoak.h): a
+                program without a window plays music on --capture-source (default:
+                the same output), Flubsound captures it, and the captured frames are
+                compared with that music one by one
+
+--silent hands the device zeros only: the engine runs and is checked as
+always, and nothing can be heard (docs/13 S12). A capture row is always
+silent on --device; its source is heard on --capture-source.
 
 Use an output nothing is connected to (or nobody listens to): the soak
 plays generated music and a game scene at -6 dB with automation, which
@@ -46,6 +55,7 @@ ROWS = {
     "low-min": ["--type", "Windows Audio (Low Latency Mode)", "--buffer", "min", "--profile", "balanced"],
     "shared": ["--type", "Windows Audio", "--profile", "balanced"],
     "default": ["--type", "Windows Audio (Low Latency Mode)", "--profile", "balanced"],
+    "capture": ["--type", "Windows Audio (Low Latency Mode)", "--profile", "balanced"], # + --capture-source (main)
 }
 
 
@@ -68,14 +78,25 @@ def run_row(app, device, name, extra, minutes, seed, out_dir, interval):
 def row_line(name, code, data):
     if data is None:
         return f"{name:12s} exit {code}: no report (see {name}.log)"
+    if "flubsoundCaptureSoak" in data:
+        c, w, f, d, dev = data["comparison"], data["capture"], data["fifo"], data["discontinuities"], data["device"]
+        found = sum(d[s][k] for s in ("afterFifo", "engineOutput") for k in ("click", "dropout", "non-finite", "dc-step"))
+        return (f"{name:12s} exit {code} {data['verdict']:8s} {dev['bufferSize']:5d} smp {data['seconds']:7.1f} s  "
+                f"compared {c['matchedFrames']} frames: {c['breaks']} breaks ({c['lostFrames']} lost, {c['extraFrames']} extra, "
+                f"{c['alteredFrames']} altered)  gaps {w['gaps']} restarts {w['restarts']}  FIFO underruns {f['underruns']} overflows {f['overflows']} "
+                f"level {f['lowestMs']:.1f}-{f['highestMs']:.1f} ms of {f['targetMs']:.1f}, drift {f['correctionMeanPpm']:+.0f} ppm  "
+                f"detections {found}  output underruns {dev['underruns']} late {dev['late']}"
+                + ("  (one shared clock)" if data["sharedClock"] else ""))
     t = data["timing"]
     d = data["discontinuities"]
+    lost = t.get("outputUnderruns", {"measured": False})
+    underruns = f"{lost['count']} ({lost['lostMs']:.1f} ms)" if lost["measured"] else "not measured"
     dev = data["device"]
     m = data["memory"]
     classes = d["perClass"]
     return (f"{name:12s} exit {code} {data['verdict']:8s} {dev['bufferSize']:5d} smp {data['secondsAnalysed']:7.1f} s  "
             f"late {t['late']:3d} over {t['overBudget']:3d} max {t['durationMaxMs']:6.2f} ms ({100 * t['maxLoad']:5.1f} %)  "
-            f"xruns {t['xrunsDevice']:3d}  restarts {dev['restarts']} errors {dev['errors']}  "
+            f"underruns {underruns}  xruns {t['xrunsDevice']:3d}  restarts {dev['restarts']} errors {dev['errors']}  "
             f"clicks {d['click']} dropouts {d['dropout']} nan {d['non-finite']} dc {d['dc-step']} "
             f"[trans {classes['transition']} static {classes['static']} prog {classes['programme']} restart {classes['restart']} "
             f"gap {classes.get('gap', 0)} headroom {classes.get('headroom', 0)}]  "
@@ -90,6 +111,8 @@ def main():
     ap.add_argument("--rows", default="low-default,low-min,shared")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--interval", type=float, default=0.0, help="mean ms between actions (default: the app's 2000)")
+    ap.add_argument("--silent", action="store_true", help="hand the device zeros only (--silent-device)")
+    ap.add_argument("--capture-source", default="", help="the capture row's source plays here (default: --device)")
     ap.add_argument("--out", default="device-soak-reports")
     args = ap.parse_args()
 
@@ -104,7 +127,12 @@ def main():
     lines = []
     for i, name in enumerate(names):
         print(f"[{time.strftime('%H:%M:%S')}] {name}: {args.minutes} min ...", flush=True)
-        code, data, wall = run_row(args.app, args.device, name, ROWS[name], args.minutes, args.seed + i, args.out, args.interval)
+        extra = list(ROWS[name])
+        if name == "capture":
+            extra += ["--capture-source", args.capture_source or args.device]
+        elif args.silent:
+            extra.append("--silent-device")
+        code, data, wall = run_row(args.app, args.device, name, extra, args.minutes, args.seed + i, args.out, args.interval)
         line = row_line(name, code, data)
         print(f"  {line}  (wall {wall:.0f} s)", flush=True)
         lines.append(line)

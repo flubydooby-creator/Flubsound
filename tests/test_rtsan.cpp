@@ -414,6 +414,20 @@ static_assert (std::is_same_v<decltype (&flub::platform::pipewire::XrunCounter::
 static_assert (std::is_same_v<decltype (&flub::platform::NativeAudioNode::settleXruns),
                               void (flub::platform::NativeAudioNode::*)() noexcept FLUB_NONBLOCKING>);
 
+// The app's glitch counters (docs/13 S12, tests/test_glitch_counters.cpp
+// drives them): the output underrun meter reads the device buffer at the
+// start and the end of every device callback; the capture's gap counter runs
+// per packet on the per-app capture thread.
+#include "../app/Source/engine/OutputUnderrunMeter.h"
+#include "../app/Source/platform/CaptureContinuity.h"
+
+static_assert (std::is_same_v<decltype (&flub::app::OutputUnderrunMeter::callbackBegins),
+                              void (flub::app::OutputUnderrunMeter::*) (uint64_t, int) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&flub::app::OutputUnderrunMeter::callbackEnds),
+                              void (flub::app::OutputUnderrunMeter::*) (uint64_t, int, int) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&flub::platform::CaptureContinuity::packet),
+                              void (flub::platform::CaptureContinuity::*) (uint64_t, bool, const float*, int, int) noexcept FLUB_NONBLOCKING>);
+
 // The app's live latency probe (docs/11 E42d, app/Source/engine): the
 // device callback plays and records it (tests/app/test_app_latency_measure.cpp
 // counts its allocations and locks: none).

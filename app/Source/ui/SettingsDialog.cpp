@@ -10,6 +10,7 @@
 #include "diagnostics/DiagnosticLog.h"
 #include "diagnostics/DiagnosticsBundle.h"
 #include "diagnostics/UpdateCheck.h"
+#include "engine/DropoutText.h"
 #include "platform/PlatformBridge.h"
 #include "presets/PresetManager.h"
 
@@ -2501,6 +2502,8 @@ juce::String SettingsDialog::describeCaptureStreams (const std::vector<EngineCon
             line << "priming  -  ";
         line << "fill " << juce::String (st.fillMs, 1) << " / " << juce::String (st.targetMs, 1) << " ms, drift " << (ppm > 0 ? "+" : "") << ppm
              << " ppm  -  " << count (st.underruns, "underrun", "underruns") << ", " << count (st.overflows, "overflow", "overflows");
+        if (stream.info.gaps.measured) // docs/13 S12: lost by Windows, before the buffer
+            line << ", " << count (stream.info.gaps.gaps, "gap", "gaps");
         if (st.droppedFrames > 0)
             line << ", " << count (st.droppedFrames, "frame", "frames") << " dropped";
         lines.add (line);
@@ -2514,8 +2517,10 @@ juce::String SettingsDialog::describeCpuLine (const EngineStatus& status, const 
         return "CPU  -  no audio device open";
     juce::String t;
     t << "CPU " << juce::roundToInt (status.cpuLoad * 100.0) << " %";
-    if (status.xruns >= 0)
-        t << "  -  " << status.xruns << (status.xruns == 1 ? " xrun" : " xruns");
+    if (status.outputUnderruns.measured)
+        t << "  -  " << dropouts::describeOutputUnderruns (status.outputUnderruns.count, status.outputUnderruns.lostMs);
+    else if (dropouts::isCounted (status))
+        t << "  -  " << dropouts::counted (dropouts::count (status), "xrun", "xruns");
     t << "  -  ";
     if (overload.overloaded)
         t << "OVERLOAD now (peak " << juce::roundToInt (overload.peakLoad * 100.0) << " %)";

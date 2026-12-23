@@ -2,6 +2,7 @@
 
 #include "Theme.h"
 #include "Widgets.h"
+#include "engine/DropoutText.h"
 
 #include <algorithm>
 #include <cmath>
@@ -112,6 +113,15 @@ void LatencyPanel::refresh()
     modeBox.setEnabled (! busy);
 
     const auto bufferLine = describeBuffer (info, controller.getLatencyInfo(), controller.getBufferBackoffSteps());
+    if (const auto dropped = dropouts::describeForSettings (controller.getStatus()); dropped != dropoutText)
+    {
+        // Its height is reserved for the longest text (dropoutHeight): nothing moves.
+        dropoutText = dropped;
+        setDescription (dropoutText); // for a screen reader: the line itself is only painted
+        if (dropoutArea.getWidth() > 0)
+            dropoutLayout = layoutText (dropoutText, dropoutArea.getWidth(), kTextSize, Palette::text.withAlpha (0.85f));
+        repaint (dropoutArea);
+    }
     const auto text = describeMeasurement (state, whyNot);
     const bool warning = state.phase == LatencyMeasurer::Phase::Failed
                          || (state.phase == LatencyMeasurer::Phase::Idle && whyNot.isNotEmpty())
@@ -270,13 +280,18 @@ juce::TextLayout LatencyPanel::layoutText (const juce::String& text, int width, 
     return layout;
 }
 
+int LatencyPanel::dropoutHeight (int width) const
+{
+    return static_cast<int> (std::ceil (layoutText (dropouts::longestForSettings(), width, kTextSize, Palette::text).getHeight()));
+}
+
 int LatencyPanel::getHeightForWidth (int width) const
 {
     const int w = juce::jmax (80, width - 24);
     const int intro = static_cast<int> (std::ceil (layoutText (kIntro, w, 11.5f, Palette::faint).getHeight()));
     const int bufferH = static_cast<int> (std::ceil (layoutText (bufferText, w, kTextSize, Palette::text).getHeight()));
     const int measuredH = static_cast<int> (std::ceil (layoutText (measurementText, w, kTextSize, Palette::text).getHeight()));
-    return 22 + 8 + intro + kGap + kToggleH + 4 + bufferH + 10 + kRowH + kGap + measuredH + 12;
+    return 22 + 8 + intro + kGap + kToggleH + 4 + bufferH + 4 + dropoutHeight (w) + 10 + kRowH + kGap + measuredH + 12;
 }
 
 void LatencyPanel::resized()
@@ -292,6 +307,9 @@ void LatencyPanel::resized()
     r.removeFromTop (4);
     bufferLayout = layoutText (bufferText, w, kTextSize, Palette::text.withAlpha (0.85f));
     bufferArea = r.removeFromTop (static_cast<int> (std::ceil (bufferLayout.getHeight()))).reduced (12, 0);
+    r.removeFromTop (4);
+    dropoutArea = r.removeFromTop (dropoutHeight (w)).reduced (12, 0);
+    dropoutLayout = layoutText (dropoutText, w, kTextSize, Palette::text.withAlpha (0.85f));
     r.removeFromTop (10);
     auto row = r.removeFromTop (kRowH).reduced (12, 2);
     modeBox.setBounds (row.removeFromLeft (juce::jmin (360, juce::jmax (160, row.getWidth() - 260))));
@@ -309,6 +327,7 @@ void LatencyPanel::paint (juce::Graphics& g)
     drawSectionTitle (g, titleArea.withTrimmedLeft (10), "Latency");
     layoutText (kIntro, introArea.getWidth(), 11.5f, Palette::faint.brighter (0.2f)).draw (g, introArea.toFloat());
     bufferLayout.draw (g, bufferArea.toFloat());
+    dropoutLayout.draw (g, dropoutArea.toFloat());
     measurementLayout.draw (g, measurementArea.toFloat());
 }
 } // namespace flub::app::ui

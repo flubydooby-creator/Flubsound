@@ -421,7 +421,8 @@ public:
         getStatus(); tests feed statuses directly. The window of
         status.callbackTiming since the previous poll gives the peak (p99.9)
         load, and its overBudget / late counts the glitches no counter
-        reports. Broadcasts Change::Device when an overload starts or ends and
+        reports; a measured output (EngineStatus::outputUnderruns, docs/13
+        S12) counts its real underruns instead of late callbacks. Broadcasts Change::Device when an overload starts or ends and
         when it stepped the profile down. */
     void updateOverloadWatchdog (const EngineStatus& status);
 

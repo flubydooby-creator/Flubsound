@@ -185,12 +185,13 @@ public:
 
     /** One line per per-app capture stream (EngineController::getCaptureStreams):
         application and strip, the DriftCompensatedFifo fill against its target,
-        the drift correction and the underrun / overflow / dropped-frame counts.
+        the drift correction, the underrun / overflow / dropped-frame counts and
+        the gaps Windows left in the capture before the FIFO (docs/13 S12).
         Empty if there are none. */
     static juce::String describeCaptureStreams (const std::vector<EngineController::CaptureStream>& streams);
 
-    /** CPU load, device xruns (when reported) and the overload watchdog's
-        state and session count, on one line. */
+    /** CPU load, output underruns or device xruns (when counted, docs/13 S12)
+        and the overload watchdog's state and session count, on one line. */
     static juce::String describeCpuLine (const EngineStatus& status, const OverloadWatchdog::State& overload);
 
     /** The Correction page's status line: "HD 600.txt  -  10 filters  -

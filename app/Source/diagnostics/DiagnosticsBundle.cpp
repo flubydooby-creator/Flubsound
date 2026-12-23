@@ -3,6 +3,7 @@
 #include "CrashHandler.h"
 #include "DiagnosticLog.h"
 #include "DiagnosticsMonitor.h"
+#include "engine/DropoutText.h"
 #include "engine/EngineController.h"
 
 namespace flub::app::diagnostics
@@ -109,8 +110,11 @@ juce::String describeEngine (EngineController& controller, bool listDevices)
         s << "Device error: " << snapshot.deviceError << "\n";
     s << "Engine: " << (status.running ? "running" : "not running") << ", " << status.numInputChannels << " in / "
       << status.numOutputChannels << " out, CPU " << juce::roundToInt (status.cpuLoad * 100.0) << " %, "
-      << (status.xruns >= 0 ? juce::String (status.xruns) + " xruns, " : juce::String ("xruns not reported, ")) << status.glitches
-      << " glitches, " << static_cast<juce::int64> (status.callbacks) << " callbacks\n";
+      << (status.xruns < 0 ? juce::String ("xruns not reported, ")
+                          : juce::String (status.xruns) + (status.xrunsAreMicrophone ? " microphone glitches, " : " xruns, "))
+      << (status.outputUnderruns.measured ? dropouts::describeOutputUnderruns (status.outputUnderruns.count, status.outputUnderruns.lostMs) + ", "
+                                          : juce::String())
+      << status.glitches << " glitches, " << static_cast<juce::int64> (status.callbacks) << " callbacks\n";
     const auto& overload = controller.getOverloadState();
     s << "Overload watchdog: " << (overload.overloaded ? "OVERLOADED" : "ok") << ", " << static_cast<juce::int64> (overload.episodes)
       << " episodes this session, peak load " << juce::roundToInt (overload.peakLoad * 100.0) << " %\n";

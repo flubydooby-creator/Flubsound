@@ -1738,6 +1738,12 @@ void EngineController::updateOverloadWatchdog (const EngineStatus& status)
     sample.running = status.deviceOpen && status.running;
     sample.load = status.cpuLoad;
     sample.glitchCount = status.deviceOpen ? static_cast<int64_t> (status.glitches) : -1;
+    // docs/13 S12: where the output's real underruns are measured they count,
+    // instead of the late callbacks that may have caused one; gaps in the
+    // microphone's stream are no dropout and no reason for a larger buffer.
+    const bool measured = status.deviceOpen && status.outputUnderruns.measured;
+    if (measured)
+        sample.glitchCount += static_cast<int64_t> (status.outputUnderruns.count) - (status.xrunsAreMicrophone ? std::max (0, status.xruns) : 0);
     // docs/11 E45: the peak callback of this poll's window, and the callback
     // timing's counts. Late callbacks (gaps in the host's timestamps) only
     // for a device that counts no xruns itself: one that does counts the
@@ -1752,7 +1758,7 @@ void EngineController::updateOverloadWatchdog (const EngineStatus& status)
     if (timing.callbacks > 0)
     {
         sample.overBudget = static_cast<int64_t> (timing.overBudget);
-        if (status.xruns < 0)
+        if (status.xruns < 0 && ! measured)
             sample.late = static_cast<int64_t> (timing.late);
     }
 

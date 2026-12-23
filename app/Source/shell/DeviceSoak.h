@@ -5,6 +5,8 @@
 //                [--report <file.json>] [--profile quality|balanced|low]
 //                [--seed <n>] [--interval <ms>] [--automation user|off] [--ui]
 //                [--dump <seconds>[,<seconds>...]] [--allow-audible]
+//                [--silent-device] [--stall <seconds>:<ms>]
+//   FlubsoundPro --device-soak --capture-source "<output>" ...  (a capture soak: shell/CaptureSoak.h)
 //   FlubsoundPro --device-soak --list [--device "<output>"] [--type "<device type>"]
 //   FlubsoundPro --device-soak --replay <report.json> [--report <file.json>]
 //
@@ -27,10 +29,16 @@
 //   (its own fallback when the pinned one fails or disappears); such a device
 //   plays silence from its first callback, is closed again by the host's
 //   next message-thread pass, and ends the soak (exit code 4). An output the
-//   type does not list is not opened at all (exit code 3). --buffer picks the
-//   buffer size (min: the smallest the device offers; default: the device's
-//   own), kept for the whole run: Automatic buffer size (docs/11 E42c) is
-//   off in a soak, so a latency-profile action is an engine swap only (on
+//   type does not list is not opened at all (exit code 3).
+//   --silent-device (docs/13 S12): the engine runs as always and every check
+//   reads its output, but the device is handed zeros only
+//   (AudioEngineHost::setDeviceSilent, set before the device opens), so the
+//   run cannot be heard. The system default output is still refused without
+//   --allow-audible: a soak beside what somebody is listening to is theirs
+//   to start.
+//   --buffer picks the buffer size (min: the smallest the device offers;
+//   default: the device's own), kept for the whole run: Automatic buffer
+//   size (docs/11 E42c) is off in a soak, so a latency-profile action is an engine swap only (on
 //   Linux, an ALSA / JACK device behind PipeWire is still re-opened when a
 //   switch to or from Low Latency changes the graph quantum, docs/11 E48)
 //   and the glitch back-off never re-opens the device. --rate picks the
@@ -53,14 +61,19 @@
 //   into a preallocated flub::StreamTap (AudioEngineHost::setOutputTap) and
 //   read on the message thread by a flub::DiscontinuityDetector (clicks,
 //   dropouts, NaN / Inf, DC steps; restarted at a tap gap). What the device
-//   then does with it is not seen: a device underrun (a late callback the
-//   device could not cover) leaves no trace in the tap, so "0 dropouts"
-//   speaks for the engine's output only; late callbacks are the proxy. A
-//   second detector reads the dry programme (the same generator, rendered
+//   then does with it is not seen there: a device underrun (a late callback
+//   the device could not cover) leaves no trace in the tap, so "0 dropouts"
+//   speaks for the engine's output only. On shared-mode WASAPI the device's
+//   own buffer says it (docs/13 S12, OutputUnderrunMeter.h: the report's
+//   timing.outputUnderruns, each one a finding); elsewhere late callbacks
+//   are the proxy. --stall 60:30 holds one callback back for 30 ms a minute
+//   in, to prove that count on a device (shared mode at 480 samples: one
+//   underrun). A second detector reads the dry programme (the same generator, rendered
 //   again) as a self-check.
 //   Also: the callback timing (flub::CallbackTiming: duration and interval
 //   percentiles, over-budget and late callbacks with their times), the
-//   device's xrun count (-1: the device type reports none) and JUCE's glitch
+//   device's xrun count (-1: the device type reports none; on WASAPI it is
+//   the microphone's, and a soak opens none) and JUCE's glitch
 //   count, JUCE's CPU load, this process's CPU and the system's, device
 //   starts and errors, the overload watchdog, engine swaps, and the private
 //   bytes / working set every 10 s (growth after the first minute).
@@ -76,8 +89,9 @@
 //     static     none of these
 // * Report: --report <file.json> (default: device-soak-<time>.json in the
 //   current folder) and a human summary, printed and written next to it as
-//   .txt. Exit code: 0 nothing found, 1 findings (any detection, late or
-//   over-budget callback, xrun, device error, tap drop), 2 bad arguments,
+//   .txt. Exit code: 0 nothing found, 1 findings (any detection, output
+//   underrun, late or over-budget callback, xrun, device error, tap drop),
+//   2 bad arguments,
 //   3 the device could not be opened (or was refused), 4 aborted (pin,
 //   stall, closed). The app is a windowed program: run it through
 //   tools/scripts/device-soak.py or with its output redirected, so the shell
@@ -144,6 +158,15 @@ struct DeviceSoakOptions
     juce::File replay;           // --replay <report.json>
     std::vector<double> dumpAt;  // --dump t[,t...]: programme seconds (>= 0) to write the output around (+-0.5 s)
     bool allowAudible = false;   // --allow-audible: the system default output may be soaked too
+    bool silentDevice = false;   // --silent-device: the device is handed zeros only (docs/13 S12)
+    double stallAtSeconds = -1.0; // --stall <seconds>:<ms>: one callback is held back (a capture soak: the capture thread)
+    double stallMs = 0.0;
+
+    // docs/13 S12, the capture soak (shell/CaptureSoak.h):
+    juce::String captureSource; // --capture-source: the output the source program plays on; empty = no capture soak
+    bool audible = false;       // --audible: hand the captured sound to --device (a capture soak is silent otherwise)
+    bool soakSource = false;    // --soak-source: this process is that source program
+    juce::File controlFile, statusFile; // --control / --status: between it and the soak
 
     // Not on the command line (tests; a report carries them, so --replay repeats them):
     double warmupSeconds = 5.0;         // no action before this
@@ -391,6 +414,10 @@ private:
     double cpuSum = 0.0, cpuMax = 0.0;
     int cpuSamples = 0;
     int xrunsDevice0 = -1, xrunsDevice = -1, glitches0 = 0, glitches = 0;
+    bool underrunsMeasured = false; // docs/13 S12: EngineStatus::outputUnderruns
+    uint64_t underruns0 = 0, underruns = 0;
+    double lostMs0 = 0.0, lostMs = 0.0;
+    std::vector<std::pair<double, double>> underrunTimes; // (seconds, ms lost)
     uint32_t swaps0 = 0;
     uint64_t watchdogEpisodes0 = 0;
 

@@ -177,7 +177,8 @@ public:
     {
         juce::String caption;  // "CPU", "OVERLOAD" or "DEVICE" (hidden when compact)
         juce::String value;    // "42%", "42% pk 97%" (docs/11 E45: the p99.9 callback of the
-                               // last poll), "42% pk 97% . 3 xr" (middle dot; device xruns), "offline"
+                               // last poll), "42% pk 97% . 3 xr" (middle dot; output underruns, or
+                               // the device's own xruns: engine/DropoutText.h), "offline"
         juce::String compactValue; // value without the peak: the compact header, or a value too wide
         bool warn = false;     // amber: load above 70 %, or a peak at 90 % or more
         bool overload = false; // hot: sustained overload (OverloadWatchdog)
@@ -203,7 +204,8 @@ public:
     static juce::String describeDeviceSafety (const DeviceSafetyState& safety);
 
     /** The CPU part of the readout's tooltip: load, the peak callback
-        (docs/11 E45), device xruns, and the overload warning with the recommended action or the session count;
+        (docs/11 E45), the output's underruns or the device's xruns and the microphone's glitches by name
+        (docs/13 S12), and the overload warning with the recommended action or the session count;
         then what the automatic overload response changed, if anything
         (EngineController::describeLoadReduction). */
     static juce::String describeCpu (const EngineStatus& status, const OverloadWatchdog::State& overload,
