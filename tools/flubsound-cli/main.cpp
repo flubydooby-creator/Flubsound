@@ -11,6 +11,7 @@
 //   flubsound-cli params  [--json]
 //   flubsound-cli presets [--dir <dir>] [--json]
 //   flubsound-cli demo    [--input file.wav] [--out <dir>]   (Demo.cpp)
+//   flubsound-cli demo    --input song.wav --a "..." --b "..." [--blind]   (DemoAb.cpp)
 //   flubsound-cli ctl     <action> [strip] [value]          (Ctl.cpp: the running app)
 //
 // Exit codes: 0 success, 1 processing / I/O failure (for batch: at least one
@@ -57,6 +58,8 @@ Usage:
   flubsound-cli presets [--dir <dir>] [--json]
   flubsound-cli demo    [--input file.wav] [--out <dir>] [--seconds S] [--jobs N]
                                       by-ear before / after pairs (`help demo`)
+  flubsound-cli demo    --input song.wav --a "<settings>" --b "<settings>" [--blind]
+                                      your song through two settings, matched (`help demo`)
   flubsound-cli latency-probe generate|analyze ...   loopback latency (`latency-probe --help`)
   flubsound-cli ctl <action> [strip] [value]   control the running app (`ctl --help`)
   flubsound-cli help <command>        detailed help for one command
@@ -88,6 +91,10 @@ options, --target-lufs and --format):
       --neural voice-cleanup|off process / batch: the experimental neural voice
                                  cleanup (speech in noise) in the chain's
                                  neural slot; 48 kHz input only, adds 20 ms
+      --correction <file.txt>    process / batch / demo: a headphone or speaker
+                                 correction (AutoEQ / Equalizer APO
+                                 ParametricEQ.txt) after the chain, as the
+                                 app's Settings > Correction applies it
   -f, --format f32|pcm24|pcm16   output sample format (default f32; PCM is
                                  TPDF dithered)
       --block N                  processing block size (default 512)
@@ -144,11 +151,21 @@ and sample rate.
     once per block.
   * --bands: octave-band levels (31.5 Hz .. 16 kHz, dBFS) of the input and
     the rendered output (inputBands / outputBands with --json).
+  * --correction <ParametricEQ.txt>: a headphone / speaker correction curve
+    (AutoEQ, Equalizer APO or Peace ParametricEQ syntax, read as Settings >
+    Correction > Import reads it) after the chain, through the app's device
+    correction stage: the file's Preamp lines, its filters and the stage's
+    own automatic preamp, which keeps any sine from leaving it louder than it
+    entered. Zero latency; --target-lufs and the ceiling check measure the
+    corrected output. The app's master limiter (-1 dBTP) is not part of an
+    offline render. "Curve" prints the stage's preamp (correction with
+    --json).
 
 Examples:
   flubsound-cli process -i song.wav -o song-fx.wav --preset "Punchy Pop" --boost 60
   flubsound-cli process -i song.wav -o master.wav --target-lufs -14 --ceiling -1 --format pcm24
   flubsound-cli process -i clip.wav -o clip-fx.wav --mode gaming --macro footsteps=70 --set eq.3.gain=-2
+  flubsound-cli process -i song.wav -o song-corrected.wav --preset "Flubsound Signature" --correction "My Headset ParametricEQ.txt"
 )";
 
 const char* const kBatchHelp = R"(flubsound-cli batch -i <in dir> -o <out dir> [render options] [--jobs N] [--recursive]
@@ -329,7 +346,9 @@ presets/factory next to the executable or up to four parent folders above it,
 )";
 
 const char* const kDemoHelp = R"(flubsound-cli demo [--input file.wav] [--out <dir>] [--seconds S] [--jobs N] [--format f32|pcm24|pcm16]
-                   [--only <pair>[,<pair>...]]
+                   [--only <pair>[,<pair>...]] [--correction <file.txt>]
+flubsound-cli demo --input song.wav --a "<settings>" --b "<settings>" [--blind [--seed N]]
+                   [--out <dir>] [--correction <file.txt>] [--format ...] [--jobs N]
 
 Renders the by-ear demo pack: before / after WAV pairs through the Flubsound
 processing chain, one pair per feature, and index.txt, which says per pair
@@ -369,11 +388,39 @@ and what to listen for.
     neural-voice-cleanup, music-warmth, ...); comma-separated or repeated.
     The files are numbered in the order rendered, so a pair's number
     differs from the full pack's.
+  * --correction <ParametricEQ.txt>: the device-correction pair plays your
+    curve instead of the example one (see `help process`).
+
+Your own pair (--a and --b; docs/13 S07): your --input file through two
+settings of your choice, loudness-matched, for an A / B or ABX comparison in
+any player.
+
+  * A side is the settings options of `process` in one quoted string:
+    --preset, --mode, --boost, --macro, --set, --ceiling, --profile,
+    --protection, --smart, --neural, --correction. A bare word names the
+    preset and a bare key=value is a --set: "Late Night boost=60%" is
+    --preset "Late Night" --set boost=60%. Quote a value with spaces inside
+    the string with '...' or "...". "defaults" (or "") is the defaults.
+  * Each side renders your file exactly as `process -i song.wav -o x.wav
+    <side>` would (the whole file, latency-compensated). demo's own
+    --correction applies to both sides unless a side names its own.
+  * Loudness: only the louder side is turned down to the quieter's
+    integrated loudness, so the two files match within 0.01 LU and nothing
+    is raised into clipping. index.txt gives both sides' settings, their
+    levels before the match, the band deltas and the readouts.
+  * Files: "<song> - A.wav" and "<song> - B.wav" in --out (default
+    ./flubsound-ab). --blind names them "<song> - P.wav" and "<song> - Q.wav"
+    in an order drawn from --seed N (default: a random seed) and writes which
+    is which to blind-key.txt, not to index.txt. The same options and seed
+    write the same files, byte for byte. Use a fresh --out folder per pair.
 
 Examples:
   flubsound-cli demo
   flubsound-cli demo --input "My Song.wav" --out my-song-demo
   flubsound-cli demo --only neural-voice-cleanup --out demo-neural
+  flubsound-cli demo --input "My Song.wav" --a "Flubsound Signature" --b "Synthwave" --out sig-vs-synth
+  flubsound-cli demo --input "My Song.wav" --a "Signature" --b "Signature --correction 'My Headset ParametricEQ.txt'" --blind --out curve-blind
+  flubsound-cli demo --input "My Song.wav" --a defaults --b "boost=60% --macro warmth=40" --format f32
 )";
 
 void printHelp (const std::string& topic, std::FILE* stream)
