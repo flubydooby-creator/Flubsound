@@ -528,6 +528,93 @@ TEST_CASE ("App blind test: the loop runs round without a break at the seam, and
     }
 }
 
+TEST_CASE ("App blind test: the unprocessed side is the recording itself, sample for sample, whatever latency the strip has (S14)")
+{
+    // So all sides of a loop are on one time line, and the hidden bypass is honest.
+    const auto cap = record (TestSignalGenerator::Programme::Music, 2, 1.0, 48000.0, -12.0f);
+    const auto period = LoopRenderer::makePeriodic (cap->getAudio(), 48000, 48000.0);
+    auto values = presetValues ("Flubsound Signature", 0.6f);
+    values[static_cast<size_t> (BypassAll)] = 1.0f;
+    for (const auto profile : { LatencyProfileValue::Quality, LatencyProfileValue::Balanced, LatencyProfileValue::LowLatency })
+        for (const bool cleanup : { false, true })
+        {
+            values[static_cast<size_t> (LatencyProfile)] = static_cast<float> (static_cast<int> (profile));
+            LoopChainState state;
+            state.voiceCleanup = cleanup; // the Chat strip's neural voice cleanup: 20 ms more
+            flub::AudioBuffer out;
+            juce::String error;
+            REQUIRE (LoopRenderer::renderSide (period, { "bypass", values, false }, state, 48000.0, 480, out, error));
+            float worst = 0.0f;
+            for (int c = 0; c < 2; ++c)
+                for (int k = 0; k < 48000; ++k)
+                    worst = std::max (worst, std::abs (out.channel (c)[k] - period.channel (c)[k]));
+            std::cerr << "    profile " << static_cast<int> (profile) << (cleanup ? " with" : " without") << " voice cleanup: off by at most " << worst << "\n";
+            CHECK (worst <= 1.0e-6f);
+        }
+}
+
+TEST_CASE ("App blind test: a side sounds like the live strip with the same settings (S14)")
+{
+    // The recording's loop fed to the running strip, over and over: its
+    // second turn is what the renderer makes of it (it runs in on the first).
+    constexpr int kFrames = 96000;
+    const auto cap = record (TestSignalGenerator::Programme::Music, 2, 2.0, 48000.0, -9.0f);
+    const auto period = LoopRenderer::makePeriodic (cap->getAudio(), kFrames, 48000.0);
+    struct LoopSource final : StripSignalSource
+    {
+        const flub::AudioBuffer& loop;
+        int pos = 0;
+        explicit LoopSource (const flub::AudioBuffer& l) : loop (l) {}
+        bool renderStrip (int, const flub::AudioBlock& block) override
+        {
+            for (int k = 0; k < block.numSamples; ++k, pos = (pos + 1) % loop.getNumSamples())
+                for (int c = 0; c < 2; ++c)
+                    block.channel (c)[k] = loop.channel (c)[pos];
+            return true;
+        }
+    };
+    // (Protection Off, the default. At Normal and Strict the protection loop
+    // learns anew in the run-in, so the loop is only near the live strip:
+    // measured -61 / -52 dB at Boost 50 and -39 / -29 dB at Boost 100.)
+    for (const float boost : { 0.5f, 1.0f })
+    {
+        Rig rig;
+        rig.load ("Flubsound Signature");
+        rig.c.getParams (0).set (BoostIntensity, boost);
+        flub::PersonalProfile personal;
+        personal.enabled = true;
+        personal.bandDb[0][2] = 6.0f;
+        rig.c.setPersonalProfile (personal);
+        rig.c.getHost().prepareOffline (48000.0, 480); // fresh chains with all of it
+        const auto state = LoopChainState::of (rig.c, 0);
+        CHECK (state.protection == rig.c.getProtectionStrength());
+        CHECK (state.personal.enabled);
+        LoopSource source (period);
+        std::vector<float> l (480), r (480);
+        const std::array<float*, 2> out { l.data(), r.data() };
+        for (int k = 0; k < 2 * kFrames + 4800; k += 480)
+        {
+            rig.c.getHost().renderOffline (source, 480, out.data(), 2);
+            rig.heard.insert (rig.heard.end(), l.begin(), l.end());
+        }
+        flub::AudioBuffer side;
+        juce::String error;
+        REQUIRE (LoopRenderer::renderSide (period, { "A", ui::comparisonValues (rig.c.getParams (0), Bank::A), rig.c.getSmartMacros (0) }, state, 48000.0, 480, side, error));
+        const auto latency = static_cast<size_t> (rig.c.getChain (0).getLatencySamples() + rig.c.getHost().getMixEngine().getMasterLatencySamples());
+        double difference = 0.0, power = 0.0;
+        for (size_t k = 4800; k < static_cast<size_t> (kFrames); ++k) // past the blend at the seam
+        {
+            const double live = rig.heard[static_cast<size_t> (kFrames) + latency + k], loop = side.channel (0)[k];
+            difference += (live - loop) * (live - loop);
+            power += live * live;
+        }
+        const double db = 10.0 * std::log10 (difference / power + 1.0e-20);
+        std::cerr << "    Boost " << boost << ": the loop differs from the live strip by " << db << " dB re its level\n";
+        CHECK (power > 1.0);
+        CHECK (db < -90.0);
+    }
+}
+
 // =============================================================================
 // The bench through the host
 // =============================================================================
