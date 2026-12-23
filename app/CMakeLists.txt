@@ -69,13 +69,16 @@ set(FLUB_APP_SOURCES
     Source/export/ExportJob.cpp
     Source/presets/PresetManager.cpp
     Source/settings/AppSettings.cpp
+    Source/platform/OutputBufferProbe.cpp
     Source/platform/PlatformBridge.cpp
     Source/shell/MainWindow.cpp
     Source/shell/TrayIcon.cpp
     Source/shell/HotkeyManager.cpp
     Source/shell/RemoteControl.cpp
     Source/shell/ScreenshotDriver.cpp
+    Source/shell/CaptureSoak.cpp
     Source/shell/DeviceSoak.cpp
+    Source/shell/ProgrammeComparer.cpp
     Source/ui/AbxPanel.cpp
     Source/ui/AnalyzerFeed.cpp
     Source/ui/AnalyzerPanel.cpp

@@ -144,7 +144,7 @@ Louder almost always sounds better: brighter, fuller and "more detailed", even w
 ### Audio device types (Windows Audio, exclusive mode, ASIO, PipeWire)
 
 - **What it is:** Settings › Audio's *Audio device type*. Windows: *Windows Audio (Low Latency Mode)* (the default), *Windows Audio* and *Windows Audio (Exclusive Mode)*; *ASIO* only in a build made with Steinberg's ASIO SDK (`-DFLUB_ASIO=ON`, not the default; [R1.2](TRACEABILITY.md)). macOS: CoreAudio. Linux: ALSA, JACK and, when PipeWire's client library is installed, Flubsound's own *PipeWire* node (the default on a first start when PipeWire plays the audio; on a PulseAudio desktop the first start keeps ALSA, where PulseAudio's ALSA plug-in carries the sound, even with PipeWire's library installed). When the type has a catch, a **DEVICE TYPE** note under the selector says so: ASIO drivers and exclusive mode usually serve one application, so another app reaches your headset only through Flubsound: assign it to a strip (the per-app capture) and set its own output to a device you do not listen to, as in *"Original also audible"* above (exclusive mode can also take it from a virtual cable on the input), or pick a shared type; the PipeWire node makes and links its sinks itself. The exclusive-mode note also points to *Move the app's own sound away automatically* (Settings › Routing, off by default), which makes that move for you; the ASIO note says that switch cannot do it with ASIO: Flubsound cannot tell which Windows device an ASIO driver plays to, so neither the doubling guard nor the automatic move acts there.
-- **What it does to the sound:** nothing; it decides who else can use the output and how much delay the driver adds (exclusive mode and ASIO can run smaller buffers). The header's CPU line shows the device's xruns (`· 3 xr`) for every type that counts them, the PipeWire node included.
+- **What it does to the sound:** nothing; it decides who else can use the output and how much delay the driver adds (exclusive mode and ASIO can run smaller buffers). The header's CPU line shows the output's dropouts (`· 3 xr`) for the shared *Windows Audio* types, where Flubsound measures them itself, and for every type that counts its own xruns, the PipeWire node included.
 - **Listen for:** with ASIO or exclusive mode, another app playing straight to the same output is silent (or Windows refuses it). Assign it to a strip and move its own output to a device you do not listen to (*Settings › System › Sound › Volume mixer*; with exclusive mode, *Move the app's own sound away automatically* can do it instead): it comes back once, processed, and the strip's Bypass (*Ctrl+Alt+Shift+B*) changes the sound without doubling it.
 - **Demo pairs:** none (device choice; no sound of its own)
 - **Limits (gated):** ASIO has been built only by CI with the GPLv3 SDK (the `asio` job) and never run with a real ASIO driver; a published build with ASIO needs the owner's licence choice (docs/02 §6). The per-app way in is confirmed on the owner's PC with the shared types, not yet with exclusive mode or ASIO. The automatic move acts on an app Windows shows playing to Flubsound's output; whether Windows still shows one there while exclusive mode holds the device is untested.
@@ -163,7 +163,7 @@ Louder almost always sounds better: brighter, fuller and "more detailed", even w
 - **Windows' buffer:** with the shared *Windows Audio* types, Windows holds about 2.2 device periods of output (1056 frames for the Stealth's 480-frame period), and the driver reports one of them. The other 1.2 periods (12 ms at 480 samples) are now in the figure, marked `~` as an estimate. Exclusive mode, ASIO, CoreAudio, ALSA, JACK and PipeWire report their own buffer.
 - **Listen for:** nothing; it is a readout. The figure is an estimate until *Measure latency…* has run on your device ([below](#how-to-measure-your-latency-settings--audio)). The headset's radio link comes on top of every figure.
 - **Demo pairs:** none (a readout)
-- **Limits:** the 2.2 periods are a read-only query on the owner's endpoints ([E42](11-enhancement-report.md#e42)), not a measurement of every device. The capture buffer is not yet sized from the measured packet timing ([E42](11-enhancement-report.md#e42) E42b): that needs a capture soak on a real device first, which does not exist yet (the R1.5 soak plays generated sound, no capture), so the buffer stays as it is.
+- **Limits:** the 2.2 periods are a read-only query on the owner's endpoints ([E42](11-enhancement-report.md#e42)), not a measurement of every device. The capture buffer is not yet sized from the measured packet timing ([E42](11-enhancement-report.md#e42) E42b): the capture soak that can show how much is safe now exists ([S12](13-studio-grade-roadmap.md#s12--prove-it-glitch-free-on-your-actual-path-effort-m-to-l)), but it has only run with one shared clock (S/PDIF to S/PDIF), so the buffer stays as it is.
 
 ### Latency profiles: Quality, Balanced, Low Latency
 
@@ -738,9 +738,20 @@ Each card has a power switch, its key controls, a Δ (hold to hear only what the
 
 ### CPU, peak, idle freeze and the latency line
 
-- **What it is:** the header's readout: the latency (*~5.4 ms*, *~* while it is an estimate), the CPU load and its peak (*42% pk 97%*, the slowest 0.1 % of callbacks), xruns when the device reports them, and *OVERLOAD* with advice when it is sustained ([E45](11-enhancement-report.md#e45)). A strip fed silence for 10 s is frozen (not processed) and wakes in the same block when sound returns.
+- **What it is:** the header's readout: the latency (*~5.4 ms*, *~* while it is an estimate), the CPU load and its peak (*42% pk 97%*, the slowest 0.1 % of callbacks), the output's dropouts (*0 xr*, below), and *OVERLOAD* with advice when it is sustained ([E45](11-enhancement-report.md#e45)). A strip fed silence for 10 s is frozen (not processed) and wakes in the same block when sound returns.
 - **What it does to the sound:** nothing, unless the automatic overload response (Settings › Processing, off) steps the latency profile down.
 - **Demo pairs:** none (performance; no sound of its own)
+
+### Dropouts: what the counts mean ([S12](13-studio-grade-roadmap.md#s12--prove-it-glitch-free-on-your-actual-path-effort-m-to-l))
+
+- **What it is:** three figures, each named for what it is. Hover the header's CPU line, or open Settings › Audio (the line under *Automatic buffer size*).
+  - *Output underruns*: the headset ran out of sound and played a gap. This is the one you hear, and the header's *N xr*. It should stay at 0. When it counts, it also says how many milliseconds were lost.
+  - *Microphone glitches*: gaps in the headset microphone's stream. You do not hear them. Before this change they were shown as *xr*, as if they were the output's.
+  - Per captured app (the *App capture* line): *gaps* are pieces of the app's sound Windows lost before Flubsound got it; *underruns* and *overflows* are Flubsound's own buffer running empty or full.
+- **What it does to the sound:** nothing. One thing reacts to it: *Automatic buffer size* and the overload warning now follow real output underruns on *Windows Audio*, not late callbacks that Windows' buffer covered, and not the microphone.
+- **How to check it:** play music for a long session, then hover the CPU line: *0 output underruns*, and in the *App capture* line *0 underruns, 0 overflows, 0 gaps*. If you heard a click or a hole and all of these read 0, it was in the music, or it happened after Windows (the wireless link).
+- **Demo pairs:** none (a readout)
+- **Limits:** exclusive mode does not say when the output ran dry, and Settings says that. The radio link between dongle and headset is not visible to Windows. The gaps' length is a minimum.
 
 ---
 

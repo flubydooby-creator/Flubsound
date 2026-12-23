@@ -201,6 +201,20 @@
 //   return and says whether it did; when it did not (a stalled callback),
 //   close the device before destroying the source or the tap.
 //
+//   * Silent device: setDeviceSilent() makes every sample handed to the
+//     device a zero, from the first callback on, whatever the engine renders
+//     (docs/13 S12). It is the callback's last step, after the output tap,
+//     the master meter and a latency probe, which still see the engine's
+//     output.
+//
+// OUTPUT UNDERRUNS (docs/13 S12; OutputUnderrunMeter.h)
+//   On shared-mode WASAPI the callback reads how many frames the device
+//   buffer still holds, first and last thing (platform/OutputBufferProbe.h),
+//   and counts the gaps the audio engine really played. JUCE's own xrun
+//   count there is the microphone's (EngineStatus::xrunsAreMicrophone). The probe is
+//   created at the device's start and released at its stop; the callback
+//   only ever tries underrunBusy, so it never waits for the message thread.
+//
 // MASTER METER (docs/13 S15; flub/analysis/MasterMeter.h)
 //   Every callback runs the master meter on the device buffer as the
 //   callback hands it over (the same point as the output tap: after the
@@ -260,12 +274,14 @@
 #include "BufferPolicy.h"
 #include "DriftCompensatedFifo.h"
 #include "LatencyMeasurement.h"
+#include "OutputUnderrunMeter.h"
 #include "flub/analysis/CallbackTiming.h"
 #include "flub/analysis/MasterMeter.h"
 #include "flub/analysis/StreamTap.h"
 #include "flub/dsp/ActiveChannelDetector.h"
 #include "flub/dsp/Bs775Fold.h"
 #include "flub/engine/MixEngine.h"
+#include "platform/OutputBufferProbe.h"
 #include "platform/PlatformServices.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -427,6 +443,17 @@ enum class InputChannelMap : uint8_t
     Backend       // the backend's channel map (an ALSA card PCM's capture chmap)
 };
 
+/** The output's real underruns (docs/13 S12, AudioEngineHost's OUTPUT
+    UNDERRUNS): times the device ran out of sound and played a gap. */
+struct OutputUnderruns
+{
+    bool measured = false;     // the running device's buffer can be read (shared-mode WASAPI)
+    uint64_t count = 0;        // since the device started
+    double lostMs = 0.0;       // ... and how long the gaps were together
+    uint64_t total = 0;        // since the host was created (every device it measured)
+    double totalLostMs = 0.0;
+};
+
 struct EngineStatus
 {
     bool deviceOpen = false;
@@ -435,6 +462,8 @@ struct EngineStatus
     int numInputChannels = 0, numOutputChannels = 0;
     double cpuLoad = 0.0;          // 0..1, JUCE's callback load measurement
     int xruns = -1;                // the device's own xrun count; -1 if it does not report them
+    bool xrunsAreMicrophone = false; // docs/13 S12: JUCE's WASAPI device counts gaps in its input stream there, never the output's
+    OutputUnderruns outputUnderruns; // docs/13 S12: what the output really lost (engine/DropoutText.h has the words)
     int glitches = 0;              // xruns (when reported) + callbacks that overran their buffer
                                    // period (juce::AudioDeviceManager::getXRunCount); 0 if no device
     uint64_t callbacks = 0;
@@ -747,6 +776,18 @@ public:
         into the old tap). */
     bool setOutputTap (flub::StreamTap* tap);
 
+    /** Every sample handed to the device is 0, from the next callback on
+        (see REAL-DEVICE SOAK HOOKS). Set it before openDevice() for a device
+        that never plays anything; there is no fade. Any thread. */
+    void setDeviceSilent (bool silent) noexcept { deviceSilent.store (silent, std::memory_order_seq_cst); }
+    bool isDeviceSilent() const noexcept { return deviceSilent.load (std::memory_order_acquire); }
+
+    /** Where the output underrun count reads the device's buffer (OUTPUT
+        UNDERRUNS); defaults to platform::createOutputBufferProbe. Tests give
+        a fake device a probe. Message thread, before openDevice(). */
+    using OutputBufferProbeFactory = std::function<std::unique_ptr<flub::platform::OutputBufferProbe> (juce::AudioIODevice&)>;
+    void setOutputBufferProbeFactory (OutputBufferProbeFactory factory);
+
     /** docs/13 S02: a copy of a strip's input as it arrives (the device
         input, captures or an offline source; before the strip's input gain
         and Auto Level, its first two channels; only while the strip is fed,
@@ -903,8 +944,12 @@ public:
         double sampleRate = 0.0;   // the rate the capture delivers (the device rate, see restartCapturesAtDeviceRate)
         juce::String restartError; // non-empty while a restart at a new device rate is failing
         DriftCompensatedFifo::Stats stats;
+        flub::platform::CaptureGaps gaps; // docs/13 S12: lost by the OS before the FIFO
     };
     std::vector<CaptureInfo> getCaptures() const;
+    /** Starts a new window for the FIFO level range of every capture
+        (DriftCompensatedFifo::Stats::lowestMs / highestMs). Any thread. */
+    void resetCaptureLevelRanges() noexcept;
 
     /** Restarts every capture whose rate differs from the device rate at the
         device rate (same id, same strip, FIFO re-primed). Runs by itself
@@ -1267,10 +1312,22 @@ private:
     uint32_t pinViolations = 0;
     std::atomic<StripSignalSource*> deviceSignalSource { nullptr };
     std::atomic<flub::StreamTap*> outputTap { nullptr };
+    std::atomic<bool> deviceSilent { false };
     std::array<std::atomic<flub::StreamTap*>, kMaxStrips> stripInputTaps {}; // docs/13 S02 (setStripInputTap)
     flub::MasterMeter masterMeter; // MASTER METER: process() on the audio thread, prepare() before a device's first callback
     std::atomic<uint32_t> deviceStarts { 0 }, deviceErrors { 0 };
     void enforceOutputPin();
+
+    // Output underruns (OUTPUT UNDERRUNS). The probe and the meter's start()
+    // belong to whoever holds underrunBusy: the message thread waits for it
+    // (the callback holds it for one read), the callback skips its reading.
+    OutputBufferProbeFactory outputProbeFactory;
+    std::atomic<bool> underrunBusy { false };
+    std::unique_ptr<flub::platform::OutputBufferProbe> outputProbe;
+    OutputUnderrunMeter underrunMeter;
+    std::atomic<bool> underrunsMeasured { false };
+    OutputUnderrunMeter::Counts underrunsAtStart; // message thread: the counts when the device started
+    void setOutputProbe (std::unique_ptr<flub::platform::OutputBufferProbe> probe, double sampleRate);
 
     void readDeviceChannelMap (juce::AudioIODevice& device);
     std::array<int, flub::kMaxChannels> stripInputOrder (int firstInput, int stripChannels, bool alsaOrder) const noexcept;

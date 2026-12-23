@@ -111,6 +111,9 @@ void DriftCompensatedFifo::prepare (int numChannels, double producerSampleRate, 
     underruns.store (0, std::memory_order_relaxed);
     overflows.store (0, std::memory_order_relaxed);
     overflowDrops.store (0, std::memory_order_relaxed);
+    lowestMsStat.store (0.0f, std::memory_order_relaxed);
+    highestMsStat.store (0.0f, std::memory_order_relaxed);
+    resetLevelRange();
 
     setConsumerFormat (consumerSampleRate, consumerMaxBlockSize);
 }
@@ -288,6 +291,22 @@ void DriftCompensatedFifo::startStreaming (double fillFrames) noexcept
     streamingStat.store (true, std::memory_order_relaxed);
 }
 
+void DriftCompensatedFifo::noteLevels (double before, double after) noexcept
+{
+    const auto highest = static_cast<float> (1000.0 * before / producerRate);
+    const auto lowest = static_cast<float> (1000.0 * after / producerRate);
+    if (levelRangeReset.exchange (false, std::memory_order_relaxed))
+    {
+        highestMsStat.store (highest, std::memory_order_relaxed);
+        lowestMsStat.store (lowest, std::memory_order_relaxed);
+        return;
+    }
+    if (highest > highestMsStat.load (std::memory_order_relaxed))
+        highestMsStat.store (highest, std::memory_order_relaxed);
+    if (lowest < lowestMsStat.load (std::memory_order_relaxed))
+        lowestMsStat.store (lowest, std::memory_order_relaxed);
+}
+
 void DriftCompensatedFifo::renderFadeToSilence (float* const* dest, int numDestChannels, int numFrames, bool addToDest) noexcept
 {
     const float fadeStep = 1.0f / static_cast<float> (fadeLength);
@@ -432,6 +451,7 @@ bool DriftCompensatedFifo::pull (float* const* dest, int numDestChannels, int nu
 
     if (static_cast<double> (needed) > avail || needed * ch > staging.size())
     {
+        noteLevels (avail, 0.0);
         // Underrun: fade out from the last output value, then re-prime.
         renderFadeToSilence (dest, numDestChannels, numFrames, addToDest);
         underruns.fetch_add (1, std::memory_order_relaxed);
@@ -440,6 +460,7 @@ bool DriftCompensatedFifo::pull (float* const* dest, int numDestChannels, int nu
         return false;
     }
 
+    noteLevels (avail, avail - static_cast<double> (needed));
     ring.pop (staging.data(), needed * ch);
 
     // ---- 5. Band-limited interpolation (Kernel, docs/11 E50) ----------------
@@ -512,6 +533,8 @@ DriftCompensatedFifo::Stats DriftCompensatedFifo::getStats() const noexcept
     s.correctionPpm = correctionPpmStat.load (std::memory_order_relaxed);
     s.resamplerDelayMs = static_cast<float> (1000.0 * fixedDelayFrames() / producerRate);
     s.streaming = streamingStat.load (std::memory_order_relaxed);
+    s.lowestMs = lowestMsStat.load (std::memory_order_relaxed);
+    s.highestMs = highestMsStat.load (std::memory_order_relaxed);
     return s;
 }
 } // namespace flub::app

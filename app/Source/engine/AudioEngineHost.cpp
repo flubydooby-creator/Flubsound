@@ -1205,6 +1205,7 @@ std::vector<AudioEngineHost::CaptureInfo> AudioEngineHost::getCaptures() const
         info.sampleRate = slot.fifo.getProducerSampleRate();
         info.restartError = slot.restartError;
         info.stats = slot.fifo.getStats();
+        info.gaps = slot.capture->getGaps();
         result.push_back (info);
     }
     return result;
@@ -1249,6 +1250,30 @@ bool AudioEngineHost::setOutputTap (flub::StreamTap* tap)
     outputTap.store (tap, std::memory_order_seq_cst);
     uint64_t counter = 0;
     return tap != nullptr || waitForAudioThreadToPass (counter);
+}
+
+void AudioEngineHost::setOutputBufferProbeFactory (OutputBufferProbeFactory factory)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    outputProbeFactory = std::move (factory);
+}
+
+void AudioEngineHost::setOutputProbe (std::unique_ptr<flub::platform::OutputBufferProbe> probe, double sampleRate)
+{
+    // No callback runs, except that JUCE's WASAPI loop may be in its last one
+    // when the device stops: it holds underrunBusy for one reading at a time.
+    while (underrunBusy.exchange (true, std::memory_order_acquire))
+        juce::Thread::yield();
+    outputProbe.swap (probe);
+    underrunMeter.start (sampleRate);
+    underrunBusy.store (false, std::memory_order_release);
+    underrunsMeasured.store (outputProbe != nullptr, std::memory_order_release);
+}
+
+void AudioEngineHost::resetCaptureLevelRanges() noexcept
+{
+    for (auto& slot : captureSlots)
+        slot.fifo.resetLevelRange();
 }
 
 bool AudioEngineHost::setStripInputTap (int strip, flub::StreamTap* tap)
@@ -1550,6 +1575,18 @@ void AudioEngineHost::audioDeviceIOCallbackWithContext (const float* const* inpu
     const uint64_t startNs = steadyNowNs();
     flub::ScopedNoDenormals noDenormals;
 
+    // docs/13 S12: how many frames the device still has, before and after
+    // this callback (OUTPUT UNDERRUNS). A busy probe (the device starts or
+    // stops) is skipped, never waited for.
+    const auto withProbe = [this] (auto&& reading) {
+        if (underrunBusy.exchange (true, std::memory_order_acquire))
+            return;
+        if (outputProbe != nullptr)
+            reading (outputProbe->queuedFrames());
+        underrunBusy.store (false, std::memory_order_release);
+    };
+    withProbe ([&] (int queued) { underrunMeter.callbackBegins (startNs, queued); });
+
     // Promote the device thread once (MMCSS "Pro Audio", time constraint,
     // SCHED_FIFO; threads that are already real-time are left alone). Backends
     // may use a new thread after a restart, so this is tracked per thread. The
@@ -1629,6 +1666,13 @@ void AudioEngineHost::audioDeviceIOCallbackWithContext (const float* const* inpu
     // docs/13 S15: the MASTER meter, at the same point (the device's first two channels).
     masterMeter.process (outputChannelData, std::min (numOutputChannels, 2), numSamples);
 
+    // docs/13 S12: a silent device (the soak) gets zeros instead of all this.
+    // Nothing may write to the outputs after this.
+    if (deviceSilent.load (std::memory_order_relaxed))
+        for (int c = 0; c < numOutputChannels; ++c)
+            if (outputChannelData[c] != nullptr)
+                std::memset (outputChannelData[c], 0, sizeof (float) * static_cast<size_t> (numSamples));
+
     // docs/11 E45: the interval runs on one clock only, so a backend that
     // starts or stops giving host times begins a new run.
     const bool fromHost = context.hostTimeNs != nullptr;
@@ -1639,6 +1683,7 @@ void AudioEngineHost::audioDeviceIOCallbackWithContext (const float* const* inpu
     const auto periodNs = rate > 0.0 ? static_cast<uint64_t> (1.0e9 * static_cast<double> (numSamples) / rate) : uint64_t { 0 };
     const uint64_t endNs = steadyNowNs();
     callbackTiming.record (fromHost ? *context.hostTimeNs : startNs, endNs - startNs, periodNs);
+    withProbe ([&] (int queued) { underrunMeter.callbackEnds (endNs, queued, numSamples); });
 
     callbackCounter.fetch_add (1, std::memory_order_seq_cst);
 }
@@ -1709,6 +1754,9 @@ void AudioEngineHost::audioDeviceAboutToStart (juce::AudioIODevice* device)
     callbackTiming.restartIntervals();
     // docs/13 S15: before this device's first callback; the same rate keeps the measurement.
     masterMeter.prepare (sampleRate);
+    // docs/13 S12: the stream is open, no callback runs yet.
+    underrunsAtStart = underrunMeter.counts();
+    setOutputProbe (outputProbeFactory != nullptr ? outputProbeFactory (*device) : flub::platform::createOutputBufferProbe (*device), sampleRate);
     // docs/11 E53: a device started under another name than the pin (JUCE's
     // own fallback) plays silence from its first callback; the timer closes it.
     pinBlocked.store (outputPin.isNotEmpty() && device->getName() != outputPin, std::memory_order_release);
@@ -1746,6 +1794,7 @@ void AudioEngineHost::audioDeviceStopped()
 {
     engineReady.store (false, std::memory_order_release);
     callbackRunning.store (false, std::memory_order_release);
+    setOutputProbe (nullptr, deviceSampleRate.load (std::memory_order_relaxed)); // the stream closes next
     // A latency probe does not continue on another device start (its
     // recording would mix two devices): takeLatencyProbe hands it back.
     unpublishLatencyProbes();
@@ -2515,12 +2564,23 @@ EngineStatus AudioEngineHost::getStatus() const
         st.numInputChannels = device->getActiveInputChannels().countNumberOfSetBits();
         st.numOutputChannels = device->getActiveOutputChannels().countNumberOfSetBits();
         st.xruns = device->getXRunCount();
+        // JUCE's WASAPI types: "Windows Audio", "... (Low Latency Mode)", "... (Exclusive Mode)".
+        st.xrunsAreMicrophone = st.xruns >= 0 && st.deviceTypeName.startsWith ("Windows Audio");
         st.glitches = deviceManager.getXRunCount();
         st.cpuLoad = deviceManager.getCpuUsage();
     }
     st.running = callbackRunning.load (std::memory_order_acquire) && engineReady.load (std::memory_order_acquire);
     st.callbacks = callbackCounter.load (std::memory_order_relaxed);
     st.callbackTiming = callbackTiming.snapshot();
+    const auto lost = underrunMeter.counts();
+    st.outputUnderruns.measured = st.deviceOpen && underrunsMeasured.load (std::memory_order_acquire);
+    st.outputUnderruns.total = lost.underruns;
+    st.outputUnderruns.totalLostMs = lost.lostMs();
+    if (st.outputUnderruns.measured)
+    {
+        st.outputUnderruns.count = lost.underruns - underrunsAtStart.underruns;
+        st.outputUnderruns.lostMs = 0.001 * static_cast<double> (lost.lostMicros - underrunsAtStart.lostMicros);
+    }
     st.audioThread = audioThreadRealtime;
     st.inputChannelMap = st.deviceOpen || callbackRunning.load (std::memory_order_acquire) ? inputChannelMap : InputChannelMap::None;
     return st;

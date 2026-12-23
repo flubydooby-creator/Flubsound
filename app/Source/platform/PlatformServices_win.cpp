@@ -1703,6 +1703,7 @@ public:
     }
 
     bool isRunning() const override { return running.load (std::memory_order_acquire); }
+    CaptureGaps getGaps() const override { return continuity.counts(); }
 
 private:
     static constexpr int kMaxChannels = 8;
@@ -1883,7 +1884,8 @@ private:
                 BYTE* data = nullptr;
                 UINT32 frames = 0;
                 DWORD flags = 0;
-                hr = stream.capture->GetBuffer (&data, &frames, &flags, nullptr, nullptr);
+                UINT64 recordedAt = 0; // the packet's first frame, performance-counter time in 100 ns units
+                hr = stream.capture->GetBuffer (&data, &frames, &flags, nullptr, &recordedAt);
                 if (FAILED (hr))
                     break;
                 if (hr == AUDCLNT_S_BUFFER_EMPTY || frames == 0)
@@ -1899,8 +1901,14 @@ private:
                 // AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY only reports a glitch
                 // *before* this packet (e.g. we were late); the packet itself
                 // is valid and is delivered normally; the consumer side
-                // (DriftCompensatedFifo) absorbs the timing jump.
-                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr)
+                // (DriftCompensatedFifo) absorbs the timing jump. Windows 11
+                // does not even set it when we were late, so the packet's
+                // time is read too (docs/13 S12, CaptureContinuity.h).
+                const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr;
+                continuity.packet ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0 ? 0 : 100 * recordedAt,
+                                   (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0,
+                                   silent ? nullptr : reinterpret_cast<const float*> (data), static_cast<int> (frames), channels);
+                if (silent)
                 {
                     // Deliver silence explicitly so downstream timing stays continuous.
                     for (UINT32 done = 0; done < frames;)
@@ -1941,6 +1949,7 @@ private:
         if (! openStream (stream, startupError))
             return;
 
+        continuity.begin (static_cast<double> (config.sampleRate));
         running = true;
         SetEvent (startedEvent.handle);
 
@@ -1954,6 +1963,7 @@ private:
 
     Config config;
     FrameCallback callback;
+    CaptureContinuity continuity;
     std::string startupError; // written by the thread before it signals/exits
     std::atomic<bool> running { false };
     ScopedHandle thread, stopEvent, startedEvent;

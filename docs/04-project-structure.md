@@ -266,6 +266,9 @@ Flubsound/
 │   │   ├── RoutingTestFakes.h              fake AppAudioRouter / captures shared by the E47 / E55 routing tests
 │   │   ├── test_app_device_selection.cpp   docs/11 E51: endpoint identities, explicit output selection, hot-plug on another USB port, sleep / resume, exclusive-mode retries, the safe speaker profile
 │   │   ├── test_app_device_soak.cpp        docs/11 E53: the device soak's command line, the callback hooks (no allocation, free or lock), the output pin, a virtual run and its report, pulse triage, --replay, --dump at the stream start, refusals, a stalled callback
+│   │   ├── test_app_silent_device.cpp      docs/13 S12: every sample handed to a silent device is 0 in every state, the silent soak still finds a fault, the default output refused
+│   │   ├── test_app_underruns.cpp          docs/13 S12: one stalled callback is one output underrun, the words in the header / Settings / event log, the watchdog, the FIFO's level range
+│   │   ├── test_app_capture_soak.cpp       docs/13 S12: the capture soak's command line, comparer, source player and virtual runs (clean, 5760 frames lost, a source that ends)
 │   │   ├── test_app_latency_measure.cpp    docs/11 E42c / E42d: the buffer per latency profile and the back-off, the controller's persistence, the live measurement through a fake loopback, weak / silent / echo results, the probe on the audio thread, restarts and cancels, the Settings › Audio texts
 │   │   ├── test_app_neural_cleanup.cpp     docs/03 §16: the Chat strip's neural voice cleanup switch: off by default, Active (+960 samples on Chat only), Low Latency / 512-sample / 44.1 kHz reasons and fixes, the Settings switch and Status line; safety frames from the device start's engine; the model follows the Chat strip on a layout change, persisted
 │   │   ├── test_app_device_types.cpp       R1.2: Settings › Audio's DEVICE TYPE note (ASIO / exclusive mode / PipeWire, stand-in types; the Windows way in for other apps, under the selector, which it never moves, and above the LATENCY panel), ASIO offered exactly with FLUB_ASIO
@@ -366,6 +369,7 @@ Flubsound/
 │   ├── test_parameters_headroom.cpp        docs/11 E11 / E05 / E19: layout version 3 parameters, the chain's static-boost model and automatic preamp, named maximizer styles
 │   ├── test_signal_hygiene.cpp             docs/11 E10: the rate-aware saturator table, alias rows, residual-path DC blockers, the capture FIFO's sanitiser
 │   ├── test_soak.cpp                       docs/11 E53: DiscontinuityDetector on clean and damaged programme, the 10 s chain soak under automation, injected faults, the opt-in band check, the soak programme the same on every compiler, the bypass reference at +10 / +16 / +22 dB input gain
+│   ├── test_glitch_counters.cpp            docs/13 S12: OutputUnderrunMeter against a simulated shared-mode device, CaptureContinuity on measured packet times
 │   ├── test_stream_tap.cpp                 StreamTap (docs/11 E53): chunk positions, mono to both sides, whole-chunk drops counted, an allocation-free write(), a writer and a reader on two threads
 │   ├── test_cli_analyze.cpp                flubsound-cli analyze --events / --bands / --glitches / --spatial / --focus-ild and the content / suggest sections (docs/11 E60 / E53 / E24 / E34)
 │   ├── test_content_analysis.cpp           docs/11 E34: ContentAnalysis readings, block-size independence, the Smart law, Smart Punch on a limited master, bit-identity, the preset flag
@@ -408,7 +412,7 @@ Flubsound/
 │       ├── quality-report.py               runs every tests/quality_targets.json row through `flubsound-cli quality`: met / known gap / REGRESSED; --update-recorded (docs/11 E59)
 │       ├── soak.py                         the soak matrix (user rows, Low Latency, 44.1 kHz, parameter fuzz) for N minutes each through `flubsound-cli soak` (docs/11 E53)
 │       ├── hv-vp-runtime.py                CI's pipewire job, as root: samples each vCPU's Hyper-V run time (HV_X64_MSR_VP_RUNTIME) every millisecond for the xrun case's attribution (docs/11 E48)
-│       ├── device-soak.py                  runs `Flubsound Pro --device-soak` rows (low-default, low-min, shared; default for long runs) one after the other and prints one table (docs/06 §11.1, docs/11 E53)
+│       ├── device-soak.py                  runs `Flubsound Pro --device-soak` rows (low-default, low-min, shared; default for long runs; capture) one after the other and prints one table; `--silent` (docs/06 §11.1, docs/11 E53, docs/13 S12)
 │       ├── package-desktop.sh              the CI test package per OS: folder + Inno Setup installer (Windows), .zip + .dmg (macOS), .tar.gz with install.sh (Linux)
 │       └── TESTING.txt                     the tester's notes shipped in every test package
 │
@@ -431,6 +435,8 @@ Flubsound/
 │       │   ├── EngineController.{h,cpp}    the façade the UI talks to: strips, parameters, presets, device, routing, advice
 │       │   ├── AppRouting.{h,cpp}          executable → strip map; endpoint routing or per-process capture (a second constructor injects the router); the doubling guard, route journal and Tournament mode (docs/11 E47 / E55)
 │       │   ├── OverloadWatchdog.h          CPU-overload decision logic (load + glitch counter per 2 Hz poll, hysteresis)
+│       │   ├── OutputUnderrunMeter.h       counts the gaps a shared-mode output really played, from its buffer level and the clock (docs/13 S12)
+│       │   ├── DropoutText.h               the words for output underruns, xruns and microphone glitches, shared by the header, Settings and the event log
 │       │   ├── AutoLoadReducer.h           opt-in overload response: latency-profile step-down ladder (rate limited, never back up)
 │       │   ├── BufferPolicy.h              the device buffer per latency profile (`buffer::choose`) and the glitch back-off (`buffer::Backoff`) (docs/11 E42c)
 │       │   ├── LatencyMeasurement.{h,cpp}  the in-app latency measurement: `latency::ProbeSession` (sweeps played and recorded in the device callback), `analyse`, the split, the playback estimate and the grade (docs/11 E42d)
@@ -447,6 +453,8 @@ Flubsound/
 │       │   ├── PlatformServices.h          the fixed interface: GlobalHotkeys, AppAudioRouter, ProcessLoopbackCapture, AudioEndpoints, SystemTuning
 │       │   ├── PlatformServicesInternal.h  shared private helpers (chord validation, F-key and navigation-key encoding)
 │       │   ├── PlatformServices_common.cpp KeyChord formatting / validation, "unsupported" fallbacks for other OSes
+│       │   ├── OutputBufferProbe.{h,cpp}   frames queued in the open WASAPI shared-mode output stream (docs/13 S12)
+│       │   ├── CaptureContinuity.h         frames Windows lost in a per-app capture, from the packets' time stamps (docs/13 S12)
 │       │   ├── PlatformServices_win.cpp    Windows: Win32/COM only (hotkeys, sessions, process loopback, MMCSS, EcoQoS)
 │       │   ├── PlatformServices_mac.mm     macOS: Carbon hotkeys, transport type, time-constraint thread policy
 │       │   ├── PlatformServices_linux.cpp  Linux: X11 hotkeys (XGrabKey, libX11 via dlopen), Wayland hotkeys (GlobalShortcuts portal, libdbus-1 via dlopen), pactl-based routing to the null sinks, SCHED_FIFO tuning and RealtimeKit (libdbus-1 via dlopen), ALSA capture channel maps (libasound via dlopen)
@@ -458,6 +466,8 @@ Flubsound/
 │       │   ├── TrayIcon.{h,cpp}            tray / menu-bar icon, quick menu and the quick-controls flyout
 │       │   ├── HotkeyManager.{h,cpp}       registers the system-wide shortcuts through PlatformBridge; per-action registration status
 │       │   ├── DeviceSoak.{h,cpp}          `--device-soak`: the headless real-device soak of the full engine (pinned output, programme in the callback, automation, StreamTap watch, triage, `--replay`, `--dump`) and its virtual device type (docs/06 §11.1, docs/11 E53)
+│       │   ├── CaptureSoak.{h,cpp}         `--device-soak --capture-source`: a program without a window plays known music, Flubsound captures it, every frame is compared (docs/06 §11.1, docs/13 S12)
+│       │   ├── ProgrammeComparer.{h,cpp}   the capture soak's comparison: lost, extra, altered and silent frames of a captured stream against the programme rendered again
 │       │   ├── RemoteControl.{h,cpp}       listens on the `ctl` socket and runs each request on the message thread (docs/11 E56)
 │       │   └── ScreenshotDriver.{h,cpp}    headless render: synthetic audio, 60 Hz pacing, PNG snapshot, exit codes 0 / 1 / 2
 │       └── ui/                             L5 GUI (message thread only)

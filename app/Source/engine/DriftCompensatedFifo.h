@@ -97,6 +97,11 @@ public:
         float correctionPpm = 0.0f;     // PI controller output (+ = consuming faster)
         float resamplerDelayMs = 0.0f;  // the resampler's fixed delay (fixedDelayFrames at the producer rate)
         bool streaming = false;         // false while priming / after an underrun
+        // docs/13 S12: the real level, unsmoothed, since resetLevelRange()
+        // (or prepare()): the least left in the ring after a block was taken
+        // out - the margin before an underrun, 0 at one - and the most in it
+        // before one was. Both 0 until a block has streamed.
+        float lowestMs = 0.0f, highestMs = 0.0f;
     };
 
     /** docs/11 E50 Phase A: the fractional-delay kernel. Row p of the table
@@ -172,6 +177,9 @@ public:
     void restart() noexcept;
 
     Stats getStats() const noexcept;
+    /** Starts a new window for Stats::lowestMs / highestMs with the next
+        block. Any thread. */
+    void resetLevelRange() noexcept { levelRangeReset.store (true, std::memory_order_relaxed); }
 
 private:
     static constexpr int kChunkFrames = 1024; // producer conversion chunk
@@ -189,6 +197,7 @@ private:
     double computeTargetFrames() const noexcept;
     void renderFadeToSilence (float* const* dest, int numDestChannels, int numFrames, bool addToDest) noexcept;
     void startStreaming (double fillFrames) noexcept;
+    void noteLevels (double before, double after) noexcept;
 
     // Shared
     SpscRing<float> ring;
@@ -222,5 +231,7 @@ private:
     std::atomic<uint64_t> underruns { 0 }, overflows { 0 }, overflowDrops { 0 };
     std::atomic<float> fillMsStat { 0.0f }, targetMsStat { 0.0f }, correctionPpmStat { 0.0f };
     std::atomic<bool> streamingStat { false };
+    std::atomic<bool> levelRangeReset { true };
+    std::atomic<float> lowestMsStat { 0.0f }, highestMsStat { 0.0f };
 };
 } // namespace flub::app

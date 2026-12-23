@@ -1,6 +1,7 @@
 #include "DeviceSoak.h"
 
 #include "diagnostics/ProcessStats.h"
+#include "engine/DropoutText.h"
 
 #include "flub/common/AudioBlock.h"
 #include "flub/engine/Protection.h"
@@ -96,6 +97,18 @@ bool parseSeconds (const juce::String& token, double& seconds)
         return false;
     seconds = t.getDoubleValue();
     return std::isfinite (seconds) && seconds >= 0.0 && seconds <= 24.0 * 3600.0;
+}
+
+/** "<seconds>:<ms>", the length above 0 and at most a second. */
+bool parseStall (const juce::String& text, double& seconds, double& ms)
+{
+    double at = 0.0, length = 0.0;
+    if (! parseSeconds (text.upToFirstOccurrenceOf (":", false, false), at) || ! parseSeconds (text.fromFirstOccurrenceOf (":", false, false), length)
+        || length <= 0.0 || length > 1000.0)
+        return false;
+    seconds = at;
+    ms = length;
+    return true;
 }
 
 juce::var v64 (int64_t value)
@@ -270,6 +283,52 @@ bool parseDeviceSoakCommandLine (const juce::StringArray& args, DeviceSoakOption
         }
     }
     options.allowAudible = args.contains ("--allow-audible");
+    options.silentDevice = args.contains ("--silent-device");
+    if (args.contains ("--stall") && ! parseStall (valueOf (args, "--stall"), options.stallAtSeconds, options.stallMs))
+    {
+        error = "--stall needs a programme time and a length, <seconds>:<ms> (up to 1000 ms), e.g. --stall 60:30";
+        return false;
+    }
+
+    // docs/13 S12: the capture soak and its source program (shell/CaptureSoak.h).
+    options.audible = args.contains ("--audible");
+    options.soakSource = args.contains ("--soak-source");
+    if (args.contains ("--capture-source"))
+    {
+        options.captureSource = valueOf (args, "--capture-source");
+        if (options.captureSource.isEmpty())
+        {
+            error = "--capture-source needs the output the source program plays on (see --device-soak --list)";
+            return false;
+        }
+        if (options.audible && options.silentDevice)
+        {
+            error = "--audible and --silent-device contradict each other";
+            return false;
+        }
+        options.silentDevice = ! options.audible;
+        if (options.replay != juce::File() || options.ui || ! options.dumpAt.empty())
+        {
+            error = "a capture soak (--capture-source) takes no --replay, --ui or --dump";
+            return false;
+        }
+    }
+    else if (options.audible)
+    {
+        error = "--audible belongs to a capture soak (--capture-source)";
+        return false;
+    }
+    if (options.soakSource)
+    {
+        const auto control = valueOf (args, "--control"), status = valueOf (args, "--status");
+        if (control.isEmpty() || status.isEmpty())
+        {
+            error = "--soak-source is started by a capture soak (--capture-source)";
+            return false;
+        }
+        options.controlFile = juce::File::getCurrentWorkingDirectory().getChildFile (control);
+        options.statusFile = juce::File::getCurrentWorkingDirectory().getChildFile (status);
+    }
 
     if (args.contains ("--automation"))
     {
@@ -435,8 +494,8 @@ juce::AudioIODevice* SoakVirtualDeviceType::createDevice (const juce::String& ou
 class DeviceSoak::Programme final : public StripSignalSource
 {
 public:
-    Programme (double rate, int game, int music, const flub::StreamTap& streamTap, int64_t pulseFrame)
-        : generator (rate), gameStrip (game), musicStrip (music), tap (streamTap), pulseAt (pulseFrame)
+    Programme (double rate, int game, int music, const flub::StreamTap& streamTap, int64_t pulseFrame, int64_t stallFrame, double stallLengthMs)
+        : generator (rate), gameStrip (game), musicStrip (music), tap (streamTap), pulseAt (pulseFrame), stallAt (stallFrame), stallMs (stallLengthMs)
     {
         assign (generator, gameStrip, musicStrip);
     }
@@ -457,6 +516,9 @@ public:
         const bool fed = generator.renderStrip (strip, block);
         if (strip == musicStrip && fed)
         {
+            // --stall: this callback is held back once.
+            if (stallAt >= musicPos && stallAt < musicPos + block.numSamples)
+                juce::Thread::sleep (juce::roundToInt (stallMs));
             // Tests: a one-sample impulse of +0.5 (a hard break in value).
             const int64_t pos = musicPos;
             musicPos += block.numSamples;
@@ -474,7 +536,8 @@ private:
     TestSignalGenerator generator;
     const int gameStrip, musicStrip;
     const flub::StreamTap& tap;
-    const int64_t pulseAt;
+    const int64_t pulseAt, stallAt;
+    const double stallMs;
     int64_t musicPos = 0;
     std::atomic<int64_t> startFrame { -1 };
 };
@@ -687,8 +750,10 @@ EngineController::Options DeviceSoak::makeEngineOptions (const DeviceSoakOptions
     o.deviceState = std::move (xml);
     o.outputPin = output;
 
-    o.beforeDeviceOpen = [isVirtual] (AudioEngineHost& host)
+    const bool silent = options.silentDevice;
+    o.beforeDeviceOpen = [isVirtual, silent] (AudioEngineHost& host)
     {
+        host.setDeviceSilent (silent); // --silent-device: before the first callback
         // docs/11 E42c / E53: the soak runs at the buffer it asked for (--buffer,
         // or the device's default) for the whole run. Automatic buffer size is
         // off before the device opens (the temporary settings have no stored
@@ -761,9 +826,10 @@ bool DeviceSoak::resolveDevice (DeviceSoakOptions& options, juce::String& error,
     if (const int defaultIndex = type->getDefaultDeviceIndex (false);
         ! options.allowAudible && defaultIndex >= 0 && defaultIndex < outputs.size() && outputs[defaultIndex] == options.device)
     {
-        error = "\"" + options.device + "\" is the system default output of \"" + options.type
-                + "\", likely the one you listen to; the soak plays a game scene and music up to full scale on it. Nothing was "
-                  "opened. Pick an output nothing is connected to (see --list), or pass --allow-audible";
+        error = "\"" + options.device + "\" is the system default output of \"" + options.type + "\", likely the one you listen to; "
+                + (options.silentDevice ? "the soak would only hand it silence, but it runs beside what you hear"
+                                        : "the soak plays a game scene and music up to full scale on it")
+                + ". Nothing was opened. Pick an output nothing is connected to (see --list), or pass --allow-audible";
         return false;
     }
     if (options.smallestBuffer)
@@ -850,6 +916,7 @@ bool DeviceSoak::readReplay (const juce::File& reportFile, DeviceSoakOptions& op
     options.automation = static_cast<bool> (config.getProperty ("automation", true));
     options.warmupSeconds = static_cast<double> (config.getProperty ("warmupSeconds", 5.0));
     options.injectPulseAtSeconds = static_cast<double> (config.getProperty ("injectPulseAtSeconds", -1.0)); // tests
+    options.silentDevice = static_cast<bool> (config.getProperty ("silentDevice", false));
     if (options.bufferSize <= 0 || options.minutes <= 0.0)
     {
         error = reportFile.getFullPathName() + " has no device format or no frames to replay";
@@ -978,7 +1045,8 @@ bool DeviceSoak::start (juce::String& error)
     analysis->prepare (sampleRate, blockSize, gameStrip, musicStrip);
     tap.prepare (static_cast<int> (kTapSeconds * sampleRate));
     const int64_t pulse = options.injectPulseAtSeconds >= 0.0 ? framesFor (options.injectPulseAtSeconds) : -1;
-    programme = std::make_unique<Programme> (sampleRate, gameStrip, musicStrip, tap, pulse);
+    const int64_t stall = options.stallAtSeconds >= 0.0 ? framesFor (options.stallAtSeconds) : -1;
+    programme = std::make_unique<Programme> (sampleRate, gameStrip, musicStrip, tap, pulse, stall, options.stallMs);
     hooksAttached = true;
     host.setOutputTap (&tap);
     host.setDeviceSignalSource (programme.get());
@@ -999,6 +1067,9 @@ bool DeviceSoak::start (juce::String& error)
     timing0 = timingPrev = status.callbackTiming;
     xrunsDevice0 = xrunsDevice = status.xruns;
     glitches0 = glitches = status.glitches;
+    underrunsMeasured = status.outputUnderruns.measured;
+    underruns0 = underruns = status.outputUnderruns.total;
+    lostMs0 = lostMs = status.outputUnderruns.totalLostMs;
     startCount0 = seenStarts = host.getDeviceStartCount();
     errorCount0 = host.getDeviceErrorCount();
     swaps0 = host.getCompletedSwaps();
@@ -1448,6 +1519,14 @@ void DeviceSoak::sampleStatus (bool force)
         lastLate = static_cast<int64_t> (total.late);
         lastOverBudget = static_cast<int64_t> (total.overBudget);
     }
+    if (status.outputUnderruns.total > underruns)
+    {
+        // The meter tells an underrun some 30 ms after it; read once a second.
+        if (underrunTimes.size() < static_cast<size_t> (kMaxListedTimes))
+            underrunTimes.emplace_back (at, status.outputUnderruns.totalLostMs - lostMs);
+        underruns = status.outputUnderruns.total;
+        lostMs = status.outputUnderruns.totalLostMs;
+    }
     if (status.deviceOpen)
     {
         cpuSum += status.cpuLoad;
@@ -1455,6 +1534,7 @@ void DeviceSoak::sampleStatus (bool force)
         ++cpuSamples;
         xrunsDevice = status.xruns;
         glitches = status.glitches;
+        underrunsMeasured = underrunsMeasured || status.outputUnderruns.measured;
     }
 
     if (force || now - lastProcessMs >= kProcessIntervalMs)
@@ -1575,6 +1655,8 @@ void DeviceSoak::buildReport (const juce::String& reason)
     const int64_t tapDropped = tap.framesDropped();
     const uint32_t swaps = controller.getHost().getCompletedSwaps() - swaps0;
     const auto watchdog = controller.getOverloadState();
+    const uint64_t underrunCount = underruns - underruns0;
+    const double underrunLostMs = lostMs - lostMs0;
 
     root->setProperty ("flubsoundDeviceSoak", kReportVersion);
     root->setProperty ("clock", clock == Clock::Device ? "device" : "virtual");
@@ -1596,6 +1678,9 @@ void DeviceSoak::buildReport (const juce::String& reason)
     if (options.injectPulseAtSeconds >= 0.0)
         config->setProperty ("injectPulseAtSeconds", options.injectPulseAtSeconds); // tests; --replay repeats it
     config->setProperty ("allowAudible", options.allowAudible);
+    config->setProperty ("silentDevice", options.silentDevice);
+    if (options.stallAtSeconds >= 0.0)
+        config->setProperty ("stall", juce::Array<juce::var> { options.stallAtSeconds, options.stallMs }); // [seconds, ms]; a replay leaves it out
     config->setProperty ("ui", options.ui);
     config->setProperty ("programme", "TestSignalGenerator: Game71 on " + controller.getStripName (gameStrip) + ", Music on "
                                           + controller.getStripName (musicStrip) + ", each at " + juce::String (kProgrammeGainDb, 0) + " dB");
@@ -1618,6 +1703,7 @@ void DeviceSoak::buildReport (const juce::String& reason)
     dev->setProperty ("errorMessages", errorList);
     dev->setProperty ("pinViolations", static_cast<int> (controller.getHost().getPinViolations()));
     dev->setProperty ("audioThread", status.audioThread.describe());
+    dev->setProperty ("silent", controller.getHost().isDeviceSilent()); // it was handed zeros only
     root->setProperty ("device", juce::var (dev));
 
     const int64_t programmeStart = programme != nullptr ? programme->getStartFrame() : -1;
@@ -1656,7 +1742,14 @@ void DeviceSoak::buildReport (const juce::String& reason)
     };
     t->setProperty ("lateAt", timesToVar (lateTimes));             // [seconds, longest interval ms of that second]
     t->setProperty ("overBudgetAt", timesToVar (overBudgetTimes)); // [seconds, peak load of that second]
+    auto* lost = obj(); // docs/13 S12: what the output really ran out of (shared-mode WASAPI)
+    lost->setProperty ("measured", underrunsMeasured);
+    lost->setProperty ("count", v64 (underrunCount));
+    lost->setProperty ("lostMs", round3 (underrunLostMs));
+    lost->setProperty ("at", timesToVar (underrunTimes)); // [seconds (read once a second), ms lost since the one before]
+    t->setProperty ("outputUnderruns", juce::var (lost));
     t->setProperty ("xrunsDevice", xrunsDevice < 0 ? -1 : xrunsDevice - std::max (0, xrunsDevice0));
+    t->setProperty ("xrunsDeviceAre", xrunsDevice < 0 ? "not reported" : (status.xrunsAreMicrophone ? "microphone glitches" : "the device's own count"));
     t->setProperty ("glitchesJuce", glitches - glitches0);
     t->setProperty ("cpuLoadMean", cpuSamples > 0 ? round3 (cpuSum / cpuSamples) : 0.0);
     t->setProperty ("cpuLoadMax", round3 (cpuMax));
@@ -1939,7 +2032,7 @@ void DeviceSoak::buildReport (const juce::String& reason)
     // A virtual clock runs as fast as it can between message-loop passes:
     // its intervals and loads say nothing about real time.
     const bool timingFindings = clock == Clock::Device
-                                && (timing.late > 0 || timing.overBudget > 0 || (xrunsDevice > 0 && xrunsDevice > xrunsDevice0));
+                                && (timing.late > 0 || timing.overBudget > 0 || underrunCount > 0 || (xrunsDevice > 0 && xrunsDevice > xrunsDevice0));
     const bool deviceFindings = errors > 0 || starts > 0;
     const bool findings = detections > 0 || timingFindings || deviceFindings || tapDropped > 0;
     exitCode = aborted ? 4 : (findings ? 1 : 0);
@@ -1949,7 +2042,7 @@ void DeviceSoak::buildReport (const juce::String& reason)
     // Summary
     juce::String s;
     s << "Flubsound device soak (" << (clock == Clock::Device ? "real device" : "virtual device") << ")\n";
-    s << "  output    " << deviceName << "  [" << deviceType << "]\n";
+    s << "  output    " << deviceName << "  [" << deviceType << "]" << (controller.getHost().isDeviceSilent() ? "; SILENT: it was handed zeros only" : "") << "\n";
     s << "  format    " << juce::String (sampleRate, 0) << " Hz, " << blockSize << " samples (" << juce::String (periodMs, 2)
       << " ms), engine " << juce::String (latency.engineMs, 1) << " ms; profile " << profileName (options.profile) << " at start\n";
     s << "  ran       " << juce::String (secondsAt (frames), 1) << " s of " << juce::String (options.minutes * 60.0, 1) << " s (wall "
@@ -1962,7 +2055,9 @@ void DeviceSoak::buildReport (const juce::String& reason)
       << " % of the period)\n";
     s << "            interval p99.9 " << juce::String (timing.interval.percentileNs (0.999) * 1.0e-6, 2) << " ms, max "
       << juce::String (static_cast<double> (timing.interval.maxNs) * 1.0e-6, 2) << " ms; late " << static_cast<juce::int64> (timing.late)
-      << ", over budget " << static_cast<juce::int64> (timing.overBudget) << "; xruns: device "
+      << ", over budget " << static_cast<juce::int64> (timing.overBudget) << "; "
+      << (underrunsMeasured ? dropouts::describeOutputUnderruns (underrunCount, underrunLostMs) : juce::String ("output underruns not measured on this device type"))
+      << "; xruns: device "
       << (xrunsDevice < 0 ? juce::String ("not reported") : juce::String (xrunsDevice - std::max (0, xrunsDevice0))) << ", JUCE "
       << (glitches - glitches0) << "\n";
     s << "            intervals of at least 2 / 3 / 5 / 10 periods: " << atLeast (timing.interval, 2.0 * periodNs) << " / "

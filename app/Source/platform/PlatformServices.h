@@ -46,6 +46,7 @@
 // ($XDG_CONFIG_HOME/autostart/flubsound-pro.desktop).
 #pragma once
 
+#include "CaptureContinuity.h"
 #include "flub/common/Realtime.h"
 
 #include <cstdint>
@@ -342,6 +343,10 @@ public:
     virtual bool start (uint32_t processId, bool includeProcessTree, double sampleRate, int numChannels, FrameCallback callback, std::string& error) = 0;
     virtual void stop() = 0;
     virtual bool isRunning() const = 0;
+    /** docs/13 S12: what the OS lost before the capture delivered it
+        (CaptureContinuity.h), since this object was created; measured ==
+        false where the platform tells nothing. Any thread. */
+    virtual CaptureGaps getGaps() const { return {}; }
 
     static std::unique_ptr<ProcessLoopbackCapture> create();
 };

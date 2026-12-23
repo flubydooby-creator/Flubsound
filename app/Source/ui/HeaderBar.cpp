@@ -2,6 +2,7 @@
 
 #include "FlubLookAndFeel.h"
 #include "Theme.h"
+#include "engine/DropoutText.h"
 
 #include <cmath>
 
@@ -515,9 +516,9 @@ HeaderBar::CpuReadout HeaderBar::formatCpuReadout (const EngineStatus& status, c
         r.value << " pk " << juce::roundToInt (overload.lastPeakLoad * 100.0) << "%";
         r.warn = r.warn || overload.lastPeakLoad >= 0.9;
     }
-    if (status.xruns >= 0) // only devices that report xruns themselves
+    if (dropouts::isCounted (status)) // measured at the output, or the device's own count (docs/13 S12)
     {
-        const auto xr = kDot + juce::String (status.xruns) + " xr";
+        const auto xr = kDot + juce::String (static_cast<juce::int64> (dropouts::count (status))) + " xr";
         r.value << xr;
         r.compactValue << xr;
     }
@@ -535,8 +536,12 @@ juce::String HeaderBar::describeCpu (const EngineStatus& status, const OverloadW
     if (overload.lastPeakLoad >= 0.0)
         t << "; peak " << juce::roundToInt (overload.lastPeakLoad * 100.0)
           << " % (the slowest 0.1 % of the callbacks in the last half second)";
-    if (status.xruns >= 0)
-        t << "; " << status.xruns << (status.xruns == 1 ? " xrun" : " xruns") << " reported by the device since it started";
+    if (status.outputUnderruns.measured)
+        t << "; " << dropouts::describeOutputUnderruns (status.outputUnderruns.count, status.outputUnderruns.lostMs) << " since the device started";
+    else if (dropouts::isCounted (status))
+        t << "; " << dropouts::counted (dropouts::count (status), "xrun", "xruns") << " reported by the device since it started";
+    if (const auto mic = dropouts::describeMicrophone (status); mic.isNotEmpty())
+        t << "; " << mic << " (gaps in the input, not in what you hear)";
     if (overload.overloaded)
     {
         t << "\nOverload: the audio callback is running out of time (sustained load or peak callbacks of 90 % or more, or repeated dropouts; peak "
@@ -721,8 +726,8 @@ void HeaderBar::updateStatus()
     latencyText = newLatency;
     cpu = newCpu;
 
-    // The readout widens while the device reports xruns (the count follows the CPU %).
-    if (const bool wide = status.deviceOpen && status.xruns >= 0; wide != wideReadout)
+    // The readout widens while dropouts are counted (the count follows the CPU %).
+    if (const bool wide = status.deviceOpen && dropouts::isCounted (status); wide != wideReadout)
     {
         wideReadout = wide;
         resized();
