@@ -476,15 +476,15 @@ TEST_CASE ("KnownGap closed (docs/13 S06) - Signature just after a note starts: 
     CHECK_LE (rowOf (b, "sine997").onsetDb, -120.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S11) - a 5.5 dB bass shelf at 55 Hz with its protection: -37.3 dB on a bass interval at -6 dBFS (target -45 dB), -73.7 dB at -12 dBFS")
+TEST_CASE ("Bass protection (docs/13 S11) - a 5.5 dB bass shelf at 55 Hz with its protection: a bass interval at -6 dBFS reads the aim of -55 dB or lower (was -37.3 dB), at -12 dBFS too (was -73.7 dB)")
 {
     const auto r = steadyWith (valuesFor ({ "--mode", "music", "--set", "bass.boost=5.5", "bass.freq=55", "bass.protect=-4" }), kSteadyBass, {}, false);
     measured ("shelf, bass interval -6 dBFS IMD", rowOf (r, "bassInterval", -6.0).imdDb);
     measured ("shelf, bass interval -12 dBFS IMD", rowOf (r, "bassInterval", -12.0).imdDb);
-    // KNOWN_GAP: target <= -45 dB from the protection stage per docs/13 S11
-    // (the audit: -37.3 at -6 dBFS, -73.7 at -12 dBFS).
-    CHECK_NEAR (rowOf (r, "bassInterval", -6.0).imdDb, -37.30, 0.5);
-    CHECK_NEAR (rowOf (r, "bassInterval", -12.0).imdDb, -73.7, 0.5);
+    // The target is -45 dB, the aim -55 dB; the protection's gain followed the
+    // 13 Hz beat until its level was held (SustainHold): -96.7 / -120.7 dB.
+    CHECK_LE (rowOf (r, "bassInterval", -6.0).imdDb, -55.0);
+    CHECK_LE (rowOf (r, "bassInterval", -12.0).imdDb, -73.7);
 }
 
 TEST_CASE ("Per-stage readings attribute a residual to the stage that makes it: the saturator at 12 dB drive alone reads it, the EQ alone and the chain without the saturator do not")

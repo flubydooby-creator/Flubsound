@@ -6,7 +6,8 @@
 //   2. Mono bass     : stereo only. Per channel LR4 split at monoBelowHz;
 //                      out_c = (low_L + low_R) / 2 + high_c.
 //   3. Adaptive shelf: detector = linked max_c |LP2_150Hz (x_c)| -> 25 ms peak
-//                      hold -> 10 / 150 ms peak follower -> level L (dBFS).
+//                      hold -> 10 / 150 ms peak follower -> sustain hold
+//                      (SustainHold.h, docs/13 S11) -> level L (dBFS).
 //                      excess = L + boostDb - protectThresholdDb
 //                      withdraw = clamp (softKnee6dB (excess), 0, boostDb);
 //                      low shelf (Q 0.7, half gain at boostFrequency) with
@@ -16,7 +17,8 @@
 //                      splitProtection (docs/11 E02 (a)): sub = LR4 low
 //                      at 85 Hz -> 25 ms hold -> 10 / 150 ms follower;
 //                      punch = the detector LP above with an 8 ms hold.
-//                      The shelf withdraws the sub's excess, a bell (Q 0.5
+//                      Each level through its own sustain hold, then
+//                      the shelf withdraws the sub's excess, a bell (Q 0.5
 //                      at 0.8 sqrt (60 Hz x detector LP)) cuts what the
 //                      punch prediction exceeds beyond that (at most the
 //                      shelf's boost at the bell), each through a
@@ -138,6 +140,7 @@ constexpr float kDetectorAttackMs = 10.0f;
 constexpr float kDetectorReleaseMs = 150.0f;
 constexpr float kShelfGainSmoothMs = 5.0f;
 constexpr float kProtectionKneeDb = 6.0f;
+constexpr double kDetectorFallDbPerSecond = 8685.8896 / kDetectorReleaseMs; // the follower's release in dB: 20 log10 (e) per time constant
 constexpr double kHoldMs = 25.0; // half a period of 20 Hz
 
 // 4. Harmonics.
@@ -323,6 +326,7 @@ void BassEngine::BandProtector::reset (float envLevel) noexcept
 {
     hold.reset();
     env.reset (envLevel);
+    sustain.reset (gainToDb (envLevel));
     held = 0.0f;
     valleyDb = gainToDb (envLevel);
     holdTicks = countdown = spacingLast = spacingPrev = 0;
@@ -387,11 +391,13 @@ void BassEngine::prepare (const ProcessSpec& newSpec)
 
     detectorHold.prepare (sr, kHoldMs);
     detectorEnv.prepare (sr, kDetectorAttackMs, kDetectorReleaseMs);
+    detectorSustain.prepare (controlRate, kDetectorFallDbPerSecond);
     subProtect.hold.prepare (sr, kSubHoldMs);
     punchProtect.hold.prepare (sr, kPunchHoldMs);
     for (auto* band : { &subProtect, &punchProtect })
     {
         band->env.prepare (sr, kDetectorAttackMs, kDetectorReleaseMs);
+        band->sustain.prepare (controlRate, kDetectorFallDbPerSecond);
         band->maxTicks = std::max (1, static_cast<int> (kProgramMaxSpacingMs * 0.001 * controlRate));
         band->releaseCoeff = static_cast<float> (std::exp (-1.0 / (kProgramReleaseMs * 0.001 * controlRate)));
         band->valleyCoeff = static_cast<float> (std::exp (-1.0 / (kValleyRiseMs * 0.001 * controlRate)));
@@ -818,6 +824,7 @@ void BassEngine::clearAllStates() noexcept
     tightLp.fill ({});
     detectorHold.reset();
     detectorEnv.reset (0.0f);
+    detectorSustain.reset();
     clearHarmonics();
     tightShaper.reset();
     tightLowHold.reset();
@@ -914,8 +921,10 @@ void BassEngine::controlTick() noexcept
     // the excess (never beyond the whole boost: this stage never cuts). The
     // net shelf gain is what gets smoothed (5 ms), so a boost change and the
     // protection's reaction to it can never pull the gain in opposite
-    // directions for a moment.
-    const float levelDb = gainToDb (detectorEnv.get());
+    // directions for a moment. The level is the detector's, held from peak to
+    // peak while the bass is sustained (docs/13 S11): a beating chord gets one
+    // steady withdrawal instead of one per beat.
+    const float levelDb = detectorSustain.process (gainToDb (detectorEnv.get()));
     float withdraw = std::clamp (softKnee (levelDb + boost - threshold), 0.0f, boost);
     float bellCut = 0.0f;
     if (splitRunning)
@@ -925,7 +934,8 @@ void BassEngine::controlTick() noexcept
         // still exceeds after that is taken by the 60-150 Hz bell, at most
         // as deep as the shelf's boost at its centre. Each goes through its
         // program-dependent hold.
-        const float subDb = gainToDb (subProtect.env.get()), punchDb = gainToDb (punchProtect.env.get());
+        const float subDb = subProtect.sustain.process (gainToDb (subProtect.env.get()));
+        const float punchDb = punchProtect.sustain.process (gainToDb (punchProtect.env.get()));
         const float subWithdraw = subProtect.update (subDb, std::clamp (softKnee (subDb + boost - threshold), 0.0f, boost));
         const float fullWithdraw = std::clamp (softKnee (punchDb + boost - threshold), 0.0f, boost);
         bellCut = punchProtect.update (punchDb, std::max (0.0f, fullWithdraw - subWithdraw));

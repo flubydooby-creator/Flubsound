@@ -264,6 +264,7 @@ All one-pole time constants are 63 % rise times: `c = exp(−1 / (τ · rate))` 
 | Primitive | Law | Used by |
 |---|---|---|
 | `EnvelopeFollower` | `env = x + c (env − x)`, with c = attack if x > env, else release (branching peak follower) | transient-shaper pairs; bass protection detector (10/150 ms); harmonics envelope (0.5/50 ms) |
+| `SustainHold` | a level in dB, held from peak to peak once it comes back to the same peak within 300 ms (§4.3.3) | bass protection levels (classic, sub, punch) |
 | `GainSmoother` | `state = t + c (state − t)` in **dB**, with c = attack when the *detector level is rising* (see below) | dynamic EQ, de-mud, presence, compressor |
 | `MeanSquareFollower` | `ms = x² + c (ms − x²)`, state in `double` | RMS meters (`analysis/PeakMeters.h`), loudness followers (`analysis/LoudnessFollower.h`). The clarity detectors use their own float mean squares with the same law. |
 | `LinearSmoothedValue` | linear ramp over `max(1, ⌊fs·ms/1000⌋)` steps; the last step lands **exactly** on the target | gains, mixes, crossfades (end points must be exactly 0 or 1) |
@@ -987,7 +988,7 @@ The protection works per sample for detection and per control tick for the gain:
 
 ```
 detector      d[n]  = max_c | LP2_{fd}(x_c[n]) |,   fd = max(150 Hz, 1.5 · boostFrequency')
-level         L     = 20 log10( EnvFollower_{10 ms att, 150 ms rel}( PeakHold_25ms(d) ) )
+level         L     = SustainHold( 20 log10( EnvFollower_{10 ms att, 150 ms rel}( PeakHold_25ms(d) ) ) )
 predicted     e     = L + boost' − protect'                       (dB over the cap, full boost assumed)
 withdrawal    w     = clamp( softKnee(e), 0, boost' )
                       softKnee(e) = 0              for e <= −3
@@ -1003,6 +1004,23 @@ Why each piece is there:
 - **Net-gain smoothing.** The 5 ms smoothing is applied to the *net* shelf gain, so a boost change and the protection's reaction cannot pull the gain in opposite directions for a moment.
 - **Telemetry.** It smooths the withdrawal itself. It is exactly 0 on quiet material while the boost is automated, instead of flashing the shelf's 5 ms lag as "protection".
 - **Peak hold.** The 25 ms hold (§0.9) makes a steady bass note read as a constant, so the protection does not gain-modulate it.
+- **Sustain hold** (`dsp/SustainHold.h`, control rate; [13 S11](13-studio-grade-roadmap.md)). Two sustained notes beat: 50 + 63 Hz peak 13 times a second, the detector follows every beat, and the shelf's gain with it, which is intermodulation. The hold's output is never below its input:
+  - It **is** its input, to the bit, until the level comes back to the same peak: a local maximum (a fall of 0.05 dB) within 1.5 dB of the last peak, or of the loudest recent one, at most 300 ms after it. Hits, kicks up to 200 a minute, single notes with any decay and slow swells never do that, so their attack and release are the detector's.
+  - From then on the bass counts as sustained, and the level is held for the spacing of the peaks (the larger of the last two) + 1/8, so the next peak meets it where it was. The first dip is followed, the second is not.
+  - The held level d dB over the recent peaks settles on them at d · (d + 0.1) / 0.4 dB/s (0.1 dB: 0.05 dB/s; 1 dB: 2.8 dB/s; never faster than the detector's release, 57.9 dB/s): peaks that differ by a few tenths of a dB from beat to beat do not move it, a chord that decays or changes takes it along.
+  - When no peak comes back in time it goes down to its input by the same law; a peak more than 1.5 dB louder (a new note, a kick over the bass) ends the hold and is followed.
+  - Beats from 3.3 Hz up are held. A slower beat cannot be told from separate notes and is followed as before.
+
+  | Shelf 5.5 dB at 55 Hz, `bass.protect` −4, tones at −6 dBFS together | everything but the tones, before → after |
+  |---|---|
+  | 50 + 54 / 55 / 56 / 58 Hz | −23.0 / −24.5 / −26.0 / −29.2 → −135.9 / −138.3 / −87.8 / −82.2 dB |
+  | 50 + 60 / 63 / 66 Hz | −32.9 / −36.8 / −38.9 → −136.0 / −69.4 / −70.3 dB |
+  | 50 + 70 / 75 Hz | −48.4 / −57.1 → −135.9 / −136.5 dB |
+  | 60 random equal pairs beating at 4–25 Hz, −8 … −1 dBFS (worst / median) | −22.0 / −45.3 → −59.2 / −119.9 dB |
+  | the same, unequal levels (worst); three notes (worst / median) | −26.2; −22.5 / −33.7 → −53.1; −43.5 / −63.9 dB |
+
+  - *The cost is a later recovery, after a chord or a repeated bass note only (an 8th-note line: 312 → 394 ms):* the boost is back to within 0.5 dB 191 ms after 50 + 63 Hz stop (100 ms before), 238 ms for an 8 Hz beat (101), 379 ms for a 4 Hz beat (102). After a single note, an 808 or a kick nothing changes (equal within 1e-4 dB).
+  - *With a kick* the gain moves no more than before: four on the floor and kicks with an off-beat or sustained bass note are unchanged; kicks with a sidechained fifth travel 11.0 → 7.7 dB/s; an 8th-note bass line at 128 BPM (loud, decaying notes) 14.3 → 0 dB/s, with 0.7 dB less boost on average, because the boost no longer comes back between the notes.
 
 Measured (48 kHz, cap 0 dBFS, boost 12 dB, 40 Hz sine at −6 dBFS, default subsonic):
 
@@ -1228,6 +1246,7 @@ Macro contributions (section 14 has the full tables):
   - both withdrawals have a **program-dependent release**: onsets are rises of 3 dB over the band level's recent valley; once they recur (≤ 1.2 s apart) a withdrawal is held for the recent onset spacing + 1/8 (the larger of the last two) and then released with 150 ms; an isolated hit is not held;
   - result: the line holds one gain (0.0 dB modulation), at a steadily lower boost where the kick itself sits in the sub band (mean line gain +2.6…+4.0 → −0.6…+1.5 dB at −12…−24 dBFS lines); with 100 Hz kicks the line stays at about the classic mean (+3.7 → +3.4 dB), since the punch band takes their excess;
   - the cap holds within 0.5 dB for every tone and shelf (the classic reads 0.2 dB); Bass Head's whole engine still moves the line 1.2–1.9 dB, through Tighten ([11 E04](11-enhancement-report.md#e04)) and the harmonics generator ([11 E03](11-enhancement-report.md#e03));
+  - both band levels go through the sustain hold of §4.3.3 as well: 50 + 63 Hz at −6 dBFS (shelf 5.5 dB at 55 Hz, protect −4) −33.5 → −69.5 dB (everything but the tones);
   - **look-ahead** (`BassEngine::setLookaheadMs`, meant for the Quality profile at 2 ms): the audio path from the classic detector on is delayed; the split detectors read the undelayed signal with a 1 ms attack, and their withdrawals apply without the 5 ms gain smoothing (they are already ramped by the attack and lead the audio; releases keep it). The onset overshoot of §4.3.3 then goes: 40 Hz at −6 dBFS into +12 dB at 70 Hz, cap 0 dBFS, onset peak +3.9 (classic) / +4.0 (split) → −0.4 dBFS, and the deepest limiter gain reduction of the maximizer after it (Quality settings, drive 0, ceiling −1 dBTP) over the first 50 ms 4.58 / 4.72 → 0.69 dB; an explosion (45 Hz + low-passed noise, −6 dBFS) 1.43 → 0.00 dB. The line under kicks stays at 0.0 dB modulation (mean gain within 0.12 dB), the cap within 0.5 dB, switching is click-free and block-size independent. With `splitProtect` off it only delays the output (within −80 dBFS: the peak holds' bucket grid does not move with the delay, −93.9 dBFS measured). **Not in the chain yet:** 2 ms at 48 kHz raises Quality's total from 1352 to 1448 samples (1332 → 1420 at 44.1 kHz, 2616 → 2808 at 96 kHz, 5144 → 5528 at 192 kHz), which `tests/test_engine.cpp`, `tests/test_neural_slot.cpp` and [01 §5.1](01-architecture.md#51-algorithmic-latency-per-profile-48-khz-the-only-latency-sources-in-the-chain) pin; wiring it is one line in `ProcessingChain::prepare()` (`bass.setLookaheadMs (2.0f)` in the Quality case, 0 elsewhere) together with those numbers.
 - **Subsonic slope.** `bass.subsonicOrder` 12 dB/oct keeps about half the 4th order's group delay (40 Hz: HP4 at 25 Hz 8.2 ms, at 20 Hz 5.9 ms, HP2 at 20 Hz 3.3 ms) and costs 28 Hz 1.0 dB (HP4 at 30 Hz 4.4 dB); Bass Head, Club Loud, Warm Vinyl, Competitive FPS and Battle Royale use it at the 20 Hz default.
 
@@ -4226,7 +4245,7 @@ THD+N    = 10 log10( residual / Σ_ch <y, y> )       dB re the output energy; �
 
 - *Presence, Absolute*: lift = clamp((−18 − (band level + 0.2 dB)) / 4, 0, 6) × presence, tapered at the −80 dB floor. *Relative* (§5, docs/11 E07 step 3): lift = clamp((8 − (band − body balance + 0.8 dB)) / 4, 0, 6) × presence, level-invariant (+2.0 dB at presence 1 on pink).
 - *Dynamic EQ* (user bands and the mode bands the mode policy sets, CueLift left out: it lifts onsets out of their background, never a steady programme): the band's computer (`DynamicEq.cpp`) at the detector's RMS + a held-peak crest (8.75 dB at the 1 ms peak hold, 7.0 dB at 25 ms, log-interpolated over the band's hold), averaged over a Gaussian spread of the level (2 dB; 5-point Gauss–Hermite), which smooths the knee and the range as the fluctuating level does.
-- *Bass protection* (classic detector): withdraw = the 6 dB soft knee of (LF-detector RMS + 8.25 dB + boost − `bass.protect`), 0 … boost, averaged over a 1 dB spread.
+- *Bass protection* (classic detector): withdraw = the 6 dB soft knee of (LF-detector RMS + 9.0 dB + boost − `bass.protect`), 0 … boost, averaged over a 1 dB spread. (8.25 dB until the sustain hold of §4.3.3, which reads pink 0.8 dB higher; Impact's burst has its own detector and keeps 8.25.)
 - *Harmonics*: added power 4 × amount^1.5 × (source band power / harmonics band power), falling as (f / 1.2 f꜀)^−2.7 above the cutoff, through the generator's HP2 f꜀ / LP4 6 f꜀; level-independent (the shaper is envelope-normalised).
 - *Compressor*: the static curve (`Compressor::computeGainDb`, the upward section's background = the level: a steady programme is its own background) at the sidechain's RMS + 10.1 dB + 0.6 × max(0, (1 − 1/ratio) · ln(release / attack) − 3.5) (a slow release after a fast attack at a steep ratio rides the peaks), plus the make-up (auto: half the reduction at 0 dBFS), mixed.
 

@@ -16,6 +16,13 @@
 //      level + boost exceeds protectThresholdDb the boost is withdrawn by the
 //      excess (soft knee 6 dB). This is what keeps "+12 dB bass" from turning
 //      into limiter pumping on bass-heavy material and explosions.
+//      Sustained bass gets a steady withdrawal (SustainHold.h, docs/13
+//      S11): once the detector has come back to the same peak within 300 ms
+//      (a beating chord, a repeated bass note) its level is held from peak
+//      to peak instead of following every beat (50 + 63 Hz at -6 dBFS, 5.5 dB
+//      at 55 Hz, threshold -4 dB: -37 -> -69 dB of intermodulation). Hits,
+//      kicks and single notes are followed as before, to the bit; the boost
+//      returns one peak spacing + 1/8 later after a sustained chord.
 //      Split-band protection (splitProtection, docs/11 E02 (a), off by
 //      default): a sub detector (the LR4 low band at 85 Hz, 25 ms hold)
 //      withdraws the shelf; what the classic prediction (with an 8 ms hold,
@@ -86,6 +93,7 @@
 #include "EnvelopeFollower.h"
 #include "ParallelDistortion.h"
 #include "Processor.h"
+#include "SustainHold.h"
 #include "Svf.h"
 #include "TransientShaper.h"
 #include "flub/common/SmoothedValue.h"
@@ -208,12 +216,14 @@ private:
     using Hp4State = std::array<SvfState, 2>;
 
     /** Split-band protection, one band (control rate except the detector):
-        peak hold -> 10 / 150 ms follower, then a program-dependent hold on
-        the band's withdrawal (see the header comment). */
+        peak hold -> 10 / 150 ms follower -> sustain hold (as the classic
+        detector's), then a program-dependent hold on the band's withdrawal
+        (see the header comment). */
     struct BandProtector
     {
         TransientShaper::PeakHold hold;
         EnvelopeFollower env;
+        SustainHold sustain;
         float held = 0.0f;       // held withdrawal, dB
         float valleyDb = -160.0f; // onset detector: the band level's recent low
         float releaseCoeff = 0.0f, valleyCoeff = 0.0f;
@@ -280,6 +290,7 @@ private:
     std::array<SvfState, kMaxChannels> detectorState {};
     TransientShaper::PeakHold detectorHold;
     EnvelopeFollower detectorEnv;
+    SustainHold detectorSustain; // control rate: a steady level on sustained bass (docs/13 S11)
 
     // 3b. Split-band protection (params.splitProtection): detectors and the
     // 60-150 Hz bell. The detectors run only while it is on (they start
