@@ -143,6 +143,27 @@ public:
         band now (dB >= 0). Audio thread (tests, meters). */
     float getImpactDb() const noexcept FLUB_NONBLOCKING { return impactGainDb; }
 
+    /** The linear front end's reference (docs/13 S10): during the next
+        process() call, `mid` (that call's input as one mono signal, one
+        value per sample) is passed in place through the engine's linear
+        front end - 1. the subsonic high-pass, 2. mono bass (an all-pass on
+        the mid) - with the audio's own per-sample coefficients, glides and
+        blends, in the share `share`: x + share (front (x) - x). The chain's
+        protection loop reads its bass span against it, so the span reads
+        what the engine does beyond these linear filters, whose long impulse
+        responses on kicks the measure's 85 ms frames read as a residual
+        (the 20 Hz high-pass alone: -35 dB on a kick and bass line). The
+        buffer must stay valid until that call returns, or until
+        setLinearReference (nullptr, 0) when process() is not called.
+        Audio thread. */
+    void setLinearReference (float* mid, float share) noexcept FLUB_NONBLOCKING
+    {
+        refMid = mid;
+        refShare = share;
+    }
+    /** Clears the reference's filter states (the chain's span restart). Audio thread. */
+    void resetLinearReference() noexcept FLUB_NONBLOCKING;
+
 private:
     // ---- implementation-defined below this line ----
     static constexpr int kControlInterval = 16;
@@ -233,6 +254,13 @@ private:
     std::array<Hp4State, kMaxChannels> subsonicState {};
     std::array<SvfState, kMaxChannels> subsonic2State {};
     LinearSmoothedValue orderBlend;
+    // The linear front end's reference (setLinearReference): its states
+    // follow the audio's (cleared where they are).
+    float* refMid = nullptr;
+    float refShare = 0.0f;
+    std::array<SvfState, 2> refSubsonic4 {};
+    SvfState refSubsonic2 {};
+    std::array<SvfState, 3> refMono {};
 
     // 2. Mono bass: LR4 built from one Butterworth LP design (raw SVF outputs).
     ParkedStage mono;

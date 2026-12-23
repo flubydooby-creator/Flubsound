@@ -356,6 +356,7 @@ float BassEngine::BandProtector::update (float levelDb, float raw) noexcept
 void BassEngine::prepare (const ProcessSpec& newSpec)
 {
     spec = newSpec;
+    refMid = nullptr;
     spec.numChannels = std::clamp (spec.numChannels, 1, kMaxChannels);
     if (! (spec.sampleRate > 0.0))
         spec.sampleRate = 48000.0;
@@ -532,6 +533,8 @@ void BassEngine::updateTargets() noexcept
     {
         subsonicState.fill ({});
         subsonic2State.fill ({});
+        refSubsonic4 = {};
+        refSubsonic2 = {};
         designHighPass4 (subsonicHp, subsonic.hz, sr);
         subsonicHp2 = SvfCoeffs::make (FilterType::HighPass, subsonic.hz, kButterworthQ2, 0.0, sr);
     }
@@ -550,6 +553,7 @@ void BassEngine::updateTargets() noexcept
     if (setStage (mono, params.monoBelowHz > 0.0f && spec.numChannels == 2, params.monoBelowHz))
     {
         monoState.fill ({});
+        refMono = {};
         monoXo = designLr4 (mono.hz, sr);
     }
     if (setStage (replace, params.replaceFundamental, params.harmonicsCutoff))
@@ -767,6 +771,7 @@ void BassEngine::clearAllStates() noexcept
     subsonicState.fill ({});
     subsonic2State.fill ({});
     monoState.fill ({});
+    resetLinearReference();
     shelfState.fill ({});
     detectorState.fill ({});
     splitState.fill ({});
@@ -795,6 +800,14 @@ float BassEngine::flushStates() noexcept
         for (auto& s : subsonicState[ch])
             sum += flushTiny (s);
         sum += flushTiny (subsonic2State[ch]);
+        if (c == 0)
+        {
+            for (auto& s : refSubsonic4)
+                sum += flushTiny (s);
+            for (auto& s : refMono)
+                sum += flushTiny (s);
+            sum += flushTiny (refSubsonic2);
+        }
         for (auto& s : splitState[ch])
             sum += flushTiny (s);
         sum += flushTiny (bellState[ch]) + flushTiny (lookaheadLpState[ch]);
@@ -1012,6 +1025,14 @@ void BassEngine::process (const AudioBlock& block) noexcept FLUB_NONBLOCKING
     // Harmonics telemetry: a window without harmonics (all sums 0) reads -160 dB.
     if (float db = kMinusInfDb; distortionWindow.advance (numSamples, db))
         distortionDb.store (db, std::memory_order_relaxed);
+    refMid = nullptr; // the reference applies to one call
+}
+
+void BassEngine::resetLinearReference() noexcept FLUB_NONBLOCKING
+{
+    refSubsonic4 = {};
+    refSubsonic2 = {};
+    refMono = {};
 }
 
 void BassEngine::splitDetect (const std::array<float, kMaxChannels>& x, int numCh, float lfPeak) noexcept
@@ -1049,6 +1070,10 @@ void BassEngine::processSegment (const AudioBlock& block, int numCh, int pos, in
         const float t = static_cast<float> (phase + i + 1) * invInterval; // glide position
         for (int c = 0; c < numCh; ++c)
             x[static_cast<size_t> (c)] = block.channel (c)[n];
+        // The linear front end's reference (setLinearReference): steps 1
+        // and 2 on the mid, with the same coefficients as the audio.
+        const float refIn = refMid != nullptr ? refMid[n] : 0.0f;
+        float ref = refIn;
 
         // 1. Subsonic high-pass -----------------------------------------------
         if (subsonic.active)
@@ -1074,6 +1099,12 @@ void BassEngine::processSegment (const AudioBlock& block, int numCh, int pos, in
                 const float y2 = svfTick (hp2, subsonic2State[ch], x[ch]);
                 x[ch] = blendTo (x[ch], order == 0.0f ? y4 : blendTo (y4, y2, order), b);
             }
+            if (refMid != nullptr)
+            {
+                const float y4 = svfTick (hp1, refSubsonic4[1], svfTick (hp0, refSubsonic4[0], ref));
+                const float y2 = svfTick (hp2, refSubsonic2, ref);
+                ref = blendTo (ref, order == 0.0f ? y4 : blendTo (y4, y2, order), b);
+            }
         }
         else
         {
@@ -1090,7 +1121,16 @@ void BassEngine::processSegment (const AudioBlock& block, int numCh, int pos, in
             const float midLow = 0.5f * (low[0] + low[1]);
             x[0] = blendTo (x[0], midLow + high[0], b);
             x[1] = blendTo (x[1], midLow + high[1], b);
+            if (refMid != nullptr)
+            {
+                // The mid of the result is the mid's LR4 all-pass.
+                float refLow = 0.0f, refHigh = 0.0f;
+                lr4Split (xo, refMono, ref, refLow, refHigh);
+                ref = blendTo (ref, refLow + refHigh, b);
+            }
         }
+        if (refMid != nullptr)
+            refMid[n] = blendTo (refIn, ref, refShare);
 
         // 3. Protection detector (pre-boost, linked) + low shelf ---------------
         if (lookahead > 0)

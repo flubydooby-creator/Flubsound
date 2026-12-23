@@ -155,6 +155,14 @@ public:
     /** Engagements of the limiter's final safety clamp since prepare() (0 in normal operation). */
     uint64_t getSafetyClipCount() const noexcept { return limiter.getSafetyClipCount(); }
     float getGlueReductionDb() const noexcept { return glueGrDb.load (std::memory_order_relaxed); }
+    /** The band stage's (glue, LF-first limiter) share of the stage's output
+        now (0 .. 1; 0 while it is off or warming up). In this share the
+        splitter's all-pass is in the signal path, at unity band gains too:
+        the chain's protection loop passes its drive span's reference through
+        the same all-pass (kGlueLowMidHz / kGlueMidHighHz), so it reads the
+        band gains' riding and not the phase (docs/13 S10). Audio thread. */
+    float getBandStageMix() const noexcept { return glueRunning ? glueMixS.getCurrent() : 0.0f; }
+    static constexpr double kGlueLowMidHz = 120.0, kGlueMidHighHz = 4000.0; // the band stage's ThreeBandSplitter corners
     /** Deepest gain reduction of the LF-first limiter in the last block (dB <= 0, its amount applied). */
     float getLfReductionDb() const noexcept { return lfGrDb.load (std::memory_order_relaxed); }
     float getClipEnergyRatioDb() const noexcept { return clipRatioDb.load (std::memory_order_relaxed); }

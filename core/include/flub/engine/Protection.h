@@ -49,7 +49,12 @@
 //   on the same 10 ms ticks. The chain measures two spans with
 //   WeightedResidual (flub/dsp/WeightedResidual.h: the loudness-weighted,
 //   masking-limited residual of a span against its latency-aligned input):
-//   the saturator .. maximizer ("drive span") and the bass engine. Two
+//   the saturator .. maximizer ("drive span") and the bass engine. Each
+//   span's input also passes the linear filters of its stages in the share
+//   they are heard (docs/13 S10): the maximizer's band-stage all-pass, and
+//   the bass engine's subsonic high-pass and mono bass (run by the engine
+//   itself, BassEngine::setLinearReference), so a phase or a long impulse
+//   response is not read as distortion. Two
 //   scales, in dB (u = 20 log10 scale), each moved by PI loops on dB errors
 //   (> 0 = over the set point, kSetPointMarginDb inside the budget):
 //     * the drive scale (getScale(): the governed macro amounts and the base

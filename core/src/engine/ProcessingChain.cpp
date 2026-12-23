@@ -669,6 +669,7 @@ void ProcessingChain::prepare (const ChainConfig& cfg)
             driveLatency += slots[static_cast<size_t> (s)].latencySamples();
         bassSpanDelay.prepare (1, slots[SBass].latencySamples());
         driveSpanDelay.prepare (1, driveLatency);
+        driveSpanAllPass.prepare (sr, LoudnessMaximizer::kGlueLowMidHz, LoudnessMaximizer::kGlueMidHighHz);
         bassSpan.prepare (sr);
         driveSpan.prepare (sr);
         bassSpanInput.assign (static_cast<size_t> (maxB), 0.0f);
@@ -889,6 +890,8 @@ void ProcessingChain::applyParameters() noexcept
     {
         bassSpanDelay.reset();
         driveSpanDelay.reset();
+        driveSpanAllPass.reset();
+        bass.resetLinearReference();
         bassSpan.reset();
         driveSpan.reset();
         feedForward.reset();
@@ -2055,22 +2058,45 @@ void ProcessingChain::protectionTap (const AudioBlock& st, int slot, bool contam
                 tonalMeter.processReference (st);
             return;
         case SBass:
-            // The bass span's input (and the input's PLR).
+            // The bass span's input (and the input's PLR). The engine passes
+            // it through its subsonic high-pass and mono bass while it
+            // processes this block, in the share the engine is heard (it is
+            // delayed by the slot's latency at the span's output): on a kick
+            // and bass line the 20 Hz high-pass alone read -35 dB in the
+            // measure's 85 ms frames, which no governed control can reduce
+            // (docs/13 S10).
             mid (bassSpanInput);
-            delayed (bassSpanInput, bassSpanDelay);
+            bass.setLinearReference (bassSpanInput.data(), slots[SBass].getMix());
             if (! contaminated)
                 inputPlrMeter.process (st);
             return;
         case SClarity:
             // The bass span's output.
+            delayed (bassSpanInput, bassSpanDelay);
             mid (spanOutput);
             if (! contaminated)
                 bassSpan.process (bassSpanInput.data(), spanOutput.data(), n);
             return;
         case SSat:
+        {
             mid (driveSpanInput);
             delayed (driveSpanInput, driveSpanDelay);
+            // The maximizer's band stage (glue, LF-first limiter) puts its
+            // splitter's all-pass in the path, at unity band gains too: the
+            // reference passes the same all-pass in the share the stage is
+            // heard, so the span reads the band gains' riding, not a phase
+            // the measure's 85 ms frames cannot fit (Signature's idle glue
+            // on pink read -35 dB, docs/13 S10).
+            const float share = slots[SMax].getMix() * maximizer.getBandStageMix();
+            for (int i = 0; i < n; ++i)
+            {
+                float& x = driveSpanInput[static_cast<size_t> (i)];
+                float bandLow = 0.0f, bandMid = 0.0f, bandHigh = 0.0f;
+                driveSpanAllPass.processSample (0, x, bandLow, bandMid, bandHigh);
+                x += share * (bandLow + bandMid + bandHigh - x);
+            }
             return;
+        }
         case SMax:
             if (! contaminated)
                 for (int i = 0; i < n; ++i)
@@ -2370,6 +2396,8 @@ void ProcessingChain::processSegment (const AudioBlock& io, bool contaminated) n
                 smoothProcessed = true;
             }
             slots[static_cast<size_t> (s)].process (st);
+            if (s == SBass)
+                bass.setLinearReference (nullptr, 0.0f); // a fully bypassed slot does not call process(), which clears it
             if (s == SComp)
                 startleGuard.apply (st);
         }

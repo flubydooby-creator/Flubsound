@@ -144,6 +144,10 @@ static_assert (hasNonblockingSetParams<Compressor, CompressorParams>);
 static_assert (hasNonblockingSetParams<HeadphoneVirtualizer, VirtualizerParams>);
 static_assert (hasNonblockingSetParams<LoudnessMaximizer, MaximizerParams>);
 static_assert (std::is_same_v<decltype (&LoudnessMaximizer::setUpstreamLiftDb), void (LoudnessMaximizer::*) (float) noexcept FLUB_NONBLOCKING>);
+// The bass span's reference (docs/13 S10): ProcessingChain's protection tap
+// hands the engine its buffer each block, and clears its states at a span restart.
+static_assert (std::is_same_v<decltype (&BassEngine::setLinearReference), void (BassEngine::*) (float*, float) noexcept FLUB_NONBLOCKING>);
+static_assert (std::is_same_v<decltype (&BassEngine::resetLinearReference), void (BassEngine::*)() noexcept FLUB_NONBLOCKING>);
 static_assert (hasNonblockingSetParams<Saturator, SaturatorParams>);
 static_assert (hasNonblockingSetParams<SpectralNoiseGate, NoiseGateParams>);
 static_assert (hasNonblockingSetParams<StereoSpatializer, SpatializerParams>);

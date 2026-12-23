@@ -833,6 +833,11 @@ private:
     // drive); the pre-maximizer peaks; the input's and the output's PLR.
     WeightedResidual bassSpan, driveSpan;
     DelayLine bassSpanDelay, driveSpanDelay;
+    // The spans' references pass the linear filters of their stages in the
+    // share each is heard (docs/13 S10: a linear phase is not distortion):
+    // the drive span the maximizer's band-stage all-pass, the bass span the
+    // bass engine's subsonic high-pass and mono bass (BassEngine::setLinearReference).
+    ThreeBandSplitter driveSpanAllPass;
     std::vector<float> bassSpanInput, driveSpanInput, spanOutput; // maxBlockSize each
     DriveFeedForward feedForward;
     PlrMeter plrMeter, inputPlrMeter;

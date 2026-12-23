@@ -7,7 +7,9 @@
 // must meet its target, a known gap must not be worse than its recorded
 // value by more than its margin. tools/scripts/quality-report.py evaluates
 // every row (the nightly profile x rate matrix) through the CLI with the
-// same rules.
+// same rules. Rows on `steady.*` metrics read the settled ("studio") rows
+// (SteadyQuality.h measureSteady, docs/13 S10): one case per setting and
+// settled family below.
 #include "TestFramework.h"
 #include "TestSignals.h"
 
@@ -15,11 +17,14 @@
 #include "CliOptions.h"
 #include "Commands.h"
 #include "OfflineRenderer.h"
+#include "SteadyQuality.h"
 
 #include "flub/common/Math.h"
 #include "flub/io/Json.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -181,6 +186,26 @@ std::vector<float> valuesOf (const CliOptions& o)
 
 bool isHygiene (const Row& r) { return r.metric.rfind ("hygiene.", 0) == 0; }
 
+/** The settled family (SteadyQuality.h) a `steady.<row>...` metric reads; 0 for the E59 families. */
+unsigned steadyFamilyOf (const Row& r)
+{
+    if (r.metric.rfind ("steady.", 0) != 0)
+        return 0u;
+    const auto dot = r.metric.find ('.', 7);
+    const std::string id = r.metric.substr (7, dot == std::string::npos ? std::string::npos : dot - 7);
+    if (id == "sine997")
+        return kSteadySine;
+    if (id == "twoTones")
+        return kSteadyTwoTones;
+    if (id == "pad")
+        return kSteadyPad;
+    if (id == "bassInterval")
+        return kSteadyBass;
+    if (id == "chords")
+        return kSteadyChords;
+    return kSteadyAll; // unknown: no case covers it
+}
+
 /** Checks every per-PR row of (setting, profile, rate) against `quality` (a
     qualityToJson object, with "hygiene" when those rows need it); returns
     the number of rows checked. */
@@ -189,7 +214,7 @@ int checkRows (const std::vector<Row>& rows, const std::string& setting, const s
     int n = 0;
     for (const auto& r : rows)
     {
-        if (r.tier != "per-pr" || r.setting != setting || r.profile != profile || (isHygiene (r) && r.rate != rate))
+        if (r.tier != "per-pr" || r.setting != setting || r.profile != profile || (isHygiene (r) && r.rate != rate) || steadyFamilyOf (r) != 0u)
             continue;
         const auto value = metricAt (quality, r.metric);
         REQUIRE (value.has_value());
@@ -222,6 +247,79 @@ struct Combo
     double rate;
 };
 constexpr Combo kPerPrCombos[] = { { "maximizer-12", "", 48000.0 }, { "music-boost-100", "", 48000.0 }, { "warmth-100", "balanced", 44100.0 } };
+
+// The (setting, settled family) combinations of the per-PR `steady.*` rows
+// (docs/13 S10), one test case each below.
+struct SteadyCombo
+{
+    const char* setting;
+    unsigned family;
+};
+constexpr SteadyCombo kSteadyCombos[] = {
+    { "plain", kSteadySine },         { "defaults", kSteadySine },          { "bypass", kSteadySine },
+    { "signature", kSteadySine },     { "signature", kSteadyTwoTones },     { "signature", kSteadyPad },
+    { "signature", kSteadyBass },     { "signature", kSteadyChords },       { "synthwave", kSteadyTwoTones },
+    { "synthwave", kSteadyPad },      { "synthwave", kSteadyBass },         { "synthwave", kSteadyChords },
+    { "bass-shelf-5.5", kSteadyBass },
+};
+
+/** Measures one settled family of a setting and checks its per-PR rows. */
+int checkSteadyRows (const char* setting, unsigned family)
+{
+    const auto targets = loadTargets();
+    const auto rows = expandRows (targets);
+    const auto o = settingOptions (targets, setting, "");
+    ResolvedParameters p;
+    std::string error;
+    REQUIRE (buildParameters (o.render, p, error));
+    SteadyOptions so;
+    so.families = family;
+    so.blockSize = o.render.blockSize;
+    so.protection = o.render.protection;
+    so.smartMacros = p.smart;
+    so.curves = (family & kSteadySine) != 0u; // the onset row reads the settling curve
+    // The bass and chord families render only the levels up to the last one
+    // its rows read (`steady.chords.<i>.`: the i-th level in SteadyQuality's
+    // order), so the JSON indices stay and no unchecked row is rendered.
+    size_t used = 0;
+    if (family == kSteadyBass || family == kSteadyChords)
+    {
+        const std::vector<double> order = family == kSteadyBass ? std::vector<double> { -12.0, -6.0 } : std::vector<double> { -24.0, -18.0, -12.0 };
+        for (const auto& r : rows)
+            if (r.tier == "per-pr" && r.setting == setting && steadyFamilyOf (r) == family)
+                used = std::max (used, static_cast<size_t> (std::stoul (r.metric.substr (r.metric.find ('.', 7) + 1))) + 1u);
+        REQUIRE (used >= 1u && used <= order.size());
+        so.levels.assign (order.begin(), order.begin() + static_cast<std::ptrdiff_t> (used));
+    }
+    SteadyReport report;
+    const bool ok = measureSteady (p.values, so, report, error);
+    if (! ok)
+        std::cerr << "    " << error << "\n";
+    REQUIRE (ok);
+    if (used > 0u)
+        REQUIRE (report.rows.size() == used);
+    json::Value quality;
+    quality.set ("steady", steadyToJson (report));
+    int n = 0;
+    for (const auto& r : rows)
+    {
+        if (r.tier != "per-pr" || r.setting != setting || steadyFamilyOf (r) != family)
+            continue;
+        const auto value = metricAt (quality, r.metric);
+        REQUIRE (value.has_value());
+        const auto v = evaluate (r, *value);
+        char buf[256];
+        std::snprintf (buf, sizeof (buf), "    measured %s = %.2f (target %s %.2f%s)\n", r.id.c_str(), *value, r.op.c_str(), r.target,
+                       r.recorded ? (v.metTarget ? "; KNOWN_GAP met: drop `recorded`" : "; KNOWN_GAP, not worse than recorded") : "");
+        std::cout << buf;
+        if (! v.ok)
+            std::cerr << "    " << r.id << ": " << *value << " fails " << r.op << " " << r.target
+                      << (r.recorded ? " and is worse than the recorded " + std::to_string (*r.recorded) : std::string()) << "\n";
+        CHECK (v.ok);
+        ++n;
+    }
+    return n;
+}
 } // namespace
 
 TEST_CASE ("Quality targets: tests/quality_targets.json is well-formed, every setting parses as `quality` options, every per-PR row is measured below")
@@ -243,7 +341,9 @@ TEST_CASE ("Quality targets: tests/quality_targets.json is well-formed, every se
             continue;
         bool covered = false;
         for (const auto& c : kPerPrCombos)
-            covered = covered || (r.setting == c.setting && r.profile == c.profile && (! isHygiene (r) || r.rate == c.rate));
+            covered = covered || (steadyFamilyOf (r) == 0u && r.setting == c.setting && r.profile == c.profile && (! isHygiene (r) || r.rate == c.rate));
+        for (const auto& c : kSteadyCombos)
+            covered = covered || (r.setting == c.setting && r.profile.empty() && steadyFamilyOf (r) == c.family);
         if (! covered)
             std::cerr << "    per-PR row " << r.id << " has no test case (add one, or make it nightly)\n";
         CHECK (covered);
@@ -340,4 +440,75 @@ TEST_CASE ("Quality hygiene metrics read injected artefacts at their injected va
     for (size_t i = 0; i < y.size(); ++i)
         y[i] = static_cast<float> (0.5 * std::sin (kTwoPi * 1000.0 * static_cast<double> (i) / hi) + 0.005 * std::sin (kTwoPi * 30000.0 * static_cast<double> (i) / hi));
     CHECK_NEAR (powerShareAboveDb (y.data(), static_cast<int> (y.size()), hi, 22000.0), -40.0, 0.1);
+}
+
+// ---- the settled rows (docs/13 S10) -----------------------------------------
+// One case per setting and settled family (each a few 12 s renders, so each
+// stays under the suite's 2 s per case). The rows' targets are docs/13's
+// (S05 width, S06 dynamics, S10 the plain path, S11 the bass protection);
+// where today's value misses one the row is a recorded KNOWN_GAP, pinned
+// exactly in tests/test_steady_quality.cpp.
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - every module off, 997 Hz")
+{
+    CHECK (checkSteadyRows ("plain", kSteadySine) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - defaults, 997 Hz")
+{
+    CHECK (checkSteadyRows ("defaults", kSteadySine) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - the matched bypass, 997 Hz")
+{
+    CHECK (checkSteadyRows ("bypass", kSteadySine) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Signature, 997 Hz")
+{
+    CHECK (checkSteadyRows ("signature", kSteadySine) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Signature, two panned tones")
+{
+    CHECK (checkSteadyRows ("signature", kSteadyTwoTones) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Signature, wide pad")
+{
+    CHECK (checkSteadyRows ("signature", kSteadyPad) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Signature, bass interval")
+{
+    CHECK (checkSteadyRows ("signature", kSteadyBass) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Signature, dense chords")
+{
+    CHECK (checkSteadyRows ("signature", kSteadyChords) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Synthwave, two panned tones")
+{
+    CHECK (checkSteadyRows ("synthwave", kSteadyTwoTones) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Synthwave, wide pad")
+{
+    CHECK (checkSteadyRows ("synthwave", kSteadyPad) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Synthwave, bass interval")
+{
+    CHECK (checkSteadyRows ("synthwave", kSteadyBass) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Synthwave, dense chords")
+{
+    CHECK (checkSteadyRows ("synthwave", kSteadyChords) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - a 5.5 dB bass shelf with its protection, bass interval")
+{
+    CHECK (checkSteadyRows ("bass-shelf-5.5", kSteadyBass) >= 1);
 }

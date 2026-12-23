@@ -2696,7 +2696,7 @@ TEST_CASE ("KnownGap closed at protection strength Normal: Gaming full stack on 
     CHECK_LE (harsh[1], 2.0);
 }
 
-TEST_CASE ("KnownGap: presence against programme level, clarity.presenceMode Absolute (the default) - pink at -45 and -12 dBFS: clarity.presence 1 lifts 5.2 dB more at -45; Music Boost 100 + Clarity 100 at protection strength Normal within 3.2 dB (6.7 at Off) (E07)")
+TEST_CASE ("KnownGap: presence against programme level, clarity.presenceMode Absolute (the default) - pink at -45 and -12 dBFS: clarity.presence 1 lifts 5.2 dB more at -45; Music Boost 100 + Clarity 100 at protection strength Normal within 3.5 dB (6.7 at Off) (E07)")
 {
     // 2.5-4 kHz lift of pink. (a) clarity.presence 1 as a base value,
     // maximizer off (the report's measure), 3 s, over 1..3 s: the Clarity
@@ -2733,10 +2733,13 @@ TEST_CASE ("KnownGap: presence against programme level, clarity.presenceMode Abs
     // E07 Done-when, met by clarity.presenceMode Relative (approach step 3;
     // the next case). Making Relative the default re-voices every preset
     // that lifts presence: an owner decision. The tonal-balance rule at
-    // Normal takes the quiet programme's lift down to its budget.
+    // Normal takes the quiet programme's lift down to its budget. 3.17 dB
+    // before docs/13 S10: the measured loop also read the maximizer's idle
+    // band stage and the bass engine's subsonic high-pass as distortion and
+    // turned the macros down for it.
     CHECK_NEAR (baseSpread, 5.2, 0.2);
     CHECK_NEAR (off, 6.67, 0.3);
-    CHECK_NEAR (normal, 3.2, 0.3);
+    CHECK_NEAR (normal, 3.53, 0.3);
     CHECK_LE (normal, off - 2.5);
 }
 
