@@ -1,6 +1,6 @@
 // Flubsound Pro - one processing module in the rack.
 //
-//   [power]  Module name   [AUTO]          [ear] [expand]
+//   [power]  Module name   [AUTO]      [Δ] [ear] [expand]
 //     knob   knob   knob   knob            (3-7 key controls)
 //   note / hint line: what the module does now where it has a reading
 //     (Clarity: the Smoothness cut; Maximizer: the named style that sets
@@ -15,6 +15,11 @@
 //              write, so it also works for macro-engaged modules and never
 //              marks the preset modified; loudness matched by the rack
 //              (ListenMatch, docs/11 E37)
+// * Δ          hold to hear only what this module adds (delta listen,
+//              docs/13 S08): its output minus its own input, in time with
+//              the rest (onDelta; ProcessingChain::setModuleDeltaListen).
+//              The note line gives the delta's level while it plays. Not on
+//              the Headphone Virtualizer's card (no slot of its own).
 // * expand     shows ALL parameters of the module's layout group
 //              (auto-generated ParamGrid in a scrolling view)
 // The card dims while the module is effectively bypassed. Banded modules
@@ -22,6 +27,7 @@
 // the band selected in the analyser's curve editor.
 #pragma once
 
+#include "DeltaListen.h"
 #include "ParamGrid.h"
 #include "ParamKnob.h"
 #include "ParameterBinding.h"
@@ -113,6 +119,9 @@ public:
         juce::String maxStyle;
         /** Saturation card: Warmth chose the Tube saturator (docs/11 E14). */
         bool tubeByWarmth = false;
+        /** While the card's Δ plays: the delta's level (formatDeltaReadout,
+            docs/13 S08), shown on the note line; empty otherwise. */
+        juce::String deltaReadout;
     };
     void setState (const State& state);
 
@@ -133,6 +142,14 @@ public:
     std::function<void()> onListenHover;
     /** Ends a hold now (strip switch, engine reconfiguration). */
     void stopListening();
+
+    /** Δ (delta listen, docs/13 S08): called with true when a hold (or a
+        screen reader's latch) starts and with false when it ends; every
+        start gets exactly one end. */
+    std::function<void (bool on)> onDelta;
+    /** Ends a Δ hold or latch now (strip switch, engine reconfiguration). */
+    void stopDelta() { deltaButton.stop(); }
+    DeltaButton& getDeltaButton() noexcept { return deltaButton; }
 
     /** The note line under the key controls, as painted (tests). */
     juce::String getNoteText() const { return noteText(); }
@@ -159,6 +176,7 @@ private:
 
     juce::ToggleButton power;
     IconButton listenButton { "Hold to hear without this module", Icons::ear() };
+    DeltaButton deltaButton { "Delta: hold to hear only what this module adds" };
     IconButton expandButton { "Show all parameters", Icons::expand() };
     IconButton prevBand { "Previous band", Icons::chevronLeft() }, nextBand { "Next band", Icons::chevronRight() };
     std::vector<std::unique_ptr<juce::Component>> keyControls; // ParamKnob / ComboBox / ToggleButton per key

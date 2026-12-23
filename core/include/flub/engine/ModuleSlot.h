@@ -37,6 +37,11 @@ public:
     bool isFullyBypassed() const noexcept { return ! processing && mix == 0.0f; }
     float getMix() const noexcept { return mix; }
     Processor* getProcessor() const noexcept { return proc; }
+    /** The last process() call's input delayed by the module's latency (its
+        first numSamples, <= that call's length): the dry side of the bypass
+        crossfade, in time with the output. Delta listen (docs/13 S08) takes
+        a module's output minus this. */
+    AudioBlock getAlignedInput (int numSamples) noexcept { return dry.block (dry.getNumChannels(), numSamples); }
 
 private:
     Processor* proc = nullptr;

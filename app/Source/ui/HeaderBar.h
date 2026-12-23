@@ -1,7 +1,7 @@
 // Flubsound Pro - the header bar.
 //
 //   [logo Flubsound Pro] [Music | Gaming] [Game Music Chat System]
-//        [< preset v >][...]  [A|B][copy]  [Bypass]  latency / CPU  [view][gear]
+//        [< preset v >][...]  [A|B][copy]  [Bypass][Δ]  latency / CPU  [view][gear]
 //
 // * Mode switch: segmented control with a sliding accent thumb; the accent
 //   of the whole UI follows the mode (teal = Music, magenta = Gaming).
@@ -25,6 +25,12 @@
 //   "Loudness-matched bypass" parameter is on (right-click to change). While
 //   bypassed, the line under it says how much louder the processed sound was
 //   ("proc. +2.9 LU": short-term out minus in just before the bypass).
+// * Δ (delta listen, docs/13 S08): hold it (or hold Space / Return while it
+//   has the focus; a screen reader's press latches it) and every strip
+//   plays only what Flubsound adds, the processed sound minus the
+//   time-aligned original (EngineController::setDeltaListen); the line under
+//   Bypass and Δ then gives the delta's level ("Δ -31.2 rms / -18.0 pk
+//   dBFS", the loudest strip's). Momentary: never stored (DeltaListen.h).
 // * Latency (device + engine) and CPU readout (with the device's xrun count
 //   when it reports one, and the CPU-overload watchdog's warning), settings
 //   dialog. The latency total is marked "~" while it is an estimate (driver
@@ -49,6 +55,7 @@
 #pragma once
 
 #include "Comparison.h"
+#include "DeltaListen.h"
 #include "PresetBrowser.h"
 #include "SettingsDialog.h"
 #include "Widgets.h"
@@ -116,6 +123,11 @@ public:
         not bypassed or unknown) and under A/B (BankComparison::shortText). */
     juce::String getBypassCaption() const;
     juce::String getAbCaption() const;
+    /** The delta listen button (docs/13 S08) and the line under it while it
+        plays (formatDeltaReadout; empty otherwise). */
+    DeltaButton& getDeltaButton() noexcept { return deltaButton; }
+    juce::String getDeltaCaption() const { return deltaCaption; }
+    juce::Rectangle<int> getBypassBounds() const;
     /** Processed minus input loudness (LU) as last read while not bypassed. */
     static juce::String formatProcessedDelta (float lu);
 
@@ -195,6 +207,7 @@ private:
     void showTournamentMenu();
     void updateTournamentBadge();
     void trackProcessedDelta();
+    void updateDeltaCaption();
     void saveAs();
     void renamePreset (const PresetInfo& preset);
     void deletePreset (const PresetInfo& preset);
@@ -217,6 +230,7 @@ private:
     IconButton overflowButton { "More", Icons::more(), IconButton::Style::Framed };
     IconButton copyAB { "Copy to the other bank", Icons::copy(), IconButton::Style::Framed };
     std::unique_ptr<PopupButton> bypassButton;
+    DeltaButton deltaButton { "Delta listen: hold to hear only what Flubsound adds", IconButton::Style::Framed };
     std::unique_ptr<TournamentBadge> tournamentBadge;
     IconButton settingsButton { "Settings", Icons::gear(), IconButton::Style::Framed };
     IconButton viewButton { "Advanced view", Icons::expand(), IconButton::Style::Framed };
@@ -232,7 +246,7 @@ private:
     bool compact = false, narrow = false, presetModified = false, wideReadout = false;
     float processedDeltaLu = 0.0f;
     bool processedDeltaKnown = false;
-    juce::String abCaption, bypassCaption, tournamentLine;
+    juce::String abCaption, bypassCaption, deltaCaption, tournamentLine;
     std::vector<bool> stripActive;
     float thumbPos = 0.0f, thumbTarget = 0.0f; // 0 = Music, 1 = Gaming
 };
