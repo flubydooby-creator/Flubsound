@@ -4,6 +4,7 @@
 #include "ModuleCard.h"
 #include "ParamHints.h"
 #include "Theme.h"
+#include "VirtualiserNotice.h"
 
 #include <algorithm>
 #include <cmath>
@@ -373,6 +374,8 @@ void BoostPanel::refreshStages (const MeterSnapshot& snapshot)
     const int strip = controller.getSelectedStrip();
     auto& chain = controller.getChain (strip);
     auto next = describeActiveStages ([&chain] (int id) { return chain.effectiveValue (id); }, snapshot, controller.getStripChannels (strip));
+    if (isVirtualiserIdle != nullptr && isVirtualiserIdle())
+        next.push_back ({ "Virtualizer idle: stereo", VirtualiserNotice::describe(), true });
     const bool same = next.size() == stages.size()
                       && std::equal (next.begin(), next.end(), stages.begin(), [] (const ActiveStage& a, const ActiveStage& b) { return a.text == b.text; });
     stages = std::move (next);
@@ -658,11 +661,12 @@ void BoostPanel::paint (juce::Graphics& g)
         for (size_t i = 0; i < chips.pills.size(); ++i)
         {
             const auto pill = chips.pills[i];
-            g.setColour (accent.withAlpha (0.1f));
+            const auto tint = stages[i].idle ? Palette::muted : accent;
+            g.setColour (tint.withAlpha (0.1f));
             g.fillRoundedRectangle (pill, 8.5f);
-            g.setColour (accent.withAlpha (0.35f));
+            g.setColour (tint.withAlpha (0.35f));
             g.drawRoundedRectangle (pill.reduced (0.5f), 8.5f, 1.0f);
-            g.setColour (Palette::text.withAlpha (0.9f));
+            g.setColour (stages[i].idle ? Palette::muted : Palette::text.withAlpha (0.9f));
             g.drawText (stages[i].text, pill, juce::Justification::centred, false);
         }
         shownStages = static_cast<int> (chips.pills.size());

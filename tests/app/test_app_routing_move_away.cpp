@@ -7,7 +7,9 @@
 // is unassigned, the option goes off, at shutdown and after a crash (also
 // one during a re-point; not in Tournament mode). An app whose stream stays
 // on the silent device after the put-back is reported ("restart its
-// playback"). Moves are kept per executable file.
+// playback"). Moves are kept per executable file. An app on a 5.1 / 7.1
+// strip goes to a silent device that takes surround where there is one
+// (docs/13 S09).
 //
 // The audio service is scripted (RoutingTestFakes.h, followMoves): per-app
 // devices kept per executable file like Windows keeps them, sessions that
@@ -22,6 +24,7 @@
 #include "ui/RoutingPanel.h"
 #include "ui/SettingsDialog.h"
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -257,6 +260,164 @@ TEST_CASE ("App: R4.5 silent device rules: S/PDIF, then a free HDMI output; neve
            == "{0.0.0.00000000}.{ABC}");
     CHECK (Router::endpointIdFromInterfacePath ("{0.0.0.00000000}.{abc}") == "{0.0.0.00000000}.{abc}");
     CHECK (Router::endpointIdFromInterfacePath ("").empty());
+}
+
+TEST_CASE ("App: S09 a game's silent device: one that takes 7.1, then 5.1, comes first among the same candidates; every exclusion holds")
+{
+    using R = AppRouting;
+    const auto pick = [] (const std::vector<OutputEndpoint>& endpoints, const OutputEndpoint& chosen, const std::set<std::string>& busy,
+                          const std::string& current, bool surround = true)
+    { return R::chooseSilentEndpoint (endpoints, "ep-headset", {}, chosen, busy, current, surround).endpoint.id; };
+
+    // The owner's PC (2026-12: every output mixes at 2 channels): as before.
+    auto all = ownerEndpoints();
+    for (auto& e : all)
+        e.channels = 2;
+    CHECK (pick (all, {}, {}, {}) == "ep-spdif");
+    CHECK (pick (all, {}, {}, "ep-hdmi2") == "ep-hdmi2");
+    CHECK (pick (all, {}, { "ep-spdif" }, {}) == "ep-hdmi1");
+
+    // An HDMI output set to 7.1 (Sound settings) comes before the stereo S/PDIF, for a game only.
+    all[3].channels = 8;
+    CHECK (pick (all, {}, {}, {}) == "ep-hdmi2");
+    CHECK (pick (all, {}, {}, {}, false) == "ep-spdif");
+    CHECK (pick (all, {}, {}, "ep-spdif") == "ep-hdmi2"); // moved to the stereo one before: goes over
+    all[2].channels = 6;
+    CHECK (pick (all, {}, {}, {}) == "ep-hdmi2");         // 7.1 before 5.1
+    CHECK (pick (all, {}, {}, "ep-hdmi1") == "ep-hdmi1"); // stays where it already is, a 5.1 device
+    all[2].channels = 8;
+    CHECK (pick (all, {}, {}, {}) == "ep-hdmi1"); // listed first
+    CHECK (pick (all, {}, {}, "ep-hdmi2") == "ep-hdmi2");
+    all[1].channels = 8; // (an S/PDIF jack never does this)
+    CHECK (pick (all, {}, {}, {}) == "ep-spdif"); // digital before display
+
+    // The exclusions: an unassigned app plays there; the output, the system
+    // default, Flubsound's own, cables and anything one listens with.
+    all = ownerEndpoints();
+    all[3].channels = 8;
+    CHECK (pick (all, {}, { "ep-hdmi2" }, {}) == "ep-spdif");
+    CHECK (pick (all, {}, { "ep-hdmi2" }, "ep-hdmi2") == "ep-spdif");
+    for (const char* name : { "Speakers (Realtek HD Audio HDMI)", "Headphones (USB)", "Headset Earphone (Stealth 700)", "Flubsound Game (Flubsound Virtual Audio)",
+                              kCable, "Realtek HD Audio 2nd output" })
+        CHECK (pick ({ { "ep-default", "Monitor (NVIDIA High Definition Audio)", 8 }, { "ep-headset", kHeadset, 8 }, { "ep-x", name, 8 }, { "ep-spdif", kSpdif, 2 } },
+                     {}, {}, {})
+               == "ep-spdif");
+
+    // A device chosen by hand wins, whatever it takes.
+    CHECK (pick (all, { "ep-spdif", kSpdif }, {}, {}) == "ep-spdif");
+
+    CHECK (R::describeSurroundDevice ("X", 2).isEmpty());
+    CHECK (R::describeSurroundDevice ("X", 0).isEmpty());
+    CHECK (R::describeSurroundDevice ("X", 6).startsWith ("X is a 5.1 device in Windows, so a game can output 5.1 there"));
+    CHECK (R::describeSurroundDevice ("X", 8).startsWith ("X is a 7.1 device in Windows, so a game can output 7.1 there"));
+}
+
+TEST_CASE ("App: S09 a captured game moves to the 7.1 silent device and the music app to S/PDIF; the panel says the game can output 7.1 there")
+{
+    const flubapptest::TempFolder temp;
+    EngineController::Options o;
+    o.openAudioDevice = false;
+    o.restoreState = false;
+    o.enableAppRouting = false; // started below with the scripted audio service
+    o.settingsFile = temp.file ("settings.xml");
+    o.persistSettings = false;
+    o.foregroundAppFactory = [] { return std::unique_ptr<flub::platform::ForegroundApp>(); };
+    EngineController controller (o);
+    auto& routing = controller.getRouting();
+    const auto starts = flubapptest::useCountingCaptures (controller.getHost());
+    const int game = controller.findStrip ("Game"), music = controller.findStrip ("Music");
+    REQUIRE (controller.getStripChannels (game) == 8);
+
+    AudioServiceScript script;
+    scriptOwnerPc (script);
+    script.endpointChannels = { { "ep-headset", 2 }, { "ep-spdif", 2 }, { "ep-hdmi1", 2 }, { "ep-hdmi2", 8 } };
+    script.setSessions ({ makeSession (700, "Spotify.exe", "ep-headset", 7001) });
+    routing.setRouter (std::make_unique<ScriptedRouter> (script), true);
+    routing.setOutputDeviceSource ([] { return juce::String (kHeadset); });
+    routing.setInputDeviceSource ([] { return juce::String(); });
+    routing.setRoute ("spotify", "Music");
+    routing.setRoute ("game", "Game");
+    routing.start();
+    const auto blocked = [&] (uint32_t pid)
+    {
+        const auto* a = findRoutedApp (routing, pid);
+        return a != nullptr && a->doublingBlocked;
+    };
+
+    // Music only: nothing of the devices is read, S/PDIF as before.
+    REQUIRE (flubapptest::pumpMessagesUntil ([&] { return blocked (700); }));
+    {
+        const std::lock_guard<std::mutex> g (script.lock);
+        CHECK (script.channelReads.empty());
+    }
+    CHECK (routing.getMoveAwayAction() == "Move automatically to " + juce::String (kSpdif));
+    CHECK (! routing.describeDoubling().contains ("7.1"));
+
+    // The game starts: its own device takes 7.1.
+    script.setSessions ({ makeSession (700, "Spotify.exe", "ep-headset", 7001), makeSession (800, "game.exe", "ep-headset", 8001) });
+    routing.refresh();
+    REQUIRE (flubapptest::pumpMessagesUntil ([&] { return blocked (800); }));
+    CHECK (routing.getSilentTarget().id == "ep-spdif");
+    CHECK (routing.getSurroundSilentTarget().id == "ep-hdmi2");
+    CHECK (routing.getMoveAwayAction() == "Move automatically to " + juce::String (kSpdif) + " and " + kHdmi2);
+    const auto surroundText = AppRouting::describeSurroundDevice (kHdmi2, 8);
+    CHECK (routing.describeDoubling().contains (surroundText));
+    CHECK (routing.describeMoveAway().contains (juce::String (kSpdif) + " (an app on a 5.1 / 7.1 strip: to " + kHdmi2 + ")"));
+
+    routing.moveOriginalsAwayNow();
+    REQUIRE (flubapptest::pumpMessagesUntil ([&]
+    {
+        const auto* a = findRoutedApp (routing, 700);
+        const auto* b = findRoutedApp (routing, 800);
+        return a != nullptr && b != nullptr && a->captureId >= 0 && b->captureId >= 0;
+    }));
+    CHECK (script.getAppDevice ("spotify") == "ep-spdif");
+    CHECK (script.getAppDevice ("game") == "ep-hdmi2");
+    CHECK (findRoutedApp (routing, 800)->movedToChannels == 8);
+    CHECK (findRoutedApp (routing, 700)->movedToChannels == 0); // a stereo strip: of no interest
+    CHECK (routing.describeMoveAway().contains (surroundText));
+    CHECK (routing.describeMoveAway().startsWith ("On. 2 apps play their own sound to "));
+
+    ui::RoutingPanel panel (controller);
+    panel.setSize (300, 900);
+    panel.refreshRouting();
+    CHECK (panel.getStripDescription (game).contains ("game: playing (routed to Game), its own sound moved to " + juce::String (kHdmi2)
+                                                      + ", a 7.1 device: the game can output 7.1 there"));
+    CHECK (panel.getStripDescription (music).contains ("its own sound moved to " + juce::String (kSpdif)));
+    CHECK (! panel.getStripDescription (music).contains ("7.1"));
+
+    // Stable: no further moves, and the channels are read once per 10 s, only
+    // of the devices that could be silent (never the headset).
+    const auto moves = script.getMoves().size();
+    waitForPasses (routing, script, 3);
+    CHECK (script.getMoves().size() == moves);
+    {
+        const std::lock_guard<std::mutex> g (script.lock);
+        CHECK (std::count (script.channelReads.begin(), script.channelReads.end(), std::string ("ep-headset")) == 0);
+        CHECK (std::count (script.channelReads.begin(), script.channelReads.end(), std::string ("ep-hdmi2")) <= 4); // one per configuration change
+    }
+
+    // The game is unassigned and put back: the music app's own sound stays
+    // where it is (the game's device is not its own "current" one).
+    routing.removeRoute ("game");
+    REQUIRE (flubapptest::pumpMessagesUntil ([&] { return script.getAppDevice ("game").empty(); }));
+    waitForPasses (routing, script, 2);
+    CHECK (script.getAppDevice ("spotify") == "ep-spdif");
+    CHECK (script.getMoves().size() == moves + 1); // the put-back only
+    placeApp (script, "game", "ep-headset");
+    routing.setRoute ("game", "Game");
+    REQUIRE (flubapptest::pumpMessagesUntil ([&] { return script.getAppDevice ("game") == "ep-hdmi2"; }));
+
+    // The 7.1 output goes away (monitor off): the game falls back to S/PDIF.
+    setEndpoints (script, { { "ep-headset", kHeadset }, { "ep-spdif", kSpdif }, { "ep-hdmi1", kHdmi1 } });
+    placeApp (script, "game", "ep-headset");
+    routing.refresh();
+    REQUIRE (flubapptest::pumpMessagesUntil ([&] { return script.getAppDevice ("game") == "ep-spdif"; }));
+    CHECK (script.getAppDevice ("spotify") == "ep-spdif");
+
+    controller.shutdown();
+    CHECK (script.getAppDevice ("game").empty()); // back on the system default
+    CHECK (script.getAppDevice ("spotify").empty());
 }
 
 TEST_CASE ("App: R4.5 off by default: an app on the headset is held back and nothing moves; the one-click fix moves it before its capture starts")

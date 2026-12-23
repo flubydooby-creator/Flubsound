@@ -58,6 +58,7 @@ public:
         juce::String name, executable, error;
         State state = State::NotRunning;
         juce::String movedTo; // R4.5: its own sound plays to this silent device (Flubsound moved it)
+        int movedToChannels = 0; // docs/13 S09: 6 / 8 where that device lets the game output 5.1 / 7.1
     };
 
     StripRow (RoutingPanel& p, int stripIndex)
@@ -67,7 +68,6 @@ public:
         name = ctrl.getStripName (strip);
         channels = ctrl.getStripChannels (strip);
         setTitle (name + " strip");
-        setDescription ("Click to edit the " + name + " strip");
 
         gain.setSliderStyle (juce::Slider::LinearHorizontal);
         gain.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -127,8 +127,20 @@ public:
             addAndMakeVisible (duckDepth);
             refreshChat();
         }
+
+        // docs/13 S09: a surround strip says when its virtualiser is idle.
+        if (channels > 2)
+        {
+            idleNotice = std::make_unique<VirtualiserNotice> (name);
+            idleNotice->onClick = [this] { panel.controller.setSelectedStrip (strip); };
+            addChildComponent (*idleNotice);
+        }
         refreshState();
+        refreshDescription();
     }
+
+    VirtualiserNotice* getIdleNotice() const noexcept { return idleNotice.get(); }
+    bool isVirtualiserIdle() const noexcept { return idleTracker.isShowing(); }
 
     int getStrip() const noexcept { return strip; }
     bool isChatRow() const noexcept { return isChat; }
@@ -172,12 +184,19 @@ public:
     void setApps (std::vector<Chip> newChips)
     {
         chips = std::move (newChips);
+        refreshDescription();
+        layoutChips();
+        repaint();
+    }
+
+    /** For screen readers: what a click does, the apps, the virtualiser line. */
+    void refreshDescription()
+    {
         juce::StringArray states;
         for (const auto& chip : chips)
             states.add (describeChip (chip).replace ("\n", ": "));
-        setDescription ("Click to edit the " + name + " strip" + (states.isEmpty() ? juce::String() : ". Apps: " + states.joinIntoString ("; ")));
-        layoutChips();
-        repaint();
+        setDescription ("Click to edit the " + name + " strip" + (states.isEmpty() ? juce::String() : ". Apps: " + states.joinIntoString ("; "))
+                        + (isVirtualiserIdle() ? ". " + idleNotice->getFullText() : juce::String()));
     }
 
     juce::String getTooltip() override
@@ -227,6 +246,12 @@ public:
         if (changed)
             repaint (meterArea.expanded (2));
 
+        if (idleNotice != nullptr && idleTracker.update (VirtualiserIdleTracker::read (ctrl.getChain (strip), channels), dt))
+        {
+            idleNotice->setShowing (idleTracker.isShowing(), idleTracker.takeAnnouncement());
+            refreshDescription();
+        }
+
         if (isChat)
         {
             const bool lit = ctrl.hasChatMix() && ctrl.isChatVoiceActive();
@@ -242,7 +267,7 @@ public:
 
     int getPreferredHeight (int width) const
     {
-        return 80 + chipLines (width) * 22 + (isChat ? kChatLinesHeight + (chatOnTwoLines (width - 20) ? 26 : 0) : 0);
+        return 80 + chipLines (width) * 22 + (idleNotice != nullptr ? VirtualiserNotice::kHeight : 0) + (isChat ? kChatLinesHeight + (chatOnTwoLines (width - 20) ? 26 : 0) : 0);
     }
 
     void paint (juce::Graphics& g) override
@@ -403,6 +428,8 @@ public:
             duckDepth.setBounds (line);
             r.removeFromTop (6);
         }
+        if (idleNotice != nullptr) // its place is kept, shown or not: nothing moves
+            idleNotice->setBounds (r.removeFromBottom (VirtualiserNotice::kHeight));
         chipsArea = r;
         layoutChips();
     }
@@ -427,13 +454,18 @@ public:
 private:
     juce::String describeChip (const Chip& chip) const
     {
+        // docs/13 S09: ", a 7.1 device: the game can output 7.1 there".
+        const juce::String format (chip.movedToChannels >= 8 ? "7.1" : "5.1");
+        const auto movedTo = chip.movedTo
+                             + (chip.movedTo.isNotEmpty() && chip.movedToChannels >= AppRouting::kSurroundChannels
+                                    ? ", a " + format + " device: the game can output " + format + " there"
+                                    : juce::String());
         switch (chip.state)
         {
             case Chip::State::Playing:
-                return chip.name + ": playing (routed to " + name + ")"
-                       + (chip.movedTo.isNotEmpty() ? ", its own sound moved to " + chip.movedTo : juce::String());
+                return chip.name + ": playing (routed to " + name + ")" + (movedTo.isNotEmpty() ? ", its own sound moved to " + movedTo : juce::String());
             case Chip::State::Idle:
-                return chip.name + ": running, not playing" + (chip.movedTo.isNotEmpty() ? " (its own sound moved to " + chip.movedTo + ")" : juce::String());
+                return chip.name + ": running, not playing" + (movedTo.isNotEmpty() ? " (its own sound moved to " + movedTo + ")" : juce::String());
             case Chip::State::NotRunning: return chip.name + ": not running (routed to " + name + " when it starts)";
             case Chip::State::Doubled:
                 return chip.name + ": original also audible (plays straight to the output device, so it is not captured; click for the fix)";
@@ -548,6 +580,8 @@ private:
     std::vector<juce::Rectangle<int>> chipBounds;
     int hiddenChips = 0;
     juce::Rectangle<int> ledArea, titleArea, gainTextArea, meterArea, chipsArea, moreArea;
+    VirtualiserIdleTracker idleTracker;             // docs/13 S09
+    std::unique_ptr<VirtualiserNotice> idleNotice; // strips with more than two channels
 
     // The Chat row's voice-chat line (docs/11 E22).
     static constexpr int kChatLinesHeight = 22 + 4 + 24 + 6, kDuckWidth = 220;
@@ -926,7 +960,10 @@ void RoutingPanel::refreshRouting()
                 if (! AppRouting::executablesMatch (app.executable, route.executable) || chip.state == State::Error)
                     continue;
                 if (app.moveAway == AppRouting::MoveAway::Moved)
+                {
                     chip.movedTo = app.movedTo;
+                    chip.movedToChannels = app.movedToChannels;
+                }
                 if (app.error.isNotEmpty())
                 {
                     chip.state = State::Error;
@@ -1028,6 +1065,22 @@ bool RoutingPanel::isVoiceDotLit() const
 {
     const auto* row = findChatRow();
     return row != nullptr && row->isVoiceLit();
+}
+
+bool RoutingPanel::isVirtualiserIdle (int strip) const
+{
+    for (const auto& r : rows)
+        if (r->getStrip() == strip)
+            return r->isVirtualiserIdle();
+    return false;
+}
+
+VirtualiserNotice* RoutingPanel::getVirtualiserNotice (int strip)
+{
+    for (auto& r : rows)
+        if (r->getStrip() == strip)
+            return r->getIdleNotice();
+    return nullptr;
 }
 
 void RoutingPanel::refreshChat()

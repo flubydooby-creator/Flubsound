@@ -1395,6 +1395,8 @@ public:
         return endpoints;
     }
 
+    int getEndpointChannels (const std::string& id) override { return AudioEndpoints::querySignalPathById (id).mixChannels; }
+
     bool setAppEndpoint (uint32_t processId, const std::string& endpointIdOrName, std::string& error) override
     {
         if (processId == 0)

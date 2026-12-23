@@ -96,6 +96,7 @@ set(FLUB_APP_SOURCES
     Source/ui/LoudnessPanel.cpp
     Source/ui/MainComponent.cpp
     Source/ui/MasterMeterPanel.cpp
+    Source/ui/VirtualiserNotice.cpp
     Source/ui/MeterSnapshot.cpp
     Source/ui/ModuleCard.cpp
     Source/ui/ModuleRack.cpp

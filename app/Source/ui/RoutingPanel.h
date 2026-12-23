@@ -41,6 +41,10 @@
 // its playback"), or that text added to the red / amber one: Windows moves
 // only the streams an app opens after the change.
 //
+// A 5.1 / 7.1 strip's row (Game) ends in a line kept free for "This game
+// sends stereo: virtualiser idle" (docs/13 S09, VirtualiserNotice.h): shown
+// after 10 s of stereo-only sound while the headphone virtualiser is on.
+//
 // Below the strips, "Auto profiles" (roadmap 2.5): one line per rule
 // ("cs2 -> Game: Competitive FPS, restores on exit") with a remove button, a
 // switch for the whole feature and "Add automatic profile..." (application
@@ -59,6 +63,7 @@
 // While visible the panel asks AppRouting for live session updates.
 #pragma once
 
+#include "VirtualiserNotice.h"
 #include "Widgets.h"
 #include "engine/EngineController.h"
 
@@ -143,6 +148,12 @@ public:
     juce::Slider* getChatDuckDepthSlider();
     /** The Chat row's voice dot is lit (updateMeters polls it). */
     bool isVoiceDotLit() const;
+    /** docs/13 S09: this strip's virtualiser has had only stereo to work
+        with, so its row says it is idle (updateMeters polls it, also while the
+        panel is hidden). */
+    bool isVirtualiserIdle (int strip) const;
+    /** That line; nullptr for a strip with two channels or fewer. */
+    VirtualiserNotice* getVirtualiserNotice (int strip);
     /** Re-reads ChatMix and the duck setting into the Chat row. */
     void refreshChat();
     /** docs/11 E48: the input-link line (empty = not shown) and whether it

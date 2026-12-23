@@ -67,7 +67,12 @@
 // digital output, else an HDMI / DisplayPort output, either one only while no
 // unassigned app plays to it, never one named Speakers / Headphones /
 // Headset, Flubsound's output, the system default, a Flubsound endpoint or a
-// virtual cable (chooseSilentEndpoint). The capture then starts. Such moves
+// virtual cable (chooseSilentEndpoint). For an app on a 5.1 / 7.1 strip
+// (Game) the automatic choice first looks for one that is itself a 5.1 / 7.1
+// device in Windows (docs/13 S09: the game can only output what the device it
+// plays to takes; read, never changed), under the same exclusions; such a
+// device is usually an HDMI receiver, so the texts say to choose another one
+// when the game is heard there. The capture then starts. Such moves
 // are kept per executable path (the name where the path is unknown: a
 // browser's audio comes from a child process, the session's process is
 // moved, which Windows applies to its executable file; an app whose path
@@ -190,6 +195,7 @@ public:
         bool doublingBlocked = false; // docs/11 E47: mapped for process capture, not captured because of that (doubling guard)
         MoveAway moveAway = MoveAway::None; // R4.5
         juce::String movedTo;         // R4.5: the silent device's name while Moved / StillPlays
+        int movedToChannels = 0;      // docs/13 S09: that device's channels, for an app on a 5.1 / 7.1 strip; 0 = not read
         juce::String moveNote;        // R4.5: why it is still held back (user-presentable), empty otherwise
         bool movePending = false;     // R4.5: moved in this pass; captured once the next pass (250 ms) sees it off the output
     };
@@ -311,6 +317,12 @@ public:
         and getSilentTargetReason() says why. Known once a process-capture
         pass has run with a router that can move. */
     const OutputEndpoint& getSilentTarget() const noexcept { return silentTarget; }
+    /** docs/13 S09: the same for an app on a 5.1 / 7.1 strip: another device
+        than getSilentTarget() when one that takes surround was found. */
+    const OutputEndpoint& getSurroundSilentTarget() const noexcept { return surroundSilentTarget; }
+    /** "X is a 7.1 device in Windows, so a game can output 7.1 there. ..."
+        for a device with that many channels; empty below 6. Pure. */
+    static juce::String describeSurroundDevice (const juce::String& deviceName, int channels);
     const juce::String& getSilentTargetReason() const noexcept { return silentTargetReason; }
     /** The output endpoints the last such pass listed (the system default
         first): the choices of Settings > Routing. */
@@ -343,7 +355,10 @@ public:
         (S/PDIF, optical), else the first display output (HDMI, DisplayPort),
         each only when it is not in `busy` (an unassigned app plays there: a
         receiver or a monitor's speakers may be in use); never a virtual cable;
-        none: an explanation. */
+        none: an explanation. preferSurround (docs/13 S09, an app on a 5.1 /
+        7.1 strip): among the same candidates one with 6 or more channels
+        (OutputEndpoint::channels) comes first - `current`, then 8 before 6
+        channels, then digital before display. */
     struct SilentTarget
     {
         OutputEndpoint endpoint; // empty id = none
@@ -351,7 +366,8 @@ public:
     };
     static SilentTarget chooseSilentEndpoint (const std::vector<OutputEndpoint>& endpoints, const std::string& outputId,
                                               const juce::String& inputDevice, const OutputEndpoint& chosen,
-                                              const std::set<std::string>& busy, const std::string& current);
+                                              const std::set<std::string>& busy, const std::string& current, bool preferSurround = false);
+    static constexpr int kSurroundChannels = 6; // from here on a strip / a device takes surround
     /** 2 = a digital output (S/PDIF, SPDIF, optical, TOSLINK, "Digital
         Output"), 1 = a display output (HDMI, DisplayPort, a graphics card's
         audio), 0 = anything else, also any endpoint whose name starts with
@@ -396,6 +412,7 @@ private:
         Method method = Method::Disabled;
         std::vector<AppRoute> routes;
         std::vector<juce::String> stripNames, stripEndpoints;
+        std::vector<int> stripChannels; // docs/13 S09
         juce::String outputDevice; // the output device's name (doubling guard)
         bool frozen = false;       // tournament mode: no pass at all
         bool deviceLinksInputs = false; // docs/11 E48: the native PipeWire device links the strips' sinks itself
@@ -447,10 +464,19 @@ private:
     /** The worker's R4.5 step of a pass: moves, re-points, puts back and
         explains (AppState::moveAway / movedTo / moveNote), per move key.
         `states` parallels `sessions`. Returns the keys moved or put back in
-        this pass (the next pass then follows in 250 ms). */
+        this pass (the next pass then follows in 250 ms). `surroundSilent`:
+        the silent device of the apps on a 5.1 / 7.1 strip (docs/13 S09). */
     std::set<juce::String> applySilentMoves (const WorkerConfig& c, const std::vector<flub::platform::AudioSessionInfo>& sessions,
                                              std::vector<AppState>& states, const OutputEndpoint& output, const SilentTarget& silent,
-                                             const std::vector<OutputEndpoint>& endpoints, bool canMoveAway);
+                                             const SilentTarget& surroundSilent, const std::vector<OutputEndpoint>& endpoints, bool canMoveAway);
+    /** docs/13 S09: `strip` takes 5.1 / 7.1. */
+    static bool isSurroundStrip (const WorkerConfig& c, int strip) noexcept;
+    /** docs/13 S09: fills in OutputEndpoint::channels of the endpoints that
+        could be the silent device (worker thread; each one read at most every
+        kChannelReadIntervalMs, or when the configuration changed). */
+    void readEndpointChannels (std::vector<OutputEndpoint>& endpoints, const WorkerConfig& c);
+    /** Message thread: the silent device of an app on `strip`. */
+    const OutputEndpoint& silentTargetFor (int strip) const noexcept;
     /** The worker's look at the apps put back (putBackWatch): the notes of
         those that still play to the silent device and are not captured.
         Drops a watch once the app plays elsewhere, exits, is moved again, or
@@ -492,6 +518,7 @@ private:
     OutputEndpoint outputEndpoint;
     std::vector<OutputEndpoint> spareEndpoints;
     OutputEndpoint silentTarget;                // R4.5: the last pass's silent device
+    OutputEndpoint surroundSilentTarget;        // docs/13 S09: ... of an app on a 5.1 / 7.1 strip
     juce::String silentTargetReason;
     std::vector<OutputEndpoint> knownEndpoints; // R4.5: the last pass's output endpoints
     juce::StringArray putBackNotes;             // R4.5: the last pass's put-back notes
@@ -504,7 +531,7 @@ private:
     uint64_t resultGeneration = 0; // config generation workerResult was computed from
     OutputEndpoint resultOutputEndpoint;
     std::vector<OutputEndpoint> resultSpareEndpoints;
-    SilentTarget resultSilentTarget;
+    SilentTarget resultSilentTarget, resultSurroundSilentTarget;
     std::vector<OutputEndpoint> resultKnownEndpoints;
     juce::StringArray resultPutBackNotes;
     bool resultHasSilentTarget = false; // the pass computed one (process capture, a router that can move)
@@ -539,6 +566,13 @@ private:
     std::map<juce::String, CaptureFailure> silentFailures; // failed moves per move key since the last configuration change
     uint64_t silentRetrySeen = 0, silentGenerationSeen = 0;
     OutputEndpoint silentChoiceSeen; // the choice of the last pass (a change re-picks the automatic device)
+    struct ChannelReading
+    {
+        int channels = 0;
+        uint32_t readAtMs = 0;
+        uint64_t generation = 0; // config generation it was read in
+    };
+    std::map<std::string, ChannelReading> endpointChannels; // docs/13 S09: endpoint id -> its channels
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppRouting)
 };

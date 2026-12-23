@@ -12,6 +12,7 @@ namespace flub::app
 namespace
 {
 constexpr int kRefreshIntervalMs = 2000;
+constexpr uint32_t kChannelReadIntervalMs = 10000; // docs/13 S09: a device's channels change only in Sound settings
 constexpr int kVerifyMoveDelayMs = 250; // R4.5: the pass after a move looks again this soon (did the app follow?)
 constexpr int kMaxCaptureAttempts = 3;
 constexpr int kMaxMoveAttempts = 3;     // R4.5: failed moves of an app's own output, until the configuration changes
@@ -52,7 +53,7 @@ bool sameState (const AppRouting::AppState& x, const AppRouting::AppState& y)
     return x.processId == y.processId && x.strip == y.strip && x.isActive == y.isActive && x.routed == y.routed
            && x.captureId == y.captureId && x.error == y.error && x.endpointId == y.endpointId && x.playsToOutput == y.playsToOutput
            && x.doublingBlocked == y.doublingBlocked && x.moveAway == y.moveAway && x.movedTo == y.movedTo && x.moveNote == y.moveNote
-           && x.movePending == y.movePending;
+           && x.movePending == y.movePending && x.movedToChannels == y.movedToChannels;
 }
 
 bool sameEndpoint (const juce::String& a, const juce::String& b)
@@ -444,7 +445,7 @@ bool AppRouting::feedsInput (const juce::String& endpointName, const juce::Strin
 
 AppRouting::SilentTarget AppRouting::chooseSilentEndpoint (const std::vector<OutputEndpoint>& endpoints, const std::string& outputId,
                                                            const juce::String& inputDevice, const OutputEndpoint& chosen,
-                                                           const std::set<std::string>& busy, const std::string& current)
+                                                           const std::set<std::string>& busy, const std::string& current, bool preferSurround)
 {
     const auto isDefault = [&endpoints] (const OutputEndpoint& e) { return ! endpoints.empty() && e.id == endpoints.front().id; };
     // Why an endpoint can never be the silent device (empty = it can).
@@ -489,6 +490,20 @@ AppRouting::SilentTarget AppRouting::chooseSilentEndpoint (const std::vector<Out
         const auto name = nameOf (e);
         return refusal (e).isEmpty() && ! looksLikeVirtualCable (name) && silentPreference (name) >= minimum && busy.count (e.id) == 0;
     };
+    // docs/13 S09: a game can output 7.1 only to a 7.1 device, so among the
+    // same candidates one with that many channels comes first for it.
+    if (preferSurround)
+    {
+        if (! current.empty())
+            for (const auto& e : endpoints)
+                if (sameEndpoint (juce::String (e.id), juce::String (current)) && e.channels >= kSurroundChannels && candidate (e, 1))
+                    return { e, {} };
+        for (const int channels : { 8, kSurroundChannels })
+            for (const int preference : { 2, 1 })
+                for (const auto& e : endpoints)
+                    if (e.channels >= channels && candidate (e, preference))
+                        return { e, {} };
+    }
     if (! current.empty())
         for (const auto& e : endpoints)
             if (sameEndpoint (juce::String (e.id), juce::String (current)) && candidate (e, 1))
@@ -502,6 +517,46 @@ AppRouting::SilentTarget AppRouting::chooseSilentEndpoint (const std::vector<Out
                     "no other app plays to). Choose a device you do not listen to in Settings > Routing, or set the app's output "
                     "yourself in Windows' Volume mixer.";
     return result;
+}
+
+juce::String AppRouting::describeSurroundDevice (const juce::String& deviceName, int channels)
+{
+    if (channels < kSurroundChannels)
+        return {};
+    const juce::String format (channels >= 8 ? "7.1" : "5.1");
+    return deviceName + " is a " + format + " device in Windows, so a game can output " + format
+           + " there (if you hear the game from it, choose another silent device in Settings > Routing).";
+}
+
+bool AppRouting::isSurroundStrip (const WorkerConfig& c, int strip) noexcept
+{
+    return strip >= 0 && strip < static_cast<int> (c.stripChannels.size()) && c.stripChannels[static_cast<size_t> (strip)] >= kSurroundChannels;
+}
+
+const AppRouting::OutputEndpoint& AppRouting::silentTargetFor (int strip) const noexcept
+{
+    return isSurroundStrip (config, strip) ? surroundSilentTarget : silentTarget; // (`config` is written on this thread only)
+}
+
+void AppRouting::readEndpointChannels (std::vector<OutputEndpoint>& endpoints, const WorkerConfig& c)
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    for (auto& e : endpoints)
+    {
+        const bool chosen = ! c.silentChoice.id.empty() && sameEndpoint (juce::String (e.id), juce::String (c.silentChoice.id));
+        if (! chosen && silentPreference (nameOf (e)) == 0)
+            continue; // never a silent device: left alone
+        const bool first = endpointChannels.count (e.id) == 0;
+        auto& reading = endpointChannels[e.id];
+        if (first || reading.generation != c.generation || now - reading.readAtMs >= kChannelReadIntervalMs)
+        {
+            if (const int channels = router->getEndpointChannels (e.id); channels > 0) // a failed read keeps the last one
+                reading.channels = channels;
+            reading.readAtMs = now;
+            reading.generation = c.generation;
+        }
+        e.channels = reading.channels;
+    }
 }
 
 bool AppRouting::canMoveOriginalAway() const noexcept
@@ -550,13 +605,14 @@ juce::String AppRouting::getMoveAwayAction() const
 {
     if (! canMoveOriginalAway() || getEffectiveMethod() != Method::ProcessCapture || silentTarget.id.empty())
         return {};
-    const auto target = nameOf (silentTarget);
-    if (! moveAway)
-        return "Move automatically to " + target;
+    // Where the held-back apps would go (a game's device can be another one).
+    juce::StringArray targets;
     for (const auto& a : apps)
-        if (a.doublingBlocked && (a.moveAway == MoveAway::LeftToUser || a.moveAway == MoveAway::Failed))
-            return "Move again to " + target;
-    return {};
+        if (a.doublingBlocked && (! moveAway || a.moveAway == MoveAway::LeftToUser || a.moveAway == MoveAway::Failed))
+            targets.addIfNotAlreadyThere (nameOf (silentTargetFor (a.strip)));
+    if (! moveAway)
+        return "Move automatically to " + (targets.isEmpty() ? nameOf (silentTarget) : targets.joinIntoString (" and "));
+    return targets.isEmpty() ? juce::String() : "Move again to " + targets.joinIntoString (" and ");
 }
 
 juce::String AppRouting::describeMoveAway() const
@@ -576,10 +632,15 @@ juce::String AppRouting::describeMoveAway() const
 
     const juce::String output (outputEndpoint.name.empty() ? juce::String ("the device Flubsound plays to") : juce::String (outputEndpoint.name));
     const auto target = silentTarget.id.empty() ? juce::String() : nameOf (silentTarget);
+    // docs/13 S09: a game goes to another one where that takes surround.
+    const auto targets = target
+                         + (surroundSilentTarget.id.empty() || surroundSilentTarget == silentTarget
+                                ? juce::String()
+                                : " (an app on a 5.1 / 7.1 strip: to " + nameOf (surroundSilentTarget) + ")");
     if (! moveAway)
     {
         juce::String off ("Off (default). A captured app that plays to " + output + " is held back (it would be heard twice). On: Flubsound moves its "
-                          + "own sound to " + (target.isNotEmpty() ? target : juce::String ("a silent device")) + " and captures it; the app's own "
+                          + "own sound to " + (target.isNotEmpty() ? targets : juce::String ("a silent device")) + " and captures it; the app's own "
                           + "device is set back when you unassign it, switch this off or quit Flubsound. An app that is playing then may need its "
                           + "playback restarted (reload, or pause and play) to be heard again.");
         if (! putBackNotes.isEmpty())
@@ -588,24 +649,32 @@ juce::String AppRouting::describeMoveAway() const
     }
 
     int moved = 0;
-    juce::StringArray notes;
+    juce::StringArray notes, movedTo;
     std::set<juce::String> seenExecutables;
     for (const auto& a : apps)
     {
         if (! seenExecutables.insert (normaliseExecutable (a.executable)).second)
             continue;
-        moved += a.moveAway == MoveAway::Moved ? 1 : 0;
+        if (a.moveAway == MoveAway::Moved)
+        {
+            ++moved;
+            movedTo.addIfNotAlreadyThere (a.movedTo);
+        }
         if (a.moveNote.isNotEmpty())
             notes.addIfNotAlreadyThere (a.moveNote);
     }
+    // docs/13 S09: a game's silent device takes surround.
+    if (const auto surround = target.isEmpty() ? juce::String() : describeSurroundDevice (nameOf (surroundSilentTarget), surroundSilentTarget.channels);
+        surround.isNotEmpty())
+        notes.add (surround);
     juce::String text ("On. ");
     if (target.isEmpty())
         text << "Paused: " << silentTargetReason;
     else if (moved > 0)
-        text << moved << (moved == 1 ? " app plays its own sound to " : " apps play their own sound to ") << target
+        text << moved << (moved == 1 ? " app plays its own sound to " : " apps play their own sound to ") << movedTo.joinIntoString (" and ")
              << " while Flubsound captures " << (moved == 1 ? "it." : "them.");
     else
-        text << "Apps that play to " << output << " are moved to " << target << " when Flubsound captures them.";
+        text << "Apps that play to " << output << " are moved to " << targets << " when Flubsound captures them.";
     if (! notes.isEmpty())
         text << " " << notes.joinIntoString (" ");
     if (! putBackNotes.isEmpty())
@@ -696,12 +765,19 @@ juce::String AppRouting::describeDoubling() const
     if (! canMoveOriginalAway())
         return text;
     if (! moveAway)
-        return text
-               + (silentTarget.id.empty() ? " Flubsound can also do this for you (Settings > Routing), but " + silentTargetReason
-                                          : " Or let Flubsound do it: \"" + getMoveAwayAction() + "\" turns on \"Move the app's own sound away "
-                                                + "automatically\" (Settings > Routing). The app's own device is set back when you unassign it, "
-                                                + "switch that off or quit Flubsound; an app that is playing then may need its playback restarted "
-                                                + "(reload, or pause and play) to be heard again.");
+    {
+        if (silentTarget.id.empty())
+            return text + " Flubsound can also do this for you (Settings > Routing), but " + silentTargetReason;
+        text += " Or let Flubsound do it: \"" + getMoveAwayAction() + "\" turns on \"Move the app's own sound away "
+                + "automatically\" (Settings > Routing). The app's own device is set back when you unassign it, "
+                + "switch that off or quit Flubsound; an app that is playing then may need its playback restarted "
+                + "(reload, or pause and play) to be heard again.";
+        // docs/13 S09: the game's device takes surround.
+        for (const auto& a : apps)
+            if (a.doublingBlocked && isSurroundStrip (config, a.strip) && surroundSilentTarget.channels >= kSurroundChannels)
+                return text + " " + describeSurroundDevice (nameOf (surroundSilentTarget), surroundSilentTarget.channels);
+        return text;
+    }
     juce::StringArray notes;
     for (const auto& a : apps)
         if (a.doublingBlocked && a.moveNote.isNotEmpty())
@@ -867,6 +943,7 @@ void AppRouting::publishConfig()
     {
         const juce::String name (strip.name);
         c.stripNames.push_back (name);
+        c.stripChannels.push_back (strip.inputChannels);
         c.stripEndpoints.push_back (settings.getStripEndpointId (name));
     }
 
@@ -874,7 +951,7 @@ void AppRouting::publishConfig()
     // without the lock is safe. A pass computed from an older generation is
     // discarded (handleAsyncUpdate), so make sure a fresh one follows.
     const bool changed = c.method != config.method || ! sameRoutes (c.routes, config.routes) || c.stripNames != config.stripNames
-                         || c.stripEndpoints != config.stripEndpoints || c.outputDevice != config.outputDevice || c.frozen != config.frozen
+                         || c.stripChannels != config.stripChannels || c.stripEndpoints != config.stripEndpoints || c.outputDevice != config.outputDevice || c.frozen != config.frozen
                          || c.deviceLinksInputs != config.deviceLinksInputs || c.moveAway != config.moveAway
                          || c.silentChoice != config.silentChoice || c.inputDevice != config.inputDevice || c.moveRetry != config.moveRetry;
     if (changed)
@@ -1117,7 +1194,7 @@ void AppRouting::run()
             // ---- R4.5: move a captured app's own output away -------------------
             const bool canMoveAway = c.method == Method::ProcessCapture && router->canMoveAppOutput();
             std::vector<OutputEndpoint> endpoints; // also listed for the names in the put-back notes
-            SilentTarget silent;
+            SilentTarget silent, surroundSilent; // docs/13 S09: the second for apps on a 5.1 / 7.1 strip
             if (canMoveAway || ! silentMoves.empty() || ! putBackWatch.empty())
                 endpoints = router->listOutputEndpoints();
             if (canMoveAway)
@@ -1126,11 +1203,32 @@ void AppRouting::run()
                 // unless the user just changed the choice (a fresh pick then).
                 const bool choiceChanged = c.silentChoice != silentChoiceSeen;
                 silentChoiceSeen = c.silentChoice;
-                const std::string current = silentMoves.empty() || choiceChanged ? std::string()
-                                                                                 : silentMoves.begin()->second.endpoint.toStdString();
-                silent = chooseSilentEndpoint (endpoints, output.id, c.inputDevice, c.silentChoice, busy, current);
+                // Whether a moved app is on a (5.1 / 7.1 or other) strip; one being put back is on none.
+                const auto isOn = [&c] (const juce::String& executable, bool surround)
+                {
+                    for (const auto& r : c.routes)
+                        if (executablesMatch (r.executable, executable))
+                            for (size_t i = 0; i < c.stripNames.size(); ++i)
+                                if (c.stripNames[i].equalsIgnoreCase (r.stripName))
+                                    return isSurroundStrip (c, static_cast<int> (i)) == surround;
+                    return false;
+                };
+                const auto choose = [&] (bool surround)
+                {
+                    std::string current;
+                    for (const auto& entry : silentMoves)
+                        if (current.empty() && ! choiceChanged && isOn (entry.second.executable, surround))
+                            current = entry.second.endpoint.toStdString();
+                    return chooseSilentEndpoint (endpoints, output.id, c.inputDevice, c.silentChoice, busy, current, surround);
+                };
+                // The channels are read only while an app of such a strip runs.
+                const bool surroundApp = std::any_of (states.begin(), states.end(), [&c] (const AppState& a) { return isSurroundStrip (c, a.strip); });
+                if (surroundApp)
+                    readEndpointChannels (endpoints, c);
+                silent = choose (false);
+                surroundSilent = surroundApp ? choose (true) : silent;
             }
-            if (! applySilentMoves (c, sessions, states, output, silent, endpoints, canMoveAway).empty())
+            if (! applySilentMoves (c, sessions, states, output, silent, surroundSilent, endpoints, canMoveAway).empty())
                 nextPassMs = kVerifyMoveDelayMs; // moved or put back: where do the apps play now?
             auto putBackLines = watchPutBacks (c, sessions, states);
 
@@ -1155,6 +1253,7 @@ void AppRouting::run()
                 resultOutputEndpoint = std::move (output);
                 resultSpareEndpoints = std::move (spare);
                 resultSilentTarget = std::move (silent);
+                resultSurroundSilentTarget = std::move (surroundSilent);
                 resultKnownEndpoints = canMoveAway ? std::move (endpoints) : std::vector<OutputEndpoint>();
                 resultPutBackNotes = std::move (putBackLines);
                 resultHasSilentTarget = canMoveAway;
@@ -1188,7 +1287,7 @@ void AppRouting::run()
 
 std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, const std::vector<flub::platform::AudioSessionInfo>& sessions,
                                                      std::vector<AppState>& states, const OutputEndpoint& output, const SilentTarget& silent,
-                                                     const std::vector<OutputEndpoint>& endpoints, bool canMoveAway)
+                                                     const SilentTarget& surroundSilent, const std::vector<OutputEndpoint>& endpoints, bool canMoveAway)
 {
     if (c.moveRetry != silentRetrySeen)
     {
@@ -1214,6 +1313,7 @@ std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, cons
         juce::String name;        // display name
         juce::String executable;  // normalised name
         bool mapped = false, playsToOutput = false;
+        bool surround = false;    // docs/13 S09: on a 5.1 / 7.1 strip
     };
     std::map<juce::String, View> views;
     for (size_t i = 0; i < states.size() && i < sessions.size(); ++i)
@@ -1227,6 +1327,7 @@ std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, cons
         if (v.name.isEmpty())
             v.name = states[i].displayName.isNotEmpty() ? states[i].displayName : states[i].executable;
         v.mapped = v.mapped || states[i].strip >= 0;
+        v.surround = v.surround || isSurroundStrip (c, states[i].strip);
         v.playsToOutput = v.playsToOutput || (states[i].strip >= 0 && states[i].playsToOutput);
     }
 
@@ -1278,6 +1379,7 @@ std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, cons
     {
         const auto& key = entry.first; // (not a structured binding: older Apple Clang cannot capture those in lambdas)
         const auto& view = entry.second;
+        const auto& target = view.surround ? surroundSilent : silent; // where this app's own sound goes
 
         // The process to act through: the recorded one while it runs, else the first.
         auto sm = silentMoves.find (key);
@@ -1313,14 +1415,14 @@ std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, cons
                 return;
             }
             const RouteJournal::Entry pending { pid, via->processStartTime, view.executable, juce::String (via->executablePath),
-                                                juce::String (silent.endpoint.id), previous, true, true, from };
+                                                juce::String (target.endpoint.id), previous, true, true, from };
             std::string error;
             juce::String problem;
             if (! syncJournal (&pending))
                 problem = "Flubsound could not write its route journal (" + journal.getFile().getFullPathName()
-                          + "), so it does not move this app's own sound: after a crash it could stay on " + nameOf (silent.endpoint) + ".";
-            else if (! router->setAppEndpoint (pid, silent.endpoint.id, error))
-                problem = "Flubsound could not move its own sound to " + nameOf (silent.endpoint) + ": " + juce::String (error);
+                          + "), so it does not move this app's own sound: after a crash it could stay on " + nameOf (target.endpoint) + ".";
+            else if (! router->setAppEndpoint (pid, target.endpoint.id, error))
+                problem = "Flubsound could not move its own sound to " + nameOf (target.endpoint) + ": " + juce::String (error);
             if (problem.isNotEmpty())
             {
                 ++failure.attempts;
@@ -1329,11 +1431,11 @@ std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, cons
                 return;
             }
             silentFailures.erase (key);
-            silentMoves[key] = { juce::String (silent.endpoint.id), previous, pid, via->processStartTime, view.executable,
+            silentMoves[key] = { juce::String (target.endpoint.id), previous, pid, via->processStartTime, view.executable,
                                  juce::String (via->executablePath), false, {} };
             putBackWatch.erase (key);
             movedNow.insert (key);
-            outcomes[key] = { MoveAway::Moved, {}, nameOf (silent.endpoint) };
+            outcomes[key] = { MoveAway::Moved, {}, nameOf (target.endpoint) };
         };
 
         if (sm != silentMoves.end())
@@ -1400,14 +1502,14 @@ std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, cons
                     m.unconfirmed = false;
                     m.repointFrom = {};
                 }
-                if (silent.endpoint.id.empty())
+                if (target.endpoint.id.empty())
                 {
                     // Paused: Windows plays the app on the default meanwhile,
                     // and returns it to the device when that comes back.
-                    outcomes[key] = { MoveAway::NoTarget, silent.reason, {} };
+                    outcomes[key] = { MoveAway::NoTarget, target.reason, {} };
                     continue;
                 }
-                if (! sameEndpoint (m.endpoint, juce::String (silent.endpoint.id)))
+                if (! sameEndpoint (m.endpoint, juce::String (target.endpoint.id)))
                 {
                     moveTo (m.previous, m.endpoint); // re-pointed: its own earlier device stays the one to put back
                     continue;
@@ -1434,22 +1536,22 @@ std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, cons
             outcomes[key] = { MoveAway::LeftToUser, view.name + "'s output was changed after Flubsound moved it, so Flubsound leaves it there.", {} };
             continue;
         }
-        if (silent.endpoint.id.empty())
+        if (target.endpoint.id.empty())
         {
-            outcomes[key] = { MoveAway::NoTarget, silent.reason, {} };
+            outcomes[key] = { MoveAway::NoTarget, target.reason, {} };
             continue;
         }
         // Its own device, put back later: unknown counts as the system default.
         std::string previous, readError;
         if (! router->getAppEndpoint (pid, previous, readError))
             previous.clear();
-        if (sameEndpoint (juce::String (previous), juce::String (silent.endpoint.id)))
+        if (sameEndpoint (juce::String (previous), juce::String (target.endpoint.id)))
         {
             // Its device already is the silent one, yet it plays to the output.
             outcomes[key] = { MoveAway::StillPlays,
-                              view.name + " still plays to " + outputName + " although its output is set to " + nameOf (silent.endpoint)
+                              view.name + " still plays to " + outputName + " although its output is set to " + nameOf (target.endpoint)
                                   + ": the app picks that device itself. Set its output to Default inside the app, or restart its playback.",
-                              nameOf (silent.endpoint) };
+                              nameOf (target.endpoint) };
             continue;
         }
         moveTo (juce::String (previous), {});
@@ -1470,6 +1572,10 @@ std::set<juce::String> AppRouting::applySilentMoves (const WorkerConfig& c, cons
         {
             a.moveAway = o->second.state;
             a.movedTo = o->second.where;
+            if (const auto sm = silentMoves.find (key); sm != silentMoves.end() && isSurroundStrip (c, a.strip))
+                for (const auto& e : endpoints)
+                    if (sameEndpoint (juce::String (e.id), sm->second.endpoint))
+                        a.movedToChannels = e.channels; // docs/13 S09
             if (o->second.state == MoveAway::Failed)
                 a.error = o->second.text;
             else
@@ -1539,7 +1645,7 @@ void AppRouting::handleAsyncUpdate()
     uint64_t generation = 0;
     OutputEndpoint output;
     std::vector<OutputEndpoint> spare;
-    SilentTarget silent;
+    SilentTarget silent, surroundSilent;
     std::vector<OutputEndpoint> endpoints;
     juce::StringArray putBack;
     bool hasSilentTarget = false;
@@ -1553,6 +1659,7 @@ void AppRouting::handleAsyncUpdate()
         output = std::move (resultOutputEndpoint);
         spare = std::move (resultSpareEndpoints);
         silent = std::move (resultSilentTarget);
+        surroundSilent = std::move (resultSurroundSilentTarget);
         endpoints = std::move (resultKnownEndpoints);
         putBack = std::move (resultPutBackNotes);
         hasSilentTarget = resultHasSilentTarget;
@@ -1577,6 +1684,7 @@ void AppRouting::handleAsyncUpdate()
     outputEndpoint = std::move (output);
     spareEndpoints = std::move (spare);
     silentTarget = hasSilentTarget ? silent.endpoint : OutputEndpoint();
+    surroundSilentTarget = hasSilentTarget ? surroundSilent.endpoint : OutputEndpoint();
     silentTargetReason = hasSilentTarget ? silent.reason : juce::String();
     if (hasSilentTarget)
         knownEndpoints = std::move (endpoints); // kept while no such pass runs (Settings' list)

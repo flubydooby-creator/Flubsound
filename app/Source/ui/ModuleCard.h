@@ -111,6 +111,7 @@ public:
         bool baseOn = false, effectiveOn = false;
         bool gateInactiveProfile = false;   // Noise Gate: latency profile is not "Quality"
         bool virtualizerNeedsSurround = false;
+        bool virtualizerIdle = false; // a surround strip gets stereo, passed through (docs/13 S09)
         /** Clarity card: the Smoothness stage's cut now (dB <= 0; docs/11 E07,
             ProcessingChain::getSmoothnessCutDb). */
         float smoothnessCutDb = 0.0f;

@@ -82,10 +82,13 @@ struct MeterBus
 
     // Input channels (5.1 / 7.1 strips, docs/11 E27): bit c = channel c
     // carries content (ActiveChannelDetector); the fold in use (0 surround,
-    // 1 stereo passthrough) and whether surround content was confirmed.
+    // 1 stereo passthrough), whether surround content was confirmed, and the
+    // seconds of stereo-only sound since the detection started (docs/13 S09:
+    // silence does not count; 0 once surround is confirmed).
     std::atomic<uint32_t> activeChannelMask { 0 };
     std::atomic<int> inputFold { 0 };
     std::atomic<bool> surroundConfirmed { false };
+    std::atomic<double> stereoOnlySeconds { 0.0 };
 
     // Engine
     std::atomic<float> latencyMs { 0.0f };

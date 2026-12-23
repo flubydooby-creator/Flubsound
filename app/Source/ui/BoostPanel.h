@@ -23,7 +23,9 @@
 //           effective values (after the macros and the governor) and its
 //           meters, e.g. "Bass +3.1 dB @ 70 Hz", "Width 118 %", "Maximizer
 //           +4.0 dB drive"; what does not fit is counted ("+3") and listed in
-//           the tooltip.
+//           the tooltip. While the routing panel is hidden (the Simple view),
+//           a grey "Virtualizer idle: stereo" chip comes last when the
+//           selected strip's virtualiser has nothing to do (docs/13 S09).
 // Layouts  Standard (the Advanced view's strip: one chip row) and Simple
 //           (docs/11 E39: the Simple view's centre piece, a larger dial and up
 //           to three wrapped chip rows).
@@ -95,6 +97,10 @@ public:
     /** Per display frame: the governor readout, and (every few frames) the
         active-now chips from the selected strip's effective values. */
     void update (const MeterSnapshot& snapshot);
+    /** docs/13 S09: true while the "Virtualizer idle: stereo" chip comes after
+        the stages (MainComponent: RoutingPanel::isVirtualiserIdle of the
+        selected strip while that panel is hidden). */
+    std::function<bool()> isVirtualiserIdle;
 
     // ---- Readouts (pure; tested) -------------------------------------------------------
     struct GovernorReadout
@@ -117,6 +123,7 @@ public:
     {
         juce::String text;   // "Bass +3.1 dB @ 70 Hz"
         juce::String detail; // one tooltip line
+        bool idle = false;   // it changes nothing now and says why (docs/13 S09); drawn grey
     };
     /** The stages that change the sound now, in signal order: `effective`
         returns a parameter's effective value (ProcessingChain::effectiveValue),
