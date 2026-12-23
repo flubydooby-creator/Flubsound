@@ -952,8 +952,8 @@ One row per feature, for the owner to fill in and return. Play the pair (in the 
 | 67 | Flubsound Signature on a −14 LUFS stream (app) | — | YouTube / Spotify in Edge at 100 %, bass-heavy synthwave: a touch of sub weight that holds, the bass steady (no flutter, no blur below 100 Hz) | | preset audit 2026-10-24: its bass protection −12 → −6 |
 | 68 | Club Loud on kick-heavy music (app) | — | the pads and vocals duck less on each kick; the kick still full | | LF-first limiting, preset audit 2026-10-24 |
 | 69 | Studio Reference | `preset-studio-reference` | hard-panned parts move in, the sound in front of you, kick / bass / voice unchanged; then A / B against Signature in the app | | docs/13 S04 |
-| 69 | Delta listen Δ (app) † | — | synthwave at Boost, Punch and Warmth 100, header Δ held: the added bass and body, the limiter's grit on the hits; no click at the press or the release; each card's Δ only its own module | | docs/13 S08 |
-| 69 | Preset switch level change (app) | — | Signature → Late Night on an Edge video reads about −10 LU under the preset name; with *Match loudness on preset switch* on, Club Loud after Signature plays at Signature's level and Late Night stays quieter | | docs/13 S02 |
+| 70 | Delta listen Δ (app) † | — | synthwave at Boost, Punch and Warmth 100, header Δ held: the added bass and body, the limiter's grit on the hits; no click at the press or the release; each card's Δ only its own module | | docs/13 S08 |
+| 71 | Preset switch level change (app) | — | Signature → Late Night on an Edge video reads about −10 LU under the preset name; with *Match loudness on preset switch* on, Club Loud after Signature plays at Signature's level and Late Night stays quieter | | docs/13 S02 |
 
 ---
 
