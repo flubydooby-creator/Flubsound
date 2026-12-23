@@ -705,6 +705,7 @@ void AudioEngineHost::timerCallback()
 {
     enforceOutputPin();
     collectRetired();
+    listening.collect(); // docs/13 S14: a blind test's loops that have faded out
     if (latest->engine.needsReprepare())
         reconfigure();
 
@@ -749,6 +750,7 @@ void AudioEngineHost::handleAsyncUpdate()
         {
             deviceInputLatency = pendingInputLatency;
             deviceOutputLatency = pendingOutputLatency;
+            listening.interrupt(); // as in audioDeviceAboutToStart
             configureEngine (pendingSampleRate, pendingBlockSize, true);
             // The callback runs silent until engineReady (release) publishes
             // the guard's gain set here.
@@ -1293,6 +1295,7 @@ void AudioEngineHost::prepareOffline (double sampleRate, int blockSize)
 {
     JUCE_ASSERT_MESSAGE_THREAD
     jassert (! callbackRunning.load());
+    listening.interrupt(); // as a device start
     configureEngine (sampleRate, blockSize, false);
     masterMeter.prepare (sampleRate); // docs/13 S15 (no callback runs)
 }
@@ -1486,7 +1489,14 @@ void AudioEngineHost::processBlock (const float* const* inputs, int numInputs, f
             if (fed)
                 if (auto* tap = stripInputTaps[si].load (std::memory_order_seq_cst))
                     tap->write (block.ch.data(), block.numChannels, n);
+            listening.record (s, current.stripInputs[si], n); // docs/13 S14: a blind test's loop
         }
+
+        // docs/13 S14: a blind test's loop in one strip's place, the same in both engines of a swap.
+        const auto replacement = listening.render (n);
+        current.engine.setStripReplacement (replacement);
+        if (fading != nullptr)
+            fading->engine.setStripReplacement (replacement);
 
         // ---- 1b. During a swap the old engine gets the same input (copied:
         //          the engines process in place; its strip layout may differ) --
@@ -1772,6 +1782,7 @@ void AudioEngineHost::audioDeviceAboutToStart (juce::AudioIODevice* device)
         configurePending.store (false, std::memory_order_release);
         deviceInputLatency = device->getInputLatencyInSamples();
         deviceOutputLatency = device->getOutputLatencyInSamples();
+        listening.interrupt(); // docs/13 S14: a blind test's loops belong to the device start they were made in
         configureEngine (sampleRate, blockSize, true);
         applyDeviceStartSafety (device);
         engineReady.store (true, std::memory_order_release);
@@ -1798,6 +1809,7 @@ void AudioEngineHost::audioDeviceStopped()
     // A latency probe does not continue on another device start (its
     // recording would mix two devices): takeLatencyProbe hands it back.
     unpublishLatencyProbes();
+    listening.interrupt(); // docs/13 S14: nor does a blind test
     // No callback runs now. The next device's thread is checked again even if
     // it reuses this one's pthread id (a new kernel thread may).
     promotedThread = nullptr;

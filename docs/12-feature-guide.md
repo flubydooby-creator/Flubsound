@@ -77,11 +77,21 @@ Louder almost always sounds better: brighter, fuller and "more detailed", even w
 
 ### Blind A/B/X
 
-- **What it is:** right-click A or B › *Blind test (A/B/X)…*. Ten trials: X is A or B at random, you answer *X is A* or *X is B* (keys A, B, X to play; 1 / 2 to answer). At the end you get the score and the chance of scoring that well by guessing: *9 of 10 right: p = 0.011. You can reliably tell A from B at the same loudness.*
-- **Listen for:** use it for the small differences in this guide (latency profile, crossfeed types, Relative presence, Smart on an open recording). A p above 0.05 means you could not reliably hear a difference.
+- **What it is:** right-click A or B › *Blind test (A/B/X)…*, play some music or a game on the strip, choose the loop (10 / 15 / 20 s) and the trials (10 / 16 / 20 / 25) and press *Record and start*. Flubsound records that piece of what plays now, runs it once with the settings in A and once with those in B, turns the louder one down until both have the same loudness (within 0.01 LU), and repeats it. X is A or B at random: play A, B and X as often as you like (keys A, B, X), answer *X is A* or *X is B* (1 / 2) and go on (Enter).
+- **What it does to the sound:** nothing for good. While the test runs, the strip plays the loop instead of the live sound; the other strips play on. At the end, or with *Close* or Escape, the live sound fades back in exactly as it would have been. Every press makes the same short dip (5 ms), also when X is the side that already plays, so the switch itself tells you nothing.
+- **Listen for:** use it for the small differences in this guide (latency profile, crossfeed types, Relative presence, Smart on an open recording). Pick a piece with what you want to judge in it: the kick for Punch, "s" sounds for Smoothness. Listen to one detail only and go back to A and B before each answer.
+- **Reading the result:** the panel says beforehand how many you need: 12 of 16 (guessing gets there in 3.8 % of tests). Passing means you can hear a difference at the same loudness, not that one side is better. Missing it does not prove they sound the same: someone who hears the difference well enough to be right 70 % of the time still misses more than half of the 16-trial tests (45 % pass; 15 % with 10 trials, 51 % with 25).
+- **What is kept:** each run is saved as a small file in the *Listening* folder next to Flubsound's settings, also when you stop after some answers (marked as not a result). *Copy result* copies it as text, for example for a docs/11 Status line.
 - **Demo pairs:** `latency-profile`, `crossfeed-meier`
-- **Limits:** the test covers the header over the whole window so that the trim line cannot give X away. With matching off it warns that the louder side may give X away.
+- **Limits:** the two sides are the strip's processing; what comes after it (the strip's gain, the correction, the master limiter, the hearing guard) plays live on both. Settings changed while it runs do not reach the loops. Loading a preset, changing the latency profile or the device, and closing the window to the tray or minimising it end the test. A loop with a hard cut in it (a song's end) repeats that cut. Checked with synthetic music only so far.
 
+### Rate presets blind
+
+- **What it is:** in the same panel, *Rate presets*: tick two to six presets, then *Record and start*. The same loop plays once per preset and once without any processing, all at one loudness, as sounds 1, 2, 3 … in a random order. Give each a score from 0 to 100 (the number keys play a sound, the arrow keys rate the one that plays). When every sound is rated, *Show result* (Enter) puts the names to the scores.
+- **Listen for:** which one you would keep on for an hour, not which one stands out most in the first second. The hidden unprocessed sound is the yardstick: a preset you score below it is not doing you a favour on this kind of music.
+- **Fair A/B:** one listener and one loop is a matter of taste, not a measurement, and scores that lie close can swap when you repeat it. Repeat it with another song before you change a habit.
+- **Demo pairs:** `preset-synthwave`, `preset-late-night`
+- **Limits:** as above. The presets play as they would on this strip (your latency profile stays); a gaming preset on music is possible but not what it is made for. A rating that is closed before the result is not saved.
 ### Why louder always sounds better
 
 - **What it is:** a warning, not a control. Boost, Loudness and most presets make the sound louder, and a louder sound is judged better. The app and the pack turn the louder side down so that you judge the change itself.

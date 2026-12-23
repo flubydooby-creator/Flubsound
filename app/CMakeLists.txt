@@ -64,6 +64,8 @@ set(FLUB_APP_SOURCES
     Source/engine/AppRouting.cpp
     Source/engine/LatencyMeasurement.cpp
     Source/engine/LatencyMeasurer.cpp
+    Source/engine/ListeningBench.cpp
+    Source/engine/LoopRenderer.cpp
     Source/engine/TestSignalGenerator.cpp
     Source/export/ExportDialog.cpp
     Source/export/ExportJob.cpp
@@ -82,6 +84,7 @@ set(FLUB_APP_SOURCES
     Source/ui/AbxPanel.cpp
     Source/ui/AnalyzerFeed.cpp
     Source/ui/AnalyzerPanel.cpp
+    Source/ui/BlindTest.cpp
     Source/ui/BoostPanel.cpp
     Source/ui/Comparison.cpp
     Source/ui/DeltaListen.cpp

@@ -132,6 +132,7 @@ Flubsound/
 │   │   │   ├── LoudnessFollower.h          cheap K-weighted running loudness for the control loops (default 3 s)
 │   │   │   ├── PeakMeters.h                TruePeakMeter (resetHold: a reset in a loud passage, docs/13 S09); LevelMeter (sample peak, 300 ms RMS, correlation)
 │   │   │   ├── SceneEvents.h               offline scene-event detector (onsets, loud events, silences, level changes; docs/11 E60), for the CLI and the scene tests
+│   │   │   ├── LoopCapture.h               one recording of a real-time stream into preallocated memory (docs/13 S14)
 │   │   │   ├── StreamTap.h                 one writer, one reader: a preallocated copy of a real-time stream's output (stereo chunks with stream positions; a full ring drops whole chunks, counted; docs/11 E53 device soak)
 │   │   │   └── SpatialMetrics.h            offline spatial metrics of binaural responses (IACC early / late per octave, ITD, DRR, 1/3-octave levels, diffuse-field deviation; docs/11 E60 stage 2) and the HRTF-rendered focus-ILD method (docs/11 E24)
 │   │   ├── engine/                         L2 engine: parameters, macros, protection, bypass, chain, mixer, telemetry
@@ -142,6 +143,7 @@ Flubsound/
 │   │   │   ├── ModuleSlot.h                click-free, latency-compensated bypass wrapper (20 ms default crossfade)
 │   │   │   ├── ProcessingChain.h           the per-strip chain: module order, latency profiles, mode and binaural policy, optional neural slot
 │   │   │   ├── MixEngine.h                 up to kMaxStrips = 4 strips, latency padding, master true-peak limiter
+│   │   │   ├── LoopPlayer.h                equally long loops in one live strip's place, one switch envelope for every press (docs/13 S14)
 │   │   │   ├── HearingGuard.h              after the master limiter: listening-level estimate (dB(A)), dose (80 dB(A) x 40 h) and the optional cap; Dosimeter (docs/11 E32 (c))
 │   │   │   ├── PersonalProfile.h           the personal per-ear profile (gain, balance, 8 bands), its design, the per-ear stage and its file format (docs/11 E33)
 │   │   │   ├── MeterBus.h                  audio → GUI telemetry atomics; AnalyzerTaps (pre/post SPSC rings, 1 << 15 samples)
@@ -171,6 +173,7 @@ Flubsound/
 │       │   ├── LoudnessMeter.cpp           K-weighting, 100 ms sub-blocks (gating, LRA), 10 ms hops (max momentary / short-term), two-level gating histogram
 │       │   ├── MasterMeter.cpp             LoudnessMeter + TruePeakMeter on the device's first two channels, published as relaxed atomics
 │       │   ├── SceneEvents.cpp             10 ms frames, background, event runs, median level changes
+│       │   ├── LoopCapture.cpp             the recording: write() never waits or allocates
 │       │   ├── StreamTap.cpp               the chunk ring: write() never waits or allocates, read() and the counters
 │       │   └── SpatialMetrics.cpp          FFT band levels, Butterworth octave bands, windowed cross-correlation, impulse splitting, Welch ILD, the virtualiser's and the focus's responses
 │       ├── dsp/
@@ -203,6 +206,7 @@ Flubsound/
 │       │   ├── HearingGuard.cpp            A-weighting fit, the dose, the cap's slow gain and 5 s energy budget
 │       │   ├── MacroMap.cpp                kMusicTable (25 rows), Music Warmth's two row sets and its override row, kGamingTable (23 rows)
 │       │   ├── MixEngine.cpp
+│       │   ├── LoopPlayer.cpp
 │       │   ├── ModuleSlot.cpp
 │       │   ├── PersonalProfile.cpp         targets, the Newton-solved per-ear bells, the reservation, the stage
 │       │   ├── Parameters.cpp              buildLayout(): every key, name, group, unit, range, default, skew
@@ -292,7 +296,8 @@ Flubsound/
 │   │   ├── test_app_routing_tournament.cpp docs/11 E55: the process cache, Tournament mode for routing and automatic profiles
 │   │   ├── test_app_tournament.cpp docs/11 E55: Tournament mode in the app (anti-cheat switch-on, no foreground poll or process open, persistence, badge, tray)
 │   │   ├── test_app_tray.cpp               R4.4: every tray menu item acts as listed (built without an icon), the icon images
-│   │   ├── test_app_ui_compare.cpp         docs/11 E37: per-bank A/B matching, module / virtualiser ears, the bypass line, the blind A/B/X test
+│   │   ├── test_app_ui_compare.cpp         docs/11 E37: per-bank A/B matching, module / virtualiser ears, the bypass line
+│   │   ├── test_app_blind_test.cpp         docs/13 S14: the blind A/B/X test and the preset rating (rules, loop render and match, the bench through the host, the panel, the log)
 │   │   ├── test_app_preset_switch_level.cpp docs/13 S02: the level change of a preset switch on every path, its readout, the opt-in match and its hold rules
 │   │   ├── test_app_ui_guards.cpp          docs/11 E21 / E07: Dynamic Range and Smoothness in the Simple view and on the rack's cards; the batch 5 keys on their cards; Smart macros (E34)
 │   │   ├── test_app_hearing.cpp            docs/11 E32 (c) / E33: Settings › Hearing (sensitivity per endpoint, "unknown", the cap, the daily dose), the per-ear profile's file and its sound, the dose row
@@ -373,6 +378,7 @@ Flubsound/
 │   ├── test_signal_hygiene.cpp             docs/11 E10: the rate-aware saturator table, alias rows, residual-path DC blockers, the capture FIFO's sanitiser
 │   ├── test_soak.cpp                       docs/11 E53: DiscontinuityDetector on clean and damaged programme, the 10 s chain soak under automation, injected faults, the opt-in band check, the soak programme the same on every compiler, the bypass reference at +10 / +16 / +22 dB input gain
 │   ├── test_glitch_counters.cpp            docs/13 S12: OutputUnderrunMeter against a simulated shared-mode device, CaptureContinuity on measured packet times
+│   ├── test_loop_player.cpp                LoopCapture, LoopPlayer and MixEngine's strip replacement (docs/13 S14)
 │   ├── test_stream_tap.cpp                 StreamTap (docs/11 E53): chunk positions, mono to both sides, whole-chunk drops counted, an allocation-free write(), a writer and a reader on two threads
 │   ├── test_cli_analyze.cpp                flubsound-cli analyze --events / --bands / --glitches / --spatial / --focus-ild and the content / suggest sections (docs/11 E60 / E53 / E24 / E34)
 │   ├── test_content_analysis.cpp           docs/11 E34: ContentAnalysis readings, block-size independence, the Smart law, Smart Punch on a limited master, bit-identity, the preset flag
@@ -443,6 +449,9 @@ Flubsound/
 │       │   ├── AutoLoadReducer.h           opt-in overload response: latency-profile step-down ladder (rate limited, never back up)
 │       │   ├── BufferPolicy.h              the device buffer per latency profile (`buffer::choose`) and the glitch back-off (`buffer::Backoff`) (docs/11 E42c)
 │       │   ├── LatencyMeasurement.{h,cpp}  the in-app latency measurement: `latency::ProbeSession` (sweeps played and recorded in the device callback), `analyse`, the split, the playback estimate and the grade (docs/11 E42d)
+│       │   ├── ListeningSlot.h             the blind test's recording and loops on the audio thread: hand-over and take-back (docs/13 S14)
+│       │   ├── LoopRenderer.{h,cpp}        one recording through each side's settings on a worker: the seam, the run-in, the loudness match (docs/13 S14)
+│       │   ├── ListeningBench.{h,cpp}      record → prepare → play → end, and what ends it by itself (docs/13 S14)
 │       │   ├── LatencyMeasurer.{h,cpp}     runs the passes (device only / through Flubsound / both) and the analysis worker for Settings › Audio › Measure latency… (docs/11 E42d)
 │       │   └── TestSignalGenerator.{h,cpp} deterministic synthetic music / 7.1 game scene (screenshots, demos)
 │       ├── export/                         Export / batch process (docs/06-gui.md §6.12)
@@ -508,10 +517,11 @@ Flubsound/
 │           ├── ModuleCard.{h,cpp}          one module card; ModuleDescriptor::all() is the table of the ten modules
 │           ├── PresetBrowser.{h,cpp}   the preset browser popover: search, scope / mode / category / tag filters, favourites, recents, description pane (docs/11 E40)
 │           ├── PresetAudition.{h,cpp}  preview in the active bank and the loudness estimates that match it (docs/11 E40 / E37)
-│           ├── Comparison.{h,cpp}          loudness-matched comparisons: per-bank A/B, module ears, the blind A/B/X test (docs/11 E37)
+│           ├── Comparison.{h,cpp}          loudness-matched comparisons: per-bank A/B, module ears (docs/11 E37)
 │           ├── DeltaListen.{h,cpp}         the hold-to-listen Δ button (header and module cards) and its level readout (docs/13 S08)
 │           ├── PresetSwitchLevel.{h,cpp}   the level change of every preset switch under the preset box, Match loudness on preset switch (docs/13 S02)
-│           ├── AbxPanel.{h,cpp}            the blind A/B/X panel over the window (docs/11 E37)
+│           ├── AbxPanel.{h,cpp}            the blind A/B/X test and the preset rating over the window (docs/13 S14)
+│           ├── BlindTest.{h,cpp}           their rules without a view: hidden order, p-value, power, the saved run (docs/13 S14)
 │           ├── ParamHints.{h,cpp}          one plain-language hint per parameter key and mode (docs/11 E39)
 │           ├── QuickControls.{h,cpp}       the tray flyout: Boost, preset stepper, Bypass, open the window (docs/11 E39)
 │           ├── SimpleStatusPanel.{h,cpp}the Simple view's headset status and loudness meter in plain words (docs/11 E39)
@@ -1128,6 +1138,7 @@ cmake -S . -B build-asan -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DFLUB_SANITIZE=O
   - `test_personal_profile.cpp`: docs/11 E33 - `PersonalProfile`: ranges, balance and the 12 dB ear-difference cap, per-ear magnitude at the audiometric frequencies, the stage in the chain per ear, the ILD row through the whole chain at Boost 100 (one case each for Competitive FPS and Flubsound Signature, both placements), true peak with a +15 dB profile, the chain's measures reading the output with the stage undone, bit-identity without a profile, the crossfaded hand-over and its retry, 5 preset loads / a re-prepare / an engine swap, the JSON file;
   - `test_soak_levels.cpp`: docs/11 E21 - Late Night Low Volume within 1 LU of −24 LUFS and Podcast & Voice's speech rows, the seeded mixed programme's 20 s smoke excerpts through the four leveller presets, the first combat event after 10 s of quiet; the 10-minute run (`Soak levels (slow`) is skipped unless `FLUB_SOAK=1` (`ctest -C Soak` registers it as `flub_soak_levels`, labels `slow;soak`);
   - `test_idle_freeze.cpp`: docs/11 E45 - `MixEngine`'s idle freeze: a frozen-then-resumed strip against continuous processing (impulse, footstep, music at 44.1 / 48 / 96 kHz), the CPU of a fed-silence strip, no allocation, a strip that never falls silent bit-identical;
+  - `test_loop_player.cpp`: docs/13 S14 - `LoopCapture` (every frame in order, stops when full), `LoopPlayer` (the timeline at every block size, one envelope for every switch, sample-synchronous sides, early ends), `MixEngine::setStripReplacement` (bit-identical without one, the strip runs on underneath, frozen and unfed strips, the chat duck and its room)
   - `test_delta_listen.cpp`: docs/13 S08 - delta listen in `ProcessingChain`: every module off, the delta at or below −140 dBFS (Balanced, Quality, Low Latency, a 7.1 strip, and after a NaN block); a +6 dB EQ bell's delta against an analogue-prototype model within 0.1 dB per tone and its RMS / peak readouts; a module's own delta against the chain's (in time) and the EQ's alone under a limiter; press / release click-free with the normal output bit for bit outside the fades; meters, loudness and analyser taps unchanged while it plays; block sizes 64 … 4096 bit-identical; source switches without allocation; the roadmap's listening check (Boost 100 / 50, Punch and Warmth 100) as readouts;
   - `test_cli_demo.cpp`: `flubsound-cli demo` - the 64-pair list, every pair written (in three cases: the first 24, the chain pairs, the engine pairs), matched within 0.5 LU unless a level feature, the index's band deltas equal to `analyze`, each engine side changing what its setting changes, byte-identical across runs and worker counts, `--input`, and docs/12-feature-guide.md naming an existing pair for every entry;
   - `test_cli_ab.cpp`: docs/13 S07 - `demo --a / --b`: a side's syntax (process's settings options, a bare preset name, a bare key=value, `defaults`) and its refusals; the two files matched within 0.01 LU with only the louder side turned down, byte-identical on a re-run with another worker count; `--blind`: the seed's order, the key, an index that is the same for both orders, the same files for the same seed; `--correction`: through `process` against an independent RBJ cookbook model within 0.1 dB from 20 Hz to 20 kHz at 44.1 / 48 kHz, with and without the file's preamp (a synthetic curve with the owner's headset curve's main moves), the file read as the app imports it (UTF-8 / UTF-16 byte-order marks, refusals as usage errors), the pack's `device-correction` pair with your curve, and your curve on one side of a pair;
@@ -1178,7 +1189,8 @@ cmake -S . -B build-asan -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DFLUB_SANITIZE=O
   - `test_app_hearing.cpp`: docs/11 E32 (c) / E33 in the app - Settings › Hearing (the sensitivity per endpoint over the profile's, *Unknown* with nothing applied, the cap, the daily dose kept per day across a restart and midnight), the per-ear profile's file, its editor and its wiring to every strip (a fake-strip meter test);
   - `test_app_routing_doubling.cpp`, `test_app_routing_journal.cpp`, `test_app_routing_tournament.cpp`: docs/11 E47 / E55 with the fakes of `RoutingTestFakes.h` - the doubling guard, the route journal (a crash at both points of a move, a reused pid, a real SIGKILL / `TerminateProcess` of a child `flub_app_tests`), the process cache and Tournament mode;
   - `test_app_routing_move_away.cpp`: docs/11 E47 / R4.5 with the same fakes (an audio service that keeps per-app devices per executable file and moves the sessions that follow, except pinned ones) - "Move the app's own sound away automatically": the silent device rules (docs/13 S09: a 7.1 device first for a game, every exclusion kept, the music app still to S/PDIF), off by default with the one-click fix, the journal, putting the app's own device back (unassign, option off, method off, quit, the next start after a quit with the app closed, a crash, or a crash during a re-point), the *Not heard* note and quit log for an app whose stream stays on the silent device after the put-back, moves per executable file (two programs of one name; an update that changes the path), Tournament mode (nothing moved or put back, the journal kept), an app the user moved left alone, a change after the move kept until *Move again*, a browser's audio process and a re-launch, the silent device unplugged, an app that keeps playing to the headset, a failed move; Settings › Routing (switch, silent device list, the input map and its line) and the device input map text (R4.6). `test_app_routing_move_away_windows.cpp`: the real router on Windows with child processes that play silence (opt-in; a scope guard puts the device back and stops them);
-  - `test_app_ui_compare.cpp`: docs/11 E37 - matched per-bank A/B (estimate, refinement from the meters, release), module and virtualiser ears, the bypass line, the blind A/B/X test and its panel;
+  - `test_app_ui_compare.cpp`: docs/11 E37 - matched per-bank A/B (estimate, refinement from the meters, release), module and virtualiser ears, the bypass line;
+  - `test_app_blind_test.cpp`: docs/13 S14 - the hidden order (seeded, uniform), the p-value, the needed count and the power, guessing gets 50 %, the log's round trip; the sides matched within 0.01 LU on five programmes at 44.1-192 kHz, the loop's seam; through the host: the loop at the strip's gain with the comparison trims held, the live sound back bit for bit, the other strips untouched at 64 / 480 / 4096-sample blocks, no allocation, a preset switch / engine rebuild / device restart / silence / a stalled device / a hidden window ends it; the panel by keyboard and what it announces
   - `test_app_delta_listen.cpp`: docs/13 S08 - the header's Δ (every strip while held, the readout line under Bypass and Δ, released by the mouse, nothing stored or marked modified, fits from 800 px), the `DeltaButton` (Space / Return held, auto-repeat, modifiers, focus loss, the screen reader's latch with its value, disable / hide, every start one end), a card's Δ (the module's own delta on the selected strip, its note line, precedence over the header's, the rack's release; none on the virtualiser card) and the controller (a held Δ on a rebuilt engine and a new layout);
   - `test_app_preset_switch_level.cpp`: docs/13 S02 - on a synthwave loop at −14 / −24 LUFS the level change shown 1 s after a switch and after the meters' refinement (within 1 / 0.5 LU of the output's), the opt-in match (a louder preset within 1 / 0.5 LU of the level before, a quieter one not raised), every switch path with the readout's fixed bounds, its sentence and one announcement, the hold rules (edits, *Play at its own level*, the setting, quick steps, an A/B switch, a layout change), switching back from the meters, the estimate ahead, the Settings switch;
   - `test_app_ui_guards.cpp`, `test_app_ui_hints.cpp`, `test_app_ui_reflow.cpp`: docs/11 E21 / E07 / E39 / E38 - Dynamic Range and Smoothness where a listener finds them, a hint for every parameter key in both modes as tooltips, the reflow below 1100 px (header menus, the routing drawer, 800 × 560), the relevance-ordered rack, the tray flyout, the protection readouts.

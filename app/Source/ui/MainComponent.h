@@ -60,8 +60,8 @@
 //
 // Comparisons (docs/11 E37): the header's A/B is loudness matched
 // (BankComparison), the rack's ears too (ListenMatch, sharing the header's
-// estimator); the blind A/B/X test (AbxPanel) opens over the whole window,
-// header included, so nothing on screen gives X away.
+// estimator); the blind tests (AbxPanel, docs/13 S14) open over the whole
+// window, header included, and end those comparisons first.
 //
 // UI scale and theme (Settings > General) are app-wide (Theme::applyUiScale,
 // Theme::setTheme); the main component registers its window's design minimum

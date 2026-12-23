@@ -117,6 +117,8 @@ bool ScreenshotDriver::parseCommandLine (const juce::StringArray& args, Options&
                                                 // the analyser's optional views
                                                 "analyzer-diff", "analyzer-lows", "analyzer-width", "analyzer-keys", "analyzer-spectrogram",
                                                 "analyzer-hover", "analyzer-freeze", "analyzer-fundamentals",
+                                                // docs/13 S14: the blind test's other pages and the preset rating
+                                                "abx-setup", "abx-recording", "abx-result", "rating-setup", "rating", "rating-result",
                                                 // R4.4: a hotkey another program holds
                                                 "settings-hotkeys", "hotkey-notice" };
         options.states = juce::StringArray::fromTokens (args[stateIndex + 1].toLowerCase(), ",", {});
@@ -218,6 +220,76 @@ void ScreenshotDriver::setUpScene()
     {
         generator->setProgramme (musicStrip, TestSignalGenerator::Programme::Music, 0.0f);
     }
+    applyListeningStates();
+}
+
+void ScreenshotDriver::applyListeningStates()
+{
+    // docs/13 S14: the real path (record, prepare, answer) on a short loop,
+    // with the programme rendered as fast as it goes.
+    juce::String state;
+    for (const char* s : { "abx", "abx-setup", "abx-recording", "abx-result", "rating-setup", "rating", "rating-result" })
+        if (options.states.contains (s))
+            state = s;
+    auto* main = dynamic_cast<ui::MainComponent*> (&target);
+    if (main == nullptr || state.isEmpty())
+        return;
+    main->openBlindTest();
+    auto* panel = main->getBlindTest();
+    if (panel == nullptr)
+        return;
+    if (state.startsWith ("rating"))
+    {
+        panel->setMode (ui::AbxPanel::Mode::Rating);
+        juce::StringArray ids;
+        for (const char* name : { "Flubsound Signature", "Synthwave", "Late Night Low Volume", "Club Loud" })
+            if (const auto* preset = controller.getPresetManager().findByName (name))
+                ids.add (preset->id);
+        panel->setChosenPresets (ids);
+    }
+    if (state.endsWith ("-setup"))
+        return;
+
+    using Page = ui::AbxPanel::Page;
+    const bool recording = state == "abx-recording";
+    if (! recording)
+        panel->setLoopSeconds (2.0);
+    panel->start();
+    const auto deadline = juce::Time::getMillisecondCounter() + 30000;
+    for (int i = 0; panel->getPage() == Page::Busy && juce::Time::getMillisecondCounter() < deadline; ++i)
+    {
+        if (recording && i > 60) // 6 s of the loop so far; the rest at the shot's pace
+            return;
+        controller.renderOffline (*generator, static_cast<int> (0.1 * sampleRate));
+        panel->tick();
+        if (panel->getBench().getStage() == ListeningBench::Stage::Preparing)
+            juce::Thread::sleep (5);
+    }
+    if (panel->getPage() != Page::Running)
+        return;
+    if (auto* test = panel->getTest())
+    {
+        const int wanted = state == "abx-result" ? test->getTrials() : 3;
+        for (int i = 0; i < wanted; ++i)
+        {
+            panel->keyPressed (juce::KeyPress (test->hidesA (i) != (i % 5 == 4) ? '1' : '2')); // every fifth wrong
+            panel->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        }
+        panel->keyPressed (juce::KeyPress ('x'));
+        panel->keyPressed (juce::KeyPress ('2'));
+    }
+    else if (auto* rating = panel->getRating())
+    {
+        static constexpr int scores[] = { 71, 64, 38, 55, 45 }; // by side: the four presets, the bypass
+        const int rated = state == "rating-result" ? rating->getCount() : 3;
+        for (int i = 0; i < rated; ++i)
+        {
+            panel->keyPressed (juce::KeyPress (static_cast<int> ('1') + i));
+            panel->getRatingSlider (i).setValue (scores[rating->sideAt (i) % 5], juce::sendNotificationSync);
+        }
+        if (state == "rating-result")
+            panel->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+    }
 }
 
 void ScreenshotDriver::applyStates (int gameStrip, int focusStrip)
@@ -249,7 +321,7 @@ void ScreenshotDriver::applyStates (int gameStrip, int focusStrip)
         store.set (MaxDriveDb, 12.0f);
         controller.setProtectionStrength (states.contains ("governor") ? flub::ProtectionStrength::Strict : flub::ProtectionStrength::Normal);
     }
-    if (states.contains ("ab-matched") || states.contains ("abx"))
+    if (states.contains ("ab-matched") || states.joinIntoString (",").contains ("abx"))
     {
         // B: the scene's sound pushed louder; A as it was (docs/11 E37).
         auto& store = controller.getParams (focusStrip);
@@ -477,13 +549,6 @@ void ScreenshotDriver::applyStates (int gameStrip, int focusStrip)
     }
     if (states.contains ("routing-drawer"))
         main->setRoutingDrawerOpen (true);
-    if (states.contains ("abx"))
-    {
-        main->openBlindTest();
-        if (auto* panel = main->getBlindTest(); panel != nullptr && panel->getTest() != nullptr)
-            for (const char key : { '1', '2', '1' }) // three trials answered
-                panel->keyPressed (juce::KeyPress (key));
-    }
     if (states.contains ("preset-warning"))
     {
         // A user preset with a typo'd key and an out-of-range value, read by

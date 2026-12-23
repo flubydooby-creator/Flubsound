@@ -33,6 +33,9 @@
 //                   Impact 100 %) and plays loudness matched (docs/11 E37):
 //                   the trim reads under A / B
 //   abx             the blind A/B/X test over the window, three trials in
+//   abx-setup / abx-recording / abx-result   its other pages, and
+//   rating-setup / rating / rating-result    the preset rating (docs/13
+//                   S14), on a short loop of the scene
 //   bypass          the master Bypass switched on at 80 % of the run (use
 //                   --seconds 5 or more: the output's short-term loudness
 //                   reads after 3 s): "proc. +x LU" under it
@@ -144,6 +147,7 @@ private:
     void timerCallback() override;
     void setUpScene();
     void applyStates (int gameStrip, int focusStrip);
+    void applyListeningStates(); // docs/13 S14: the blind test's pages (needs the generator)
     void finish();
 
     EngineController& controller;

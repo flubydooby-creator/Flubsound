@@ -600,7 +600,21 @@ float EngineController::getStripGainDb (int strip) const noexcept
 
 void EngineController::applyStripGain (int strip)
 {
-    host->setStripGainDb (strip, userGainDb[static_cast<size_t> (strip)] + getTotalComparisonTrimDb (strip));
+    host->setStripGainDb (strip, userGainDb[static_cast<size_t> (strip)] + (areComparisonsHeld (strip) ? 0.0f : getTotalComparisonTrimDb (strip)));
+}
+
+void EngineController::setComparisonsHeld (int strip, bool held)
+{
+    if (strip < 0 || strip >= AudioEngineHost::kMaxStrips || comparisonsHeld[static_cast<size_t> (strip)] == held)
+        return;
+    comparisonsHeld[static_cast<size_t> (strip)] = held;
+    if (strip < getNumStrips()) // a layout change may have removed it meanwhile
+        applyStripGain (strip);
+}
+
+bool EngineController::areComparisonsHeld (int strip) const noexcept
+{
+    return strip >= 0 && strip < AudioEngineHost::kMaxStrips && comparisonsHeld[static_cast<size_t> (strip)];
 }
 
 void EngineController::setComparisonTrimDb (int strip, float db, ComparisonSlot slot)
@@ -3090,6 +3104,11 @@ void EngineController::pollHearingDose()
 // =============================================================================
 // Personal hearing profile (docs/11 E33)
 // =============================================================================
+juce::File EngineController::getListeningFolder() const
+{
+    return options.persistSettings ? settings->getFile().getSiblingFile ("Listening") : juce::File();
+}
+
 juce::File EngineController::getPersonalProfileFile() const
 {
     return settings->getFile().getSiblingFile ("personal-profile.json");

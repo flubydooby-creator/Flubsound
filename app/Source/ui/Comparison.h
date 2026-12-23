@@ -1,8 +1,8 @@
 // Flubsound Pro - loudness-matched comparisons (docs/11 E37): the header's
-// A/B, a module card's "listen without it" (the virtualiser's too) and the
-// blind A/B/X test.
+// A/B and a module card's "listen without it" (the virtualiser's too). The
+// blind tests run on rendered loops of their own (AbxPanel, docs/13 S14).
 //
-// One rule for all of them (the ComparisonMatcher rule of the bypass): only
+// One rule for both of them (the ComparisonMatcher rule of the bypass): only
 // the LOUDER side is turned down, to the quieter one, never the other way
 // round, through EngineController::setComparisonTrimDb (a gain in the mix
 // after the chain, click-free). The offsets come from two sources:
@@ -33,13 +33,6 @@
 // when it is the quieter one, the "with" side is trimmed from the release
 // until kSessionEndSeconds after the last hold (as the bypass matcher's
 // comparison session), then the trim goes back to 0 dB at kReleaseDbPerSec.
-//
-// AbxTest: the blind test of the two banks. Each trial hides a random bank
-// behind X; the listener plays A, B and X as often as they like (matched by
-// BankComparison) and says which one X is. The result is the number right
-// out of the trials and the one-sided binomial p-value (the chance of doing
-// as well by guessing). The panel (AbxPanel) covers the window, so neither
-// the A/B buttons nor the trim readout gives X away.
 //
 // Message thread only.
 #pragma once
@@ -221,51 +214,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE (ListenMatch)
 };
 
-// =============================================================================
-class AbxTest
-{
-public:
-    enum class Choice
-    {
-        A,
-        B,
-        X
-    };
-
-    /** A test of `trials` trials on `strip`; the hidden banks come from `seed`. */
-    AbxTest (EngineController& controller, int strip, int trials, int64_t seed);
-    /** Puts the bank back that played before the test. */
-    ~AbxTest();
-
-    int getStrip() const noexcept { return strip; }
-    int getTrials() const noexcept { return trials; }
-    /** The trial being answered (0-based); == getTrials() when finished. */
-    int getTrial() const noexcept { return static_cast<int> (answers.size()); }
-    bool isFinished() const noexcept { return getTrial() >= trials; }
-    int getCorrect() const noexcept { return correct; }
-
-    /** Plays A, B or the current trial's X (a bank switch: click-free). */
-    void play (Choice choice);
-    /** What plays now (A, B or X; X until another is chosen). */
-    Choice getPlaying() const noexcept { return playing; }
-    /** The listener's answer for the current trial: X is A (true) or B. */
-    void answer (bool xIsA);
-
-    /** The one-sided binomial p-value of `correct` out of `trials` at 50 %. */
-    static double pValue (int correct, int trials);
-    /** "7 of 10 right: p = 0.17, no reliable difference" etc. */
-    juce::String describeResult() const;
-
-    /** Tests: the hidden bank of trial `trial`. */
-    flub::param::Bank hiddenBank (int trial) const;
-
-private:
-    EngineController& controller;
-    const int strip, trials;
-    flub::param::Bank bankBefore = flub::param::Bank::A;
-    std::vector<flub::param::Bank> hidden;
-    std::vector<bool> answers;
-    int correct = 0;
-    Choice playing = Choice::A;
-};
 } // namespace flub::app::ui

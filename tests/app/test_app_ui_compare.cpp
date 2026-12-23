@@ -13,11 +13,8 @@
 //   Club Loud is matched within 1 LU of the sound with it; after the session
 //   the trim returns to 0 dB at 2 dB/s. The virtualiser's ear on the 7.1 Game
 //   strip is estimated on the 7.1 game scene.
-// * The blind A/B/X test: hidden banks from the seed, X plays the hidden
-//   bank, answers are scored, the binomial p-value, the bank is put back;
-//   A = Boost 0 against B = Boost 100 plays within 1 LU (the level-matched
-//   half of the ABX Done-when row); the panel covers the header and closes
-//   on Escape.
+// * The blind A/B/X test runs on loops of its own since docs/13 S14:
+//   tests/app/test_app_blind_test.cpp.
 //
 // The programmes are not stationary, so a matched flip is judged against a
 // run that did not flip, over the same stretch of the same deterministic
@@ -26,7 +23,6 @@
 
 #include "engine/EngineController.h"
 #include "engine/TestSignalGenerator.h"
-#include "ui/AbxPanel.h"
 #include "ui/Comparison.h"
 #include "ui/HeaderBar.h"
 #include "ui/MainComponent.h"
@@ -470,158 +466,4 @@ TEST_CASE ("App UI: the virtualiser's ear on the 7.1 Game strip is estimated on 
     CHECK (std::abs (*match.getGapLu() - (gWithout - gWith)) < 1.0e-4f);
     match.reset();
     CHECK (c.getTotalComparisonTrimDb (strip) == 0.0f);
-}
-
-// =============================================================================
-// The blind A/B/X test (Phase 4)
-// =============================================================================
-TEST_CASE ("App UI: the A/B/X test hides a random bank behind X, scores the answers with the binomial p-value and puts the bank back (E37)")
-{
-    using T = ui::AbxTest;
-    CHECK (std::abs (T::pValue (10, 10) - 1.0 / 1024.0) < 1.0e-12);
-    CHECK (std::abs (T::pValue (7, 10) - 176.0 / 1024.0) < 1.0e-12);
-    CHECK (std::abs (T::pValue (9, 12) - 299.0 / 4096.0) < 1.0e-12);
-    CHECK (T::pValue (0, 10) == 1.0);
-    CHECK (T::pValue (3, 0) == 1.0);
-
-    const flubapptest::TempFolder temp;
-    EngineController c (headlessOptions (temp));
-    const int strip = singleStrip (c, "Music");
-    loadBanks (c, strip, "Lo-Fi Chill", "Club Loud");
-    {
-        T a (c, strip, 12, 1234), b (c, strip, 12, 1234), other (c, strip, 12, 99);
-        int differences = 0, bs = 0;
-        for (int i = 0; i < 12; ++i)
-        {
-            CHECK (a.hiddenBank (i) == b.hiddenBank (i)); // the seed decides
-            differences += a.hiddenBank (i) != other.hiddenBank (i) ? 1 : 0;
-            bs += a.hiddenBank (i) == Bank::B ? 1 : 0;
-        }
-        CHECK (differences > 0);
-        CHECK (bs > 0);
-        CHECK (bs < 12);
-    }
-    CHECK (c.getActiveBank (strip) == Bank::A); // put back
-    c.setActiveBank (Bank::B, strip);
-    {
-        T test (c, strip, 10, 42);
-        CHECK (test.getPlaying() == T::Choice::X);
-        CHECK (c.getActiveBank (strip) == test.hiddenBank (0)); // X plays the hidden bank
-        test.play (T::Choice::A);
-        CHECK (c.getActiveBank (strip) == Bank::A);
-        test.play (T::Choice::B);
-        CHECK (c.getActiveBank (strip) == Bank::B);
-        // Always right: 10 of 10.
-        for (int i = 0; i < 10; ++i)
-        {
-            test.play (T::Choice::X);
-            CHECK (test.getTrial() == i);
-            test.answer (c.getActiveBank (strip) == Bank::A);
-        }
-        CHECK (test.isFinished());
-        CHECK (test.getCorrect() == 10);
-        CHECK (test.describeResult().startsWith ("10 of 10 right: p = 0.001"));
-        CHECK (test.describeResult().contains ("You can reliably tell A from B"));
-        test.answer (true); // after the end: ignored
-        CHECK (test.getTrial() == 10);
-    }
-    CHECK (c.getActiveBank (strip) == Bank::B);
-    {
-        T test (c, strip, 10, 7);
-        for (int i = 0; i < 10; ++i)
-            test.answer (i % 2 == 0);
-        CHECK (test.describeResult().contains ("No reliable difference") == (T::pValue (test.getCorrect(), 10) >= 0.05));
-    }
-}
-
-namespace
-{
-/** Signature with A = Boost 0 and B = Boost 100 on the Music strip (music at
-    -12 dB); plays `choice` in an A/B/X test and measures 1-2.5 s later. */
-AbRun abxRun (ui::AbxTest::Choice choice, const std::shared_ptr<ui::PresetLoudnessEstimator>& shared)
-{
-    const flubapptest::TempFolder temp;
-    EngineController c (headlessOptions (temp));
-    const int strip = singleStrip (c, "Music");
-    loadBanks (c, strip, "Flubsound Signature", "Flubsound Signature");
-    c.getParams (strip).set (Bank::A, BoostIntensity, 0.0f);
-    c.getParams (strip).set (Bank::B, BoostIntensity, 1.0f);
-    TestSignalGenerator source (c.getHost().getSampleRate());
-    source.setProgramme (strip, TestSignalGenerator::Programme::Music, -12.0f);
-    double clock = 0.0;
-    ui::BankComparison comparison (c, [shared] { return shared; });
-    comparison.setClock ([&clock] { return clock; });
-    render (c, source, 4.0, 4.0, clock, [&] { comparison.poll(); });
-    REQUIRE (waitFor ([&] { return comparison.gainOf (strip, Bank::A).has_value() && comparison.gainOf (strip, Bank::B).has_value(); }));
-
-    ui::AbxTest test (c, strip, 10, 5);
-    test.play (choice);
-    AbRun r;
-    render (c, source, 1.0, 1.0, clock, [&] { comparison.poll(); });
-    r.trimDb = c.getComparisonTrimDb (strip);
-    r.levelDb = render (c, source, 1.5, 0.0, clock, [&] { comparison.poll(); });
-    CHECK (! c.getHost().needsReprepare());
-    return r;
-}
-} // namespace
-
-TEST_CASE ("App UI: in the A/B/X test Boost 0 and Boost 100 play within 1 LU of each other (E37)")
-{
-    const auto shared = std::make_shared<ui::PresetLoudnessEstimator> (48000.0);
-    const auto a = abxRun (ui::AbxTest::Choice::A, shared);
-    const auto b = abxRun (ui::AbxTest::Choice::B, shared);
-    const float unmatched = (b.levelDb - b.trimDb) - (a.levelDb - a.trimDb);
-    std::cerr << "    Signature, Boost 0 (A) against Boost 100 (B), music at -12 dB: unmatched " << unmatched << " LU, matched "
-              << (b.levelDb - a.levelDb) << " LU (trims A " << a.trimDb << " dB, B " << b.trimDb << " dB)\n";
-    CHECK (std::abs (unmatched) > 2.0f);
-    CHECK (std::abs (b.levelDb - a.levelDb) <= 1.0f);
-}
-
-TEST_CASE ("App UI: the A/B/X panel covers the whole window, plays and answers with keys, and closing puts the bank back (E37)")
-{
-    const flubapptest::TempFolder temp;
-    EngineController c (headlessOptions (temp));
-    c.getPresetManager().setUserPresetFolder (temp.file ("Presets"));
-    const int strip = c.findStrip ("Music");
-    c.setSelectedStrip (strip);
-    ui::MainComponent main (c);
-    main.setSize (1100, 700);
-
-    // Identical banks: nothing to test.
-    c.copyActiveToOtherBank (strip);
-    main.openBlindTest();
-    REQUIRE (main.getBlindTest() != nullptr);
-    CHECK (main.getBlindTest()->getTest() == nullptr);
-    CHECK (main.getBlindTest()->getStatusText().startsWith ("A and B hold the same sound"));
-    CHECK (! main.getBlindTest()->getAnswerButton (true).isEnabled());
-    main.getBlindTest()->getCloseButton().triggerClick();
-    REQUIRE (flubapptest::pumpMessagesUntil ([&] { return main.getBlindTest() == nullptr; }, 2000));
-
-    c.getParams (strip).set (Bank::B, BoostIntensity, 1.0f);
-    c.setActiveBank (Bank::B, strip);
-    main.openBlindTest();
-    auto* panel = main.getBlindTest();
-    REQUIRE (panel != nullptr);
-    REQUIRE (panel->getTest() != nullptr);
-    CHECK (panel->getBounds() == main.getLocalBounds()); // the header's A/B and its trim line are covered
-    CHECK (panel->getStatusText() == "Trial 1 of 10: which one is X?");
-    CHECK (panel->keyPressed (juce::KeyPress ('a')));
-    CHECK (c.getActiveBank (strip) == Bank::A);
-    CHECK (panel->getPlayButton (ui::AbxTest::Choice::A).getToggleState());
-    CHECK (panel->keyPressed (juce::KeyPress ('x')));
-    CHECK (c.getActiveBank (strip) == panel->getTest()->hiddenBank (0));
-    CHECK (panel->keyPressed (juce::KeyPress ('1')));
-    CHECK (panel->getTest()->getTrial() == 1);
-    CHECK (panel->getStatusText() == "Trial 2 of 10: which one is X?");
-    for (int i = 1; i < 10; ++i)
-        CHECK (panel->keyPressed (juce::KeyPress (i % 2 == 0 ? '1' : '2')));
-    CHECK (panel->getTest()->isFinished());
-    CHECK (panel->getStatusText().contains (" of 10 right: p = "));
-    CHECK (! panel->getAnswerButton (true).isEnabled());
-    main.setSize (800, 560);
-    CHECK (panel->getBounds() == main.getLocalBounds());
-    CHECK (main.getLocalBounds().contains (ui::AbxPanel::cardBounds (main.getLocalBounds())));
-    CHECK (panel->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
-    REQUIRE (flubapptest::pumpMessagesUntil ([&] { return main.getBlindTest() == nullptr; }, 2000));
-    CHECK (c.getActiveBank (strip) == Bank::B); // what played before the test
 }
