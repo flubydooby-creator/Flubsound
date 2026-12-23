@@ -12,10 +12,9 @@
 // with itself does not change at all, while two different loops partly
 // cancel for its length.)
 //
-//   live strip  ----\                                      /----
-//   gap              \____                            ____/
-//   loop                  /----\/----\/---- ... -----\
-//                       select  select  select     finish()
+//   heard:  live strip | fade | gap | loop v loop v loop ... | gap | fade | live strip
+//                             select()  select() select()  finish()
+//           (v: the 5 ms dip of a switch)
 //
 // The live strip fades out over kLiveFadeMs when the player starts, nothing
 // plays for kGapMs (the host glides the strip's gain to the test's level

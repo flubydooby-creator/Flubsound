@@ -761,7 +761,13 @@ TEST_CASE ("App blind test: an engine rebuild ends the test and the live sound r
 }
 TEST_CASE ("App blind test: a device restart ends the test at once and the live sound returns (S14)")
 {
-    checkEnds ([] (Rig& rig) { rig.c.getHost().prepareOffline (48000.0, 480); }, "live sound is back"); // the path of a device start
+    checkEnds (
+        [] (Rig& rig)
+        {
+            rig.c.getHost().prepareOffline (48000.0, 480); // the path of a device start
+            CHECK (! rig.c.getHost().getListeningSlot().isPlaying()); // before anything polls: loops made for one device never play on another
+        },
+        "audio device restarted");
 }
 TEST_CASE ("App blind test: a device that stops while recording, a silent strip and one that never runs end with their reason (S14)")
 {
