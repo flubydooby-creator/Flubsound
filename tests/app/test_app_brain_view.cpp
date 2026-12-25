@@ -1,5 +1,7 @@
 // App-level tests: the brain visualiser ("brain", docs/06 §6.4.2): the anatomy
-// and its tract graph, the tonotopic maps, the crossed ascending pathway (a
+// and its tract graph, the wiring (bundles of separate fibres: where each one
+// starts and ends, how far apart they are on screen, which ones a note lights),
+// the tonotopic maps, the crossed ascending pathway (a
 // tone in one ear lights the opposite auditory cortex more) and the superior
 // olive's wiring, the beat network, the repeat rule for snares and kicks
 // (gunshots, bursts, backbeats, four on the floor, synthwave, footsteps,
@@ -20,10 +22,12 @@
 
 #include <juce_graphics/juce_graphics.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <string>
@@ -219,7 +223,7 @@ TEST_CASE ("App: brain anatomy: every tract runs from one station to another, fr
 {
     const auto& a = brain::BrainAnatomy::get();
     const auto& tracts = a.getTracts();
-    const auto& points = a.getTractPoints();
+    const auto& points = a.getFibrePoints();
     REQUIRE (! tracts.empty());
     std::set<std::string> names;
     std::string crossers;
@@ -234,33 +238,51 @@ TEST_CASE ("App: brain anatomy: every tract runs from one station to another, fr
         CHECK (t.from != t.to);
         const auto& from = a.getNode (t.from);
         const auto& to = a.getNode (t.to);
-        const auto first = points[static_cast<size_t> (t.firstPoint)];
-        const auto last = points[static_cast<size_t> (t.firstPoint + brain::BrainAnatomy::kSegments)];
-        // The drawn line starts and ends on its stations (within their drawn size).
-        if (brain::length (first - from.position) > from.extent + 1.0e-4f || brain::length (last - to.position) > to.extent + 1.0e-4f)
-            std::printf ("  %s: %.3f from %s, %.3f from %s\n", t.name, static_cast<double> (brain::length (first - from.position)), from.name,
-                         static_cast<double> (brain::length (last - to.position)), to.name);
-        CHECK (brain::length (first - from.position) <= from.extent + 1.0e-4f);
-        CHECK (brain::length (last - to.position) <= to.extent + 1.0e-4f);
+        REQUIRE (t.numFibres > 0);
+        REQUIRE (t.segments <= brain::BrainAnatomy::kMaxSegments);
+        int over = 0;
+        for (int i = t.firstFibre; i < t.firstFibre + t.numFibres; ++i)
+        {
+            const auto& f = a.getFibres()[static_cast<size_t> (i)];
+            CHECK (&tracts[static_cast<size_t> (f.tract)] == &t);
+            CHECK (f.row >= 0 && f.row < t.rows);
+            CHECK (f.firstStep + f.numPoints == t.segments + 1);
+            const auto first = points[static_cast<size_t> (f.firstPoint)];
+            const auto last = points[static_cast<size_t> (f.firstPoint + f.numPoints - 1)];
+            // Every drawn fibre starts and ends on its stations (within their drawn size); a branch of the nerve starts on
+            // its fibre instead (its own case below).
+            if (f.firstStep == 0)
+            {
+                if (brain::length (first - from.position) > from.extent + 1.0e-4f)
+                    std::printf ("  %s, fibre %d: starts %.3f from %s\n", t.name, i - t.firstFibre, static_cast<double> (brain::length (first - from.position)),
+                                 from.name);
+                CHECK (brain::length (first - from.position) <= from.extent + 1.0e-4f);
+            }
+            if (brain::length (last - to.position) > to.extent + 1.0e-4f)
+                std::printf ("  %s, fibre %d: ends %.3f from %s\n", t.name, i - t.firstFibre, static_cast<double> (brain::length (last - to.position)), to.name);
+            CHECK (brain::length (last - to.position) <= to.extent + 1.0e-4f);
+            over += first.x * last.x < 0.0f ? 1 : 0;
+        }
         if (t.kind == brain::TractKind::Auditory)
         {
             ++auditory;
             CHECK (t.delayEnd > t.delayStart);
             CHECK (t.channel != brain::Channel::None);
         }
-        if (first.x * last.x < 0.0f)
+        if (over > 0)
         {
+            CHECK (over == t.numFibres);
             ++crossing;
             crossers += std::string (crossers.empty() ? "" : ", ") + t.name;
         }
     }
     std::printf ("  tracts crossing the midline: %s\n", crossers.c_str());
-    CHECK (tracts.size() == 44);
-    CHECK (auditory == 24);
+    CHECK (tracts.size() == 46);
+    CHECK (auditory == 26);
     // Per side: the trapezoid body to the other MSO and (via the MNTB) the other LSO, the LSO's output and the cochlear
-    // nucleus's direct route to the other lateral lemniscus, the pons to the other cerebellum, the cerebellum to the
-    // other thalamus.
-    CHECK (crossing == 12);
+    // nucleus's direct routes to the other lateral lemniscus (over the back) and the other inferior colliculus (in
+    // front), the pons to the other cerebellum, the cerebellum to the other thalamus.
+    CHECK (crossing == 14);
 
     // Reachability along the tracts: each ear reaches both auditory cortices; every station is reached
     // from the ears or the VTA (the dopamine source).
@@ -351,8 +373,8 @@ TEST_CASE ("App: brain tonotopic maps: cochlea base high, apex low; Heschl's gyr
         const auto centre = a.getNode (nodeOf (Station::Cochlea, side)).position;
         // The base (high notes) is the outer turn, where the ear canal arrives; the apex (low) the centre.
         CHECK (brain::length (a.cochleaPoint (side, A::cochleaPlace (8000.0)) - centre) > brain::length (a.cochleaPoint (side, A::cochleaPlace (100.0)) - centre));
-        const auto canalEnd = a.getTractPoints()[static_cast<size_t> (a.getTracts()[static_cast<size_t> (a.findTract (side == brain::kLeft ? "canal-L" : "canal-R"))].firstPoint
-                                                                       + A::kSegments)];
+        const auto& canal = a.getFibres()[static_cast<size_t> (a.getTracts()[static_cast<size_t> (a.findTract (side == brain::kLeft ? "canal-L" : "canal-R"))].firstFibre)];
+        const auto canalEnd = a.getFibrePoints()[static_cast<size_t> (canal.firstPoint + canal.numPoints - 1)];
         CHECK (brain::length (canalEnd - a.cochleaPoint (side, 0.0f)) < 1.0e-4f);
 
         // Heschl's gyrus: a low note lands further out (lateral) and further forward than a high one.
@@ -383,6 +405,424 @@ TEST_CASE ("App: brain tonotopic maps: cochlea base high, apex low; Heschl's gyr
         CHECK (std::abs (std::log2 (brain::bandHz (cochleaBest) / hz)) < 0.35);
         CHECK (std::abs (std::log2 (brain::bandHz (heschlBest) / hz)) < 0.35);
     }
+}
+
+// =============================================================================
+// The wiring: every tract a bundle of separate fibres
+// =============================================================================
+namespace
+{
+/** The fibres of a tract (indices into getFibres()), in order. */
+std::vector<int> fibresOf (const char* tract)
+{
+    const auto& a = brain::BrainAnatomy::get();
+    const int index = a.findTract (tract);
+    REQUIRE (index >= 0);
+    const auto& t = a.getTracts()[static_cast<size_t> (index)];
+    std::vector<int> all;
+    for (int i = 0; i < t.numFibres; ++i)
+        all.push_back (t.firstFibre + i);
+    return all;
+}
+
+/** Where fibre f is at step j of its tract's grid. */
+brain::Vec3 fibreAt (int f, int j)
+{
+    const auto& a = brain::BrainAnatomy::get();
+    const auto& fibre = a.getFibres()[static_cast<size_t> (f)];
+    return a.getFibrePoints()[static_cast<size_t> (fibre.firstPoint + j - fibre.firstStep)];
+}
+
+/** A 1280 x 720 view showing the first pose (angle, tilt and zoom), rendered once into its canvas. */
+void showStart (Runner& run)
+{
+    run.view.setBounds (0, 0, 1280, 720);
+    run.view.setVisible (true);
+    run.view.resetView();
+    run.view.renderScene();
+    run.view.uploadScene();
+}
+
+juce::Point<float> onScreen (const Runner& run, brain::Vec3 p)
+{
+    juce::Point<float> at;
+    float depth = 0.0f;
+    CHECK (run.view.projectPoint (p, at, depth));
+    return at;
+}
+
+/** The 32 nerve fibres of one ear seen across the bundle at one step: where each one is along the line across it (pixels). */
+struct AcrossNerve
+{
+    std::vector<float> at; // per band
+    juce::Point<float> middle, across;
+    float width = 0.0f, smallestGap = 1.0e9f;
+
+    AcrossNerve (const Runner& run, const std::vector<int>& nerve, int step)
+    {
+        juce::Point<float> direction;
+        std::vector<juce::Point<float>> places;
+        for (int b = 0; b < brain::kBands; ++b)
+        {
+            const int f = nerve[static_cast<size_t> (b)];
+            places.push_back (onScreen (run, fibreAt (f, step)));
+            direction += onScreen (run, fibreAt (f, step + 1)) - onScreen (run, fibreAt (f, step - 1));
+            middle += places.back() * (1.0f / brain::kBands);
+        }
+        direction /= direction.getDistanceFromOrigin();
+        across = { -direction.y, direction.x };
+        for (const auto& p : places)
+            at.push_back ((p - middle).getDotProduct (across));
+        auto sorted = at;
+        std::sort (sorted.begin(), sorted.end());
+        width = sorted.back() - sorted.front();
+        for (size_t i = 1; i < sorted.size(); ++i)
+            smallestGap = std::min (smallestGap, sorted[i] - sorted[i - 1]);
+    }
+};
+} // namespace
+
+TEST_CASE ("App: brain wiring: each nerve fibre leaves the cochlea at its pitch's place and splits in two at the cochlear nucleus; each fibre of "
+           "the radiation ends on its pitch's place in Heschl's gyrus")
+{
+    const auto& a = brain::BrainAnatomy::get();
+    using A = brain::BrainAnatomy;
+    const auto distance = [] (brain::Vec3 p, brain::Vec3 q) { return static_cast<double> (brain::length (p - q)); };
+    for (int side = brain::kLeft; side <= brain::kRight; ++side)
+    {
+        const auto nerve = fibresOf (side == brain::kLeft ? "nerve-L" : "nerve-R");
+        REQUIRE (nerve.size() == static_cast<size_t> (2 * A::kNerveFibres)); // a trunk per band, then its second branch
+        const auto& nucleus = a.getNode (nodeOf (Station::CochlearNucleus, side));
+        for (int b = 0; b < brain::kBands; ++b)
+        {
+            const int trunk = nerve[static_cast<size_t> (b)], branch = nerve[static_cast<size_t> (A::kNerveFibres + b)];
+            CHECK (a.getFibres()[static_cast<size_t> (trunk)].row == b);
+            CHECK (a.getFibres()[static_cast<size_t> (branch)].row == b);
+            CHECK (distance (fibreAt (trunk, 0), a.cochleaPoint (side, A::cochleaPlace (brain::bandHz (b)))) < 1.0e-4);
+            const int split = A::kMaxSegments - A::kSplitSteps;
+            CHECK (a.getFibres()[static_cast<size_t> (branch)].firstStep == split);
+            CHECK (distance (fibreAt (branch, split), fibreAt (trunk, split)) < 1.0e-6);
+            // One branch forward (the ventral nucleus), one back and up (the dorsal one).
+            const auto front = fibreAt (trunk, A::kMaxSegments), back = fibreAt (branch, A::kMaxSegments);
+            CHECK (front.z > nucleus.position.z + 0.02f);
+            CHECK (back.z < nucleus.position.z - 0.02f);
+            CHECK (back.y > front.y);
+        }
+        const auto radiation = fibresOf (side == brain::kLeft ? "radiation-L" : "radiation-R");
+        REQUIRE (radiation.size() == static_cast<size_t> (brain::kBands));
+        const int last = a.getTracts()[static_cast<size_t> (a.getFibres()[static_cast<size_t> (radiation[0])].tract)].segments;
+        for (int b = 0; b < brain::kBands; ++b)
+            CHECK (distance (fibreAt (radiation[static_cast<size_t> (b)], last), a.heschlPoint (side, A::heschlCoordinate (brain::bandHz (b)))) < 1.0e-4);
+    }
+
+    // The wiring in numbers; smooth curves (a kink would turn by far more than this in one step); the same every time.
+    int hearing = 0, beyond = 0, divided = 0;
+    double sharpest = 0.0;
+    for (const auto& t : a.getTracts())
+    {
+        (t.kind == brain::TractKind::Auditory ? hearing : beyond) += t.numFibres;
+        divided += t.rows > 1 ? 1 : 0;
+        double worst = 0.0;
+        for (int f = t.firstFibre; f < t.firstFibre + t.numFibres; ++f)
+            for (int j = a.getFibres()[static_cast<size_t> (f)].firstStep + 1; j < t.segments; ++j)
+            {
+                const auto in = fibreAt (f, j) - fibreAt (f, j - 1), out = fibreAt (f, j + 1) - fibreAt (f, j);
+                const double cosine = static_cast<double> (in.x * out.x + in.y * out.y + in.z * out.z) / static_cast<double> (brain::length (in) * brain::length (out));
+                worst = std::max (worst, std::acos (std::clamp (cosine, -1.0, 1.0)) * 180.0 / kPi);
+            }
+        sharpest = std::max (sharpest, worst);
+        if (t.side == brain::kLeft)
+            std::printf ("  %s: %d fibres, %s; sharpest turn %.0f degrees\n", t.name, t.numFibres,
+                         t.rows > 1 ? (std::to_string (t.rows) + " frequency groups").c_str() : "not divided by pitch", worst);
+    }
+    std::printf ("  fibres: %d for hearing (the two ear canals among them), %d beyond hearing, %d in all, in %d tracts (%d divided by pitch); sharpest turn "
+                 "in one step %.1f degrees\n",
+                 hearing, beyond, hearing + beyond, static_cast<int> (a.getTracts().size()), divided, sharpest);
+    CHECK (hearing == 312); // docs/06 lists them
+    CHECK (beyond == 138);
+    CHECK (hearing + beyond == static_cast<int> (a.getFibres().size()));
+    CHECK (divided == 24); // every hearing tract but the two ear canals
+    CHECK (sharpest < 35.0);
+    const brain::BrainAnatomy again;
+    REQUIRE (again.getFibrePoints().size() == a.getFibrePoints().size());
+    double moved = 0.0;
+    for (size_t i = 0; i < again.getFibrePoints().size(); ++i)
+        moved = std::max (moved, distance (again.getFibrePoints()[i], a.getFibrePoints()[i]));
+    CHECK (moved == 0.0);
+}
+
+TEST_CASE ("App: brain wiring: on the way from the ear to the brainstem the 32 nerve fibres are apart on screen (start pose, 1280 x 720)")
+{
+    Runner run;
+    showStart (run);
+    const auto& canvas = run.view.getCanvas();
+    REQUIRE (canvas.getWidth() > 0);
+    for (int side = brain::kLeft; side <= brain::kRight; ++side)
+    {
+        const auto nerve = fibresOf (side == brain::kLeft ? "nerve-L" : "nerve-R");
+        // Before, the nerve was one tube of 0.0065 view units half width; the same tube here, for the comparison.
+        const auto middle = fibreAt (nerve[16], 18);
+        const float unit = onScreen (run, middle + brain::Vec3 { 0.0f, 0.1f, 0.0f }).getDistanceFrom (onScreen (run, middle)) * 10.0f;
+        float widest = 0.0f, smallest = 1.0e9f;
+        for (int j = 13; j <= 24; ++j) // the open part: a third to 60 % of the way
+        {
+            const AcrossNerve across (run, nerve, j);
+            widest = std::max (widest, across.width);
+            smallest = std::min (smallest, across.smallestGap);
+            // In pitch order across the bundle, not a tangle: the lowest note at one edge, the highest at the other.
+            for (size_t b = 1; b < across.at.size(); ++b)
+                CHECK ((across.at[b] - across.at[b - 1] > 0.0f) == (across.at.back() > across.at.front()));
+        }
+        // What a viewer sees in silence: dark lines with the background between them, never a solid block. Count the lines
+        // along a cut across the bundle, on the picture itself.
+        const AcrossNerve cut (run, nerve, 18);
+        juce::Image::BitmapData data (canvas, juce::Image::BitmapData::readOnly);
+        const float scale = static_cast<float> (canvas.getWidth()) / static_cast<float> (run.view.getWidth()); // the display's
+        int lines = 0;
+        const auto light = [&] (float offset)
+        {
+            const auto p = (cut.middle + cut.across * offset) * scale;
+            const auto c = data.getPixelColour (juce::jlimit (0, data.width - 1, static_cast<int> (p.x)), juce::jlimit (0, data.height - 1, static_cast<int> (p.y)));
+            return static_cast<int> (c.getBlue());
+        };
+        for (int b = 0; b < brain::kBands; ++b)
+        {
+            const float here = cut.at[static_cast<size_t> (b)];
+            const float next = b + 1 < brain::kBands ? cut.at[static_cast<size_t> (b + 1)] : here + 4.0f;
+            const int line = std::max ({ light (here - 0.5f), light (here), light (here + 0.5f) }), gap = light (0.5f * (here + next));
+            lines += line > gap + 4 ? 1 : 0;
+        }
+        std::printf ("  %s nerve: at its widest %.0f pixels across (one tube of %.1f pixels before), neighbouring fibres at least %.1f pixels apart in the open "
+                     "part; %d of 32 lines stand out from the gap next to them in the dark picture\n",
+                     side == brain::kLeft ? "left" : "right", static_cast<double> (widest), static_cast<double> (0.013f * unit), static_cast<double> (smallest), lines);
+        CHECK (widest > 70.0f);
+        CHECK (smallest > 1.0f);
+        CHECK (lines >= 18);
+    }
+}
+
+TEST_CASE ("App: brain wiring: over a full turn no nerve fibre doubles back or folds into a spike, and the nerve never closes up to one line")
+{
+    // The view turns by itself, so every angle counts. Only while an ear points at the viewer is its nerve seen along its own
+    // axis (short on screen): those angles are left out, but may only be a few.
+    const auto& a = brain::BrainAnatomy::get();
+    Runner run;
+    double sharpest = 0.0;
+    float narrowest = 1.0e9f;
+    int seen = 0, along = 0;
+    for (int step = 0; step < 24; ++step)
+    {
+        run.view.setBounds (0, 0, 1280, 720);
+        run.view.resetView();
+        run.view.setView (vis::BrainView::kStartAngle - static_cast<float> (step) * juce::MathConstants<float>::pi / 12.0f, vis::BrainView::kStartTilt);
+        run.view.renderScene();
+        for (int side = brain::kLeft; side <= brain::kRight; ++side)
+        {
+            const auto nerve = fibresOf (side == brain::kLeft ? "nerve-L" : "nerve-R");
+            const auto from = onScreen (run, a.getNode (nodeOf (Station::Cochlea, side)).position), to = onScreen (run, a.getNode (nodeOf (Station::CochlearNucleus, side)).position);
+            if (from.getDistanceFrom (to) < 150.0f)
+            {
+                ++along;
+                continue;
+            }
+            ++seen;
+            float widest = 0.0f;
+            for (int j = 13; j <= 24; ++j)
+                widest = std::max (widest, AcrossNerve (run, nerve, j).width);
+            narrowest = std::min (narrowest, widest);
+            for (int b = 0; b < brain::kBands; ++b)
+                for (int j = 8; j <= brain::BrainAnatomy::kMaxSegments - brain::BrainAnatomy::kSplitSteps; ++j) // off the spiral .. the split
+                {
+                    const int f = nerve[static_cast<size_t> (b)];
+                    const auto p = onScreen (run, fibreAt (f, j - 1)), q = onScreen (run, fibreAt (f, j)), r = onScreen (run, fibreAt (f, j + 1));
+                    const auto in = q - p, out = r - q;
+                    const double turn = std::atan2 (std::abs (static_cast<double> (in.x * out.y - in.y * out.x)), static_cast<double> (in.getDotProduct (out)));
+                    sharpest = std::max (sharpest, turn * 180.0 / kPi);
+                }
+        }
+    }
+    std::printf ("  24 angles, 2 nerves: %d views from the side (the nerve over 150 pixels long), %d along its axis; from the side the sharpest turn of a "
+                 "fibre in one step is %.0f degrees on screen, the nerve at least %.0f pixels wide\n",
+                 seen, along, sharpest, static_cast<double> (narrowest));
+    CHECK (along <= 10);
+    CHECK (sharpest < 45.0);
+    CHECK (narrowest > 20.0f);
+}
+
+TEST_CASE ("App: brain wiring: a low and a high note run on different wires from ear to cortex, one note on only a few of them, a louder one on more")
+{
+    const auto& a = brain::BrainAnatomy::get();
+    /** The rows of a tract that carry anything clearly (over a third of the strongest one's level), as a list. */
+    const auto litRows = [&a] (const Runner& run, const char* tract, std::set<int>& bands)
+    {
+        const int ti = a.findTract (tract);
+        const auto& t = a.getTracts()[static_cast<size_t> (ti)];
+        std::vector<float> level (static_cast<size_t> (t.rows), 0.0f);
+        for (int r = 0; r < t.rows; ++r)
+            for (int j = 0; j <= t.segments; ++j)
+                level[static_cast<size_t> (r)] = std::max (level[static_cast<size_t> (r)], run.view.getActivity().wire (ti, r, j));
+        const float strongest = *std::max_element (level.begin(), level.end());
+        for (int r = 0; r < t.rows; ++r)
+            if (level[static_cast<size_t> (r)] > 0.33f * strongest && strongest > 0.05f)
+                for (int b = 0; b < t.bandsPerRow; ++b)
+                    bands.insert (t.firstBand + r * t.bandsPerRow + b);
+        return strongest;
+    };
+    const auto lit = [&a] (const Runner& run) // the nerve fibres lit at all (a tenth of full light)
+    {
+        const int ti = a.findTract ("nerve-L");
+        int n = 0;
+        for (int r = 0; r < brain::kBands; ++r)
+        {
+            float best = 0.0f;
+            for (int j = 0; j <= brain::BrainAnatomy::kMaxSegments; ++j)
+                best = std::max (best, run.view.getActivity().wire (ti, r, j));
+            n += best > 0.1f ? 1 : 0;
+        }
+        return n;
+    };
+    const char* const route[] = { "nerve-L", "cn-ic-contra-L", "cn-nll-contra-L", "nll-ic-R", "ic-mgn-R", "radiation-R" };
+    std::set<int> bands[2][6];
+    int count[2] = {};
+    const double notes[2] = { 110.0, 6000.0 };
+    for (int k = 0; k < 2; ++k)
+    {
+        Runner run;
+        const double hz = notes[k];
+        run.run (60, [hz] (int64_t n, float& l, float& r) { l = r = static_cast<float> (0.1 * std::sin (2.0 * kPi * hz * seconds (n))); });
+        for (size_t i = 0; i < std::size (route); ++i)
+        {
+            const float strongest = litRows (run, route[i], bands[k][i]);
+            CHECK (strongest > 0.2f);
+            CHECK (! bands[k][i].empty());
+            CHECK (bands[k][i].size() <= 8); // of 32 bands (two of the brainstem's four-band wires)
+        }
+        count[k] = lit (run);
+        std::printf ("  %.0f Hz at -20 dBFS: %d of 32 nerve fibres lit\n", hz, count[k]);
+        CHECK (count[k] >= 1);
+        CHECK (count[k] <= 7);
+        // And on the picture: the note's own fibre shines in its colour half-way along the nerve, the other note's stays dark.
+        showStart (run);
+        juce::Image::BitmapData data (run.view.getCanvas(), juce::Image::BitmapData::readOnly);
+        const float scale = static_cast<float> (data.width) / static_cast<float> (run.view.getWidth());
+        const auto nerve = fibresOf ("nerve-L");
+        const auto band = [] (double f)
+        {
+            int best = 0;
+            for (int b = 1; b < brain::kBands; ++b)
+                if (std::abs (std::log (brain::bandHz (b) / f)) < std::abs (std::log (brain::bandHz (best) / f)))
+                    best = b;
+            return best;
+        };
+        double light[2] = {};
+        for (int other = 0; other < 2; ++other)
+        {
+            constexpr int kFrom = 13, kTo = 27;
+            for (int j = kFrom; j <= kTo; ++j)
+            {
+                const auto p = onScreen (run, fibreAt (nerve[static_cast<size_t> (band (notes[other]))], j)) * scale;
+                const auto c = data.getPixelColour (static_cast<int> (p.x), static_cast<int> (p.y));
+                light[other] += std::max ({ c.getRed(), c.getGreen(), c.getBlue() }) / static_cast<double> (kTo - kFrom + 1);
+            }
+        }
+        std::printf ("  its fibre on the picture: %.0f of 255, the %.0f Hz fibre %.0f\n", light[k], notes[1 - k], light[1 - k]);
+        CHECK (light[k] > 95.0);
+        CHECK (light[k] > 1.6 * light[1 - k]);
+    }
+    for (size_t i = 0; i < std::size (route); ++i)
+        for (const int b : bands[0][i])
+            CHECK (bands[1][i].count (b) == 0);
+
+    // Louder: more fibres answer (the spread of excitation), not only the same ones brighter.
+    int spread[2] = {};
+    for (int k = 0; k < 2; ++k)
+    {
+        Runner run;
+        const double amplitude = k == 0 ? 0.01 : 0.7; // -40 and -3 dBFS
+        run.run (60, [amplitude] (int64_t n, float& l, float& r) { l = r = static_cast<float> (amplitude * std::sin (2.0 * kPi * 440.0 * seconds (n))); });
+        spread[k] = lit (run);
+    }
+    std::printf ("  440 Hz at -40 dBFS: %d fibres lit, at -3 dBFS %d\n", spread[0], spread[1]);
+    CHECK (spread[0] >= 1);
+    CHECK (spread[1] >= spread[0] + 2);
+    CHECK (spread[1] <= 10);
+}
+
+TEST_CASE ("App: brain wiring: the relays with a pitch map light at the note's place - the cochlear nucleus, the colliculus and the thalamus")
+{
+    // Low and high notes light other points of the same landing spot, each in its own colour (as Heschl's gyrus does).
+    const auto& a = brain::BrainAnatomy::get();
+    for (const Station st : { Station::CochlearNucleus, Station::InferiorColliculus, Station::Mgn })
+        for (int side = brain::kLeft; side <= brain::kRight; ++side)
+        {
+            // Its points cover the whole map, from the lowest to the highest band.
+            float lowest = 1.0f, highest = 0.0f;
+            for (const auto& p : a.getPoints())
+                if (p.node == nodeOf (st, side))
+                {
+                    CHECK (p.pitchMap == brain::pitchMapOf (st));
+                    lowest = std::min (lowest, p.tonotopy);
+                    highest = std::max (highest, p.tonotopy);
+                }
+            CHECK (lowest < 0.15f);
+            CHECK (highest > 0.85f);
+        }
+    for (const double hz : { 110.0, 6000.0 })
+    {
+        Runner run;
+        run.run (60, [hz] (int64_t n, float& l, float& r) { l = r = static_cast<float> (0.1 * std::sin (2.0 * kPi * hz * seconds (n))); });
+        for (int map = 0; map < brain::kPitchMaps; ++map)
+        {
+            const auto& act = run.view.getActivity();
+            int best = 0, lit = 0;
+            for (int b = 1; b < brain::kBands; ++b)
+                if (act.relay (map, brain::kLeft, b) > act.relay (map, brain::kLeft, best))
+                    best = b;
+            const float strongest = act.relay (map, brain::kLeft, best);
+            for (int b = 0; b < brain::kBands; ++b)
+                lit += act.relay (map, brain::kLeft, b) > 0.33f * strongest ? 1 : 0;
+            std::printf ("  %.0f Hz at -20 dBFS: relay %d strongest at %.0f Hz (%.2f), %d of 32 bands lit\n", hz, map, brain::bandHz (best), static_cast<double> (strongest), lit);
+            CHECK (std::abs (std::log2 (brain::bandHz (best) / hz)) < 0.35);
+            CHECK (strongest > 0.2f);
+            CHECK (lit <= 6);
+        }
+    }
+}
+
+TEST_CASE ("App: brain wiring: a bundle as a whole follows the level, and every wire is dark in silence")
+{
+    const auto& a = brain::BrainAnatomy::get();
+    const char* const names[] = { "nerve-L", "cn-mso-contra-L", "cn-lso-ipsi-L", "cn-ic-contra-L", "nll-ic-L", "radiation-L" };
+    std::array<std::array<double, 4>, std::size (names)> sum {}; // the mean level over all fibres and steps
+    const float amplitudes[4] = { 0.0f, 0.01f, 0.1f, 0.5f };     // silence, about -40, -20 and -6 dBFS
+    for (size_t k = 0; k < 4; ++k)
+    {
+        Runner run;
+        Noise noise;
+        const float level = amplitudes[k];
+        run.run (45, [&noise, level] (int64_t, float& l, float& r) { l = r = level * noise(); });
+        for (size_t i = 0; i < std::size (names); ++i)
+        {
+            const int ti = a.findTract (names[i]);
+            REQUIRE (ti >= 0);
+            const auto& t = a.getTracts()[static_cast<size_t> (ti)];
+            for (int r = 0; r < t.rows; ++r)
+                for (int j = 0; j <= t.segments; ++j)
+                    sum[i][k] += run.view.getActivity().wire (ti, r, j) / static_cast<double> (t.rows * (t.segments + 1));
+        }
+        if (k == 0)
+            CHECK (run.view.getActivity().isDark());
+    }
+    for (size_t i = 0; i < std::size (names); ++i)
+    {
+        std::printf ("  %s, mean over its fibres: silence %.3f, -40 dBFS noise %.3f, -20 dBFS %.3f, -6 dBFS %.3f\n", names[i], sum[i][0], sum[i][1], sum[i][2],
+                     sum[i][3]);
+        CHECK (sum[i][0] == 0.0);
+        CHECK (sum[i][1] >= 0.0);
+        CHECK (sum[i][2] > sum[i][1] + 0.03);
+        CHECK (sum[i][3] > 1.3 * sum[i][2]);
+    }
+    CHECK (sum[0][1] > 0.02);
 }
 
 // =============================================================================
@@ -455,9 +895,10 @@ TEST_CASE ("App: brain superior olive: the LSO answers its own ear (the other ea
     const auto tractMean = [&run] (int tract)
     {
         double sum = 0.0;
-        for (int j = 0; j <= brain::BrainAnatomy::kSegments; ++j)
+        const int segments = brain::BrainAnatomy::get().getTracts()[static_cast<size_t> (tract)].segments;
+        for (int j = 0; j <= segments; ++j)
             sum += run.view.getActivity().segment (tract, j).level;
-        return sum / (brain::BrainAnatomy::kSegments + 1);
+        return sum / (segments + 1);
     };
     run.run (90,
              [] (int64_t n, float& l, float& r)
@@ -521,7 +962,7 @@ TEST_CASE ("App: brain: landing spots follow the level (quiet < loud < very loud
     for (int n = 0; n < brain::kNumNodes; ++n)
         brightest = std::max (brightest, act.glow (n).level);
     for (size_t t = 0; t < brain::BrainAnatomy::get().getTracts().size(); ++t)
-        for (int j = 0; j <= brain::BrainAnatomy::kSegments; ++j)
+        for (int j = 0; j <= brain::BrainAnatomy::get().getTracts()[t].segments; ++j)
             brightest = std::max (brightest, act.segment (static_cast<int> (t), j).level);
     CHECK (brightest == 0.0f);
     CHECK (act.getBeats() == 0);
@@ -2124,6 +2565,8 @@ TEST_CASE ("App: brain view: hover names a landing spot, the menu stops the turn
     CHECK (run.view.findNodeAt ({ 2.0f, 2.0f }) == -1);
     CHECK (vis::BrainView::describeNode (nodeOf (Station::Ifg, brain::kRight)).contains ("heuristic"));
     CHECK (vis::BrainView::describeNode (nodeOf (Station::Heschl, brain::kLeft)).contains ("left"));
+    // What a drawn wire stands for is said where the wires start.
+    CHECK (vis::BrainView::describeNode (nodeOf (Station::Cochlea, brain::kLeft)).contains ("30,000 fibres"));
 
     // Turning: on by default; the menu's first item stops it; the angle then stays.
     CHECK (run.view.isTurning());
@@ -2216,6 +2659,32 @@ TEST_CASE ("App: brain view zooms: the wheel, a pinch and the menu bring the bra
 
     run.view.resetView();
     CHECK (run.view.getZoom() == vis::BrainView::kDefaultZoom);
+}
+
+TEST_CASE ("App: brain view draws at any size, zoom and tilt (from one pixel to the main window's plot)")
+{
+    Runner run;
+    run.run (60, [] (int64_t n, float& l, float& r) { l = r = static_cast<float> (0.2 * std::sin (2.0 * kPi * 440.0 * seconds (n))); });
+    run.view.setVisible (true);
+    for (const auto size : { juce::Point<int> (1, 1), juce::Point<int> (40, 12), juce::Point<int> (12, 300), juce::Point<int> (732, 234) })
+        for (const float zoom : { vis::BrainView::kMinZoom, vis::BrainView::kMaxZoom })
+            for (const float tilt : { vis::BrainView::kMinTilt, vis::BrainView::kMaxTilt })
+            {
+                run.view.setBounds (0, 0, size.x, size.y);
+                run.view.setZoom (zoom);
+                run.view.setView (vis::BrainView::kStartAngle, tilt);
+                run.view.renderScene();
+                run.view.uploadScene();
+                const auto& canvas = run.view.getCanvas();
+                REQUIRE (canvas.getWidth() == size.x);
+                REQUIRE (canvas.getHeight() == size.y);
+                juce::Image::BitmapData data (canvas, juce::Image::BitmapData::readOnly);
+                int drawn = 0;
+                for (int y = 0; y < size.y; ++y)
+                    for (int x = 0; x < size.x; ++x)
+                        drawn += data.getPixelColour (x, y).getBlue() > 40 ? 1 : 0; // the empty background is darker
+                CHECK (drawn > 0 || size.x == 1);
+            }
 }
 
 TEST_CASE ("App: brain view draws a real brain, not its mirror image (facing it, its right side is on the viewer's left)")
@@ -2472,5 +2941,80 @@ TEST_CASE ("App: brain view renders PNGs when FLUB_BRAIN_SHOTS names a folder (n
                      r = 0.0f;
                  });
         save (run.view, "test-brain-left-tone-1280x720.png");
+        run.view.resetView();
+        save (run.view, "wires-left-440-default.png");
+    }
+    // The wiring (one fibre per frequency group): the start pose and closer, from the front, quiet, tones, the drop, silence.
+    const auto scene = [] (Runner& run)
+    {
+        run.view.setBounds (0, 0, 1280, 720);
+        run.view.setVisible (true);
+    };
+    for (const float level : { 1.0f, 0.05f })
+    {
+        const TestMusic music (4.0);
+        Runner run;
+        scene (run);
+        run.run (230,
+                 [&music, level] (int64_t n, float& l, float& r)
+                 {
+                     l = level * music.l[static_cast<size_t> (n)];
+                     r = level * music.r[static_cast<size_t> (n)];
+                 });
+        run.view.resetView();
+        save (run.view, level < 1.0f ? "wires-music-quiet-default.png" : "wires-music-default.png");
+        if (level < 1.0f)
+            continue;
+        run.view.setView (vis::BrainView::kStartAngle, 0.45f);
+        run.view.setZoom (2.2f);
+        save (run.view, "wires-music-closer.png");
+        run.view.setZoom (vis::BrainView::kDefaultZoom);
+        run.view.setView (0.0f, 0.1f);
+        save (run.view, "wires-music-front.png");
+        run.view.setView (2.6f, 0.15f);
+        save (run.view, "wires-music-behind.png");
+        // A full turn in steps of 15 degrees.
+        for (int step = 0; step < 24; ++step)
+        {
+            run.view.setView (vis::BrainView::kStartAngle - static_cast<float> (step) * juce::MathConstants<float>::pi / 12.0f, vis::BrainView::kStartTilt);
+            save (run.view, "turn-" + juce::String (15 * step).paddedLeft ('0', 3) + ".png");
+        }
+        run.view.resetView();
+        for (const float zoom : { vis::BrainView::kMinZoom, vis::BrainView::kMaxZoom })
+        {
+            run.view.setZoom (zoom);
+            save (run.view, zoom < 1.0f ? "wires-music-zoom-out.png" : "wires-music-zoom-in.png");
+        }
+        run.view.resetView();
+        run.view.setBounds (0, 0, 732, 234); // the main window's plot
+        save (run.view, "wires-music-panel-732x234.png");
+        run.view.setBounds (0, 0, 1920, 1080);
+        save (run.view, "wires-music-1920x1080.png");
+    }
+    for (const double hz : { 110.0, 6000.0 })
+    {
+        Runner run;
+        scene (run);
+        run.run (90, [hz] (int64_t n, float& l, float& r) { l = r = static_cast<float> (0.3 * std::sin (2.0 * kPi * hz * seconds (n))); });
+        run.view.resetView();
+        save (run.view, "wires-tone-" + juce::String (juce::roundToInt (hz)) + "-default.png");
+    }
+    {
+        Runner run;
+        scene (run);
+        BuildUpAndDrop music;
+        run.run (440, std::ref (music));
+        run.view.resetView();
+        save (run.view, "wires-drop-default.png");
+    }
+    {
+        Runner run;
+        scene (run);
+        run.run (10, [] (int64_t, float& l, float& r) { l = r = 0.0f; });
+        run.view.resetView();
+        save (run.view, "wires-silence-default.png");
+        run.view.setView (vis::BrainView::kStartAngle, 0.45f);
+        run.view.setZoom (2.2f);
+        save (run.view, "wires-silence-closer.png");
     }
 }

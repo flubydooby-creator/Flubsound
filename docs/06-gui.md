@@ -1101,12 +1101,15 @@ an id this build does not know (written by a newer version) or registered for th
   2026-10-09, the look of the approved three.js mockup redone with the app's own CPU rendering; main view and the
   visualiser window, not a strip). How the music playing now travels through a model of the human brain: a rotating
   3D point cloud (two folded hemispheres with the lateral and central sulci open, the cerebellum, the brainstem), the
-  ears, the cochlea spirals and the nerve tracts that connect every station; a signal lights the tract itself as a
-  bright segment that runs along it and leaves a fading trail (no travelling orbs); the landing spots (nuclei and
+  ears, the cochlea spirals and the nerve tracts that connect every station, each tract a bundle of separate fibres
+  (owner request 2026-12-25: the wiring spread out, not just one tube from ear to brain); a
+  signal lights the fibres themselves as a bright segment that runs along them and leaves a fading trail (no travelling
+  orbs), each pitch on wires of its own; the landing spots (nuclei and
   cortical patches) grow brighter and bigger with the level that reaches them and go dark in silence. The caption says
-  it is a model from published research driven by the music, not a scan of the listener, and that the trip from ear to
+  it is a model from published research driven by the music, not a scan of the listener, that each wire from the ear
+  stands for about a thousand nerve fibres and that they are spread apart to be seen, and that the trip from ear to
   cortex (about 15 ms) is shown 20 times slower while the beat, chord and reward responses are not to scale (the
-  longest of three wordings that fits the width); the legend gives the colours (signal hue by frequency, HSL hue 0 → 0.52 over log
+  longest of four wordings that fits the width); the legend gives the colours (signal hue by frequency, HSL hue 0 → 0.52 over log
   30 Hz – 16 kHz, low red to high cyan; beat purple `#7F77DD`, chord surprise teal `#1D9E75`, dopamine pink `#D4537E`);
   status pills show *Beat*, the chord (*outside the key* when it surprised), *Build-up* and *Drop* as they are detected.
   Hovering a landing spot names it (a label in the view and the tooltip: what it does, and *heuristic* for the spots
@@ -1151,27 +1154,67 @@ an id this build does not know (written by a newer version) or registered for th
     | VTA | 0, −16, −12 | on the midline | ventral midbrain (both sides at about x = ±4); stands for the VTA and the neighbouring substantia nigra, whose nigrostriatal path feeds the caudate (the VTA mainly feeds the accumbens) |
 
     A measured MNI atlas of the subcortical auditory nuclei is Sitek et al. 2019 (eLife 8:e48932); the values above
-    are approximate and not taken from it. Tracts (44, each 48 segments of a Catmull-Rom curve through hand-placed
-    waypoints): per side the ear canal and the auditory nerve; the superior olive as Grothe, Pecka and McAlpine (2010)
-    describe it: the cochlear nucleus excites both MSOs alike and its own LSO, and its crossed path runs through the
-    trapezoid body to the other side's MNTB (a waypoint, not a station), which inhibits that LSO (drawn thinner, at half
-    weight); above the olive the pathway crosses: the MSO's output stays on its side, the LSO's output and the cochlear
-    nucleus's direct route go to the *other* lateral lemniscus; lateral lemniscus → inferior colliculus → MGN →
-    Heschl's gyrus (the auditory radiation); inferior colliculus → the basilar pons → the *opposite* cerebellum (the
-    pontocerebellar fibres cross the midline in the basilar pons and enter the opposite cerebellar hemisphere through its middle cerebellar peduncle), cerebellum → the *opposite* ventrolateral thalamus
-    (crossing the midline in the midbrain) → premotor, so the loop crosses twice; Heschl's gyrus → premotor (dorsal
-    stream) → SMA → putamen; Heschl's gyrus → IFG (ventral stream); Heschl's gyrus → accumbens; VTA → accumbens and
-    VTA → caudate. Beyond the hearing pathway the lines are functional routes, some of them several steps (Heschl's
-    gyrus → accumbens is the functional coupling Salimpoor et al. 2013 measured), not single fibre bundles. 12 tracts
-    cross the midline. Every tract starts and ends within its stations' drawn size; each ear reaches both auditory cortices, and
-    every station is reached from the ears or the VTA (whose own inputs are not drawn). The point cloud: about 6 800
-    cortex points, 900 cerebellum, 420 brainstem, 1 120 on Heschl's gyrus and a blob per nucleus (11 308 in all),
-    sorted top to bottom for drawing.
+    are approximate and not taken from it.
+    **The wiring:** 46 tracts, every one but the two ear canals a bundle of separate fibres, 450 in all (312 for
+    hearing, 138 beyond it), each a smooth curve of its own (Catmull-Rom through hand-placed waypoints; a cubic
+    B-spline for the loose strands beyond hearing; the sharpest turn in one step is 31°) with a small deterministic
+    irregularity. A hearing tract is divided by pitch: in the nerve and the radiation a fibre carries one of the 32
+    bands, in the brainstem three or four neighbouring ones (fewer wires there, so they stay apart), and the bundle
+    stays in pitch order from end to end. Per side:
+
+    | Tract | Fibres | Course |
+    |---|---|---|
+    | Ear canal | 1 | air, one line |
+    | Auditory nerve | 32, then 32 branches | each leaves the drawn spiral at its own Greenwood place, opens into a wide curved sheet (low notes at one edge, high at the other), gathers at the brainstem and splits in two: one branch forward to the ventral cochlear nucleus, one back and up to the dorsal one, a small lobe of its own (every real fibre divides like that) |
+    | Cochlear nucleus → MSO, own side / other side | 5 / 5 | the bands under 1.5 kHz; the crossed ones through the trapezoid body |
+    | Cochlear nucleus → LSO, own side / other side | 4 / 4 | the bands above; the crossed ones by way of the MNTB (a waypoint, not a station), which inhibits that LSO: thinner, at half weight |
+    | MSO → lateral lemniscus, own side | 5 | |
+    | LSO → *other* lateral lemniscus | 4 | |
+    | Cochlear nucleus → *other* lateral lemniscus | 8 | the dorsal route, over the back of the brainstem |
+    | Cochlear nucleus → *other* inferior colliculus | 8 | the direct ventral route, past the olive (added with the fibres; Oertel et al. 2011) |
+    | Lateral lemniscus → inferior colliculus → MGN | 8, 8 | lemniscus and brachium |
+    | MGN → Heschl's gyrus (the auditory radiation) | 32 | fans out, each fibre onto its own place along the gyrus |
+    | Beat | 6, 6, 7, 8, 6, 7 | inferior colliculus → pons → *other* cerebellum; cerebellum → *other* ventrolateral thalamus; thalamus → premotor; Heschl's gyrus → premotor (the dorsal stream, half of it by way of the parietal lobe); premotor → SMA; SMA → putamen |
+    | Chord | 8 | Heschl's gyrus → IFG: 5 through the extreme capsule, 3 over the arcuate (Frey et al. 2008) |
+    | Reward | 6, 7, 8 | Heschl's gyrus → accumbens by way of the orbitofrontal cortex; VTA → accumbens; VTA → caudate |
+
+    The olive is wired as Grothe, Pecka and McAlpine (2010) describe it: the cochlear nucleus excites both MSOs alike and
+    its own LSO, and its crossed path inhibits the other LSO; above the olive the pathway crosses: the MSO's output stays on its side, the
+    LSO's output and the cochlear nucleus's two direct routes go to the other side. 14 tracts cross the midline (the beat
+    loop crosses twice: the pontocerebellar fibres in the basilar pons, the cerebellothalamic tract in the midbrain).
+    Beyond the hearing pathway the lines are functional routes, some of them several steps (Heschl's gyrus → accumbens is
+    the functional coupling Salimpoor et al. 2013 measured), not single fibre bundles; their strands spread over their
+    targets. Every fibre starts and ends within its stations' drawn size; each ear reaches both auditory cortices, and
+    every station is reached from the ears or the VTA (whose own inputs are not drawn).
+    **What is spread apart for the picture.** An ear's nerve has about 30 000 fibres (Makary et al. 2011: 30 273 at 21 – 30
+    years); each of the 32 drawn ones stands for about a thousand, and no strand count here is a measurement (the
+    caption and the cochlea's hover text say what a wire stands for, the cochlear nucleus's how close the routes really
+    lie). The real nerve is a thin rolled-up cord, low notes in its
+    core and high ones outside, twisted most near the cochlea (Arnesen and Osen 1978, in the cat); here it is
+    half unrolled into a curved sheet up to 0.24 view units (22 mm on the brain's scale) wide, and it is long because the
+    cochlea is drawn outside the head. The sheet's curve and roll come from a search over a full turn of the view: seen
+    from the side no fibre turns by more than 17° in one step on screen, so none doubles back or folds into a spike; only
+    while an ear points at the viewer (6 of 48 views in steps of 15°) is its nerve seen end on, a small tuft behind the
+    cochlea. In the brainstem the parallel routes lie within millimetres of each other; they are drawn as
+    separate arcs one behind the other (from the front: the direct route, the trapezoid body, the way to the MNTB, the
+    LSO's output, the dorsal route), and the direct route reaches a little beyond the drawn brainstem. The routes beside
+    the main path (the direct and dorsal ones, the inhibitory one) are drawn fainter: 0.7 – 0.75 of the light. The
+    routes come mostly from tracing in cats, rodents and gerbils and some primates, not from a scan of a person: whether the human
+    MNTB matters is disputed (Kulesza and Grothe 2015 found one), the striae's share in humans is not measured, and
+    neither the human radiation nor the lateral lemniscus is known to be ordered by pitch as neatly as drawn. Line
+    thickness and the 35 / 65 split are display choices, not fibre counts. The pathway also carries much traffic back
+    down, which is not drawn. The point cloud: about 6 800
+    cortex points, 900 cerebellum, 420 brainstem, 1 120 on Heschl's gyrus and a blob per nucleus, two for the cochlear
+    nucleus (11 388 in all), sorted top to bottom for drawing.
   - **Tonotopy.** The cochlea's place for a frequency follows Greenwood (1990), human: f = 165.4 (10^(2.1 x) − 0.88)
     with x from the apex, so the base (the outer turn, where the canal arrives) answers high frequencies and the apex
     (the centre) low ones; 1 kHz sits at 60 % of the way from the base. Heschl's gyrus maps log frequency 30 Hz – 16 kHz
     from its anterolateral to its posteromedial end: the classic gradient (high-field fMRI shows mirror-symmetric
-    high – low – high gradients with the low band along the gyrus, Formisano et al. 2003).
+    high – low – high gradients with the low band along the gyrus, Formisano et al. 2003). The points of the cochlear
+    nucleus (each of its two parts), the inferior colliculus and the MGN light by pitch too, along one straight axis each
+    (`pitchAxis`): low notes lower and outer in the cochlear nucleus (Muniak et al. 2013, in the mouse) and the MGN
+    (after Moerel et al. 2015), upper, back and outer in the colliculus (De Martino et al. 2013); the wires end there at
+    their pitch's place. The olive and the lateral lemniscus light as a whole.
   - **What it hears** (`BrainListener`, from the post tap's aligned mid / side pairs, L = M + S, R = M − S). Every hop
     of 512 samples (10.7 ms at 48 kHz) one complex FFT of L + iR per window, both Hann windows centred on the same
     instant: 4096 samples for the bands under 300 Hz, 1024 above; 32 log-spaced bands per ear, 30 Hz – 16 kHz,
@@ -1188,14 +1231,25 @@ an id this build does not know (written by a newer version) or registered for th
     followers, the drop's averages or the chord listener (measured: a 440 Hz tone reads 0.842 in Heschl's gyrus 2 s
     after a NaN or an inf frame, as without one; a NaN frame in the build-up and drop scene still lets the drop be found
     at 7.02 s).
-  - **The ascending pathway** (`BrainActivity`). Each hop goes into a history ring; segment j of a tract shows what
-    entered the ear `delayStart + (delayEnd − delayStart) × j / 48` display seconds ago, the delays being 20 × the real
+  - **The ascending pathway** (`BrainActivity`). Each hop goes into a history ring, band by band; step j of a tract's
+    grid (12 to 40 steps, shared by its fibres: one history lookup per step) shows what
+    entered the ear `delayStart + (delayEnd − delayStart) × j / steps` display seconds ago, the delays being 20 × the real
     latencies after the cochlea (Jewett and Williston 1971 for the brainstem waves; the cortex at about 15 ms): cochlear
     nucleus 2 ms, superior olive 3.5 ms, lateral lemniscus 4.5 ms, inferior colliculus 5.5 ms, MGN 9 ms, Heschl's gyrus
     15 ms, i.e. 0.06 / 0.09 / 0.11 / 0.13 / 0.20 / 0.32 s on screen after a 20 ms lead-in through the ear canal. An
     onset therefore runs along each tract as a bright segment, with a 0.18 s trail; a sustained sound pulses along it
     every 0.125 s at 0.7 × its level and keeps a floor of 0.35 × its level (its path stays lit with repeated weaker
-    activity). Landing spots take the onsets and 0.75 × the level at their own delay and hold it (0.35 s; Heschl's gyrus
+    activity). Each fibre carries its own band of its tract's channel in that pitch's colour, so a low and a high note
+    run from ear to cortex on different wires. A sound also excites its neighbours along the cochlea, less towards lower
+    pitches (0.5 of activity a band) than towards higher ones (0.42, down to about 0.2 when very loud: the upward spread of
+    excitation, Zwicker and Fastl, simplified), so a louder note is on more wires, not only on brighter ones (the
+    landing spots do not use this spread). So that a full mix does not light a whole bundle evenly, its strongest fibres
+    stand out: at each step a fibre shows its level × (0.35 + 0.65 k²), k running from 0 at 0.35 of the strongest fibre's
+    activity there to 1 at all of it (`contrast`, a simple stand-in for the lateral inhibition along the pathway).
+    Measured: a 440 Hz tone lights 2 of the 32 nerve fibres at −40 dBFS and 4 at
+    −3 dBFS, a 110 Hz and a 6 kHz one 2 each at −20 dBFS, on wires that share no band at any stage; the mean over all
+    nerve fibres is 0 in silence and 0.03 / 0.11 / 0.16 for noise at −40 / −20 / −6 dBFS. Landing spots take the onsets
+    and 0.75 × the level at their own delay and hold it (0.35 s, per band in the relays with a pitch map; Heschl's gyrus
     and the cochlea per band, 0.2 / 0.15 s). The cochlear nucleus's tracts carry its own ear (all bands; the low bands
     under 1.5 kHz to both MSOs at 0.5 each, the high ones to its own LSO at full weight and, inhibitory, to the other
     LSO at half). The MSO reads 0.5 × each ear's low bands (excited by both ears alike); the LSO its own ear's high
@@ -1500,9 +1554,18 @@ an id this build does not know (written by a newer version) or registered for th
   - **Rendering** (message thread; no OpenGL). Camera as the mockup: perspective, 36° vertical field of view, from
     (0, 0.42, 3.1) at (0, −0.17, 0), fitted to the plot (the ears' outer edges ±1.42 across); the root turns about y
     (angle) and tilts about x (−0.6 … 0.9); screen x runs against the camera's right (the view's axes are
-    left-handed), so the picture is not a mirror image. Into a preallocated 32-bit frame buffer: the tracts as anti-aliased lines
-    whose joints are split exactly along the bisectors (each segment's colour the tract's base `(0.09, 0.11, 0.18)` mixed
-    with its lit colour, and a glow while lit), the ear rings, the cochlea spirals lit per band at their Greenwood place,
+    left-handed), so the picture is not a mirror image. Into a preallocated 32-bit frame buffer: first the tracts, from
+    back to front (by the middle of each; the nerve's where it meets the brainstem), their fibres as thin
+    anti-aliased lines (`thread`), at rest fine dark threads (about a pixel at 1280 × 720, blue-grey for hearing, a hint of
+    purple, teal and red beyond it, every second one dimmer in the dense bundles so they still show their threads), lit in
+    their colour at up to 0.9 of full light, so the landing spots stay the brightest things, and up to 1.9 × as wide; a
+    fibre shows 2.6 L / (1 + 1.75 L) of its colour at the level L, as a thin line needs more light than a thick spot.
+    Fibres never add up: a pixel takes the fibre's colour only where the fibre is brighter than what is there, so crossing
+    and crowded wires keep their own colours; far ones are dimmer and thinner than near ones, and a tract fades towards its
+    ends (over a seventh of its length: to 0.4 inside the hearing spots, to 0.1 at the cochlea's coil, to 0.12 where the
+    strands beyond hearing fray out). A bundle up to the thalamus has a dark edge (`edge`, 0.0042 view units, 1.2 – 5
+    pixels), as tractography pictures do, so at a crossing the nearer one passes visibly over the farther one. The ear
+    canals are one line each (joints split exactly along the bisectors, a glow while lit). Then the ear rings, the cochlea spirals lit per band at their Greenwood place,
     then every point as an additive dot with the mockup's profile (alpha 1 at the centre, 0.6 at 30 % of the radius,
     0 at the edge; diameter = size × the focal length × tan 18° / depth; cortex 0.032, Heschl's gyrus 0.036 + 0.03 I,
     spot members 0.022 + 0.05 I), the landing spots' glows ((min (extent, 0.07) + 0.05 I) view units), integer
@@ -1524,9 +1587,18 @@ an id this build does not know (written by a newer version) or registered for th
     full-screen paint took 9.1 ms, with a 24-bit software image 10.9 ms. The review fixes (the mirrored projection, two
     more tracts, the pause rules) do not change the cost: the same harness, run minutes apart on the PC under the same
     load, read 2.79 / 5.07 ms (render at 1280 × 720 / 1920 × 1080) after them and 2.76 / 5.18 ms before; with the PC
-    68 – 86 % busy it read 3.2 – 3.3 / 5.9 – 6.3 ms (3 runs). Full screen stays above the ~4 ms aim; the owner keeps it
+    68 – 86 % busy it read 3.2 – 3.3 / 5.9 – 6.3 ms (3 runs). The 450 fibres instead of 44 tubes (2026-12-25) cost about 30 % more:
+    nine runs each, old and new test program in turn, median 3.05 → 4.04 ms at 1280 × 720 and 6.17 → 7.39 ms at 1920 × 1080 (a second
+    such set: 3.25 → 4.20 and 6.35 → 8.19 ms), analysis and model 0.32 → 0.33 ms (0.31 → 0.36 ms at 1080), no allocation. Full screen stays above the ~4 ms aim; the owner keeps it
     sharp (decided 2026-10-10: no smaller internal render scaled up).
-  - Tests: `tests/app/test_app_brain_view.cpp` (55 cases with the zoom case, one per synthetic loop, per noise signal, per snare-rule and kick-rule signal and per frame size: the tract graph and the table, the tonotopic maps, a tone in
+  - Tests: `tests/app/test_app_brain_view.cpp` (62 cases with the zoom case, one per synthetic loop, per noise signal, per snare-rule and kick-rule signal and per frame size: the tract graph and the table, the wiring (each
+    nerve fibre starts at its Greenwood place and splits in two, each fibre of the radiation ends on its tonotopic
+    place, no kinks, the same every time; on screen at the start pose and 1280 × 720 the open nerve is 80 pixels (left) and 94 pixels
+    (right) across where it was one tube of 4 – 5 pixels, in pitch order, neighbours at least 1.2 pixels apart, and the
+    dark picture shows lines, not a block; over a full turn in steps of 15° no nerve fibre doubles back and the nerve seen
+    from the side is never under 27 pixels wide; a low and a high note on different wires, a louder one on more; the
+    cochlear nucleus, the colliculus and the thalamus light at the note's place; a
+    bundle's mean follows the level and is 0 in silence), the tonotopic maps, a tone in
     one ear, the superior olive's wiring, levels and silence, the kick pattern, the snare rule (single gunshots,
     automatic fire, a backbeat, gunshots over a groove, 30 s of random fire, a 60 BPM backbeat, a backbeat with one
     snare left out, 3-round bursts, a human's taps, a clap on every beat with one left out and a gunshot in the gap,
@@ -1541,7 +1613,7 @@ an id this build does not know (written by a newer version) or registered for th
     snares count; documented limits), and the first beat after a 4-bar breakdown (the third kick after the drop);
     the backbeats also check their kicks), chord surprise and its timing, build-up
     and drop, the test music, the synthetic loops, pauses, chords after silence or a gap, a re-struck chord, white
-    noise, irregular and regular noise bursts, NaN / inf input, hover / menu / reset, the picture's handedness at 21 angles and tilts, no render
+    noise, irregular and regular noise bursts, NaN / inf input, hover / menu / reset, any size from one pixel to the 732 × 234 plot at both ends of the zoom and tilt, the picture's handedness at 21 angles and tilts, no render
     while still and dark, no allocation and the frame time at 1280 × 720 and 1920 × 1080 with no white pixel, and PNGs
     of the view when `FLUB_BRAIN_SHOTS` names a folder); the framework tests in
     `tests/app/test_app_visualisers.cpp` and the window tests cover it through the registry. Screenshot states
@@ -1554,7 +1626,13 @@ an id this build does not know (written by a newer version) or registered for th
     (2000) J Cogn Neurosci 12:520–541; Maess B et al. (2001) Nat Neurosci 4:540–545; Salimpoor VN et al. (2011) Nat
     Neurosci 14:257–262; Salimpoor VN et al. (2013) Science 340:216–219; Sitek KR et al. (2019) eLife 8:e48932;
     Cottrell D, Campbell MEJ (2014) Perception 43:1225–1238; MacDougall HG, Moore ST (2005) J Appl Physiol
-    99:1164–1173.
+    99:1164–1173. For the wiring: Makary CA et al. (2011), PMC3214241 (fibre count); Arnesen AR, Osen KK (1978) (the
+    cat's nerve); Muniak MA et al. (2013), PMC3992438, and PMC7530132 (every fibre splits in two); Oertel D et al. (2011),
+    PubMed 21056098 (the direct ventral route); Strominger NL et al. (1977) (the crossed routes, chimpanzee); De
+    Martino F et al. (2013) and Moerel M et al. (2015), PMC4657019 (pitch in the human colliculus and thalamus); Maffei C,
+    Sarubbo S, Jovicich J (2019) (the acoustic radiation); Patel AD, Iversen JR (2014) (the dorsal stream and the beat);
+    Frey S et al. (2008) (routes to BA 44 / 45); Martínez-Molina N et al. (2019) (auditory cortex, orbitofrontal cortex and
+    accumbens); Kulesza RJ, Grothe B (2015) (the human MNTB); Zwicker E, Fastl H, Psychoacoustics (spread of excitation).
 
 **The visualiser window** (`vis/VisualiserWindow.{h,cpp}`, `SpectrumMirror.{h,cpp}`; owner request 2026-10-06). The
 View menu's last item, *Open in a window (full screen, second monitor)…*, opens one top-level window (a native

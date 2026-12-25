@@ -7,8 +7,6 @@ namespace flub::app::ui::vis::brain
 {
 namespace
 {
-constexpr int kPoints = BrainAnatomy::kSegments + 1;
-
 /** A mix of parts: x-weighted colour. */
 struct Mix
 {
@@ -62,6 +60,25 @@ Part inhibited (const Part& own, const Part& other) noexcept
     return p;
 }
 
+/** A sound excites the cochlea around its place, not only at it: each band's activity spread to its neighbours, little towards
+    lower pitches (kSpreadDown of activity a band), more towards higher ones and the more so the louder it is (the upward spread
+    of excitation, Zwicker and Fastl). So a soft note lights one or two fibres and a loud one a few of their neighbours too. */
+void spreadExcitation (const std::array<float, kBands>& in, std::array<float, kBands>& out) noexcept
+{
+    float running = 0.0f;
+    for (size_t b = 0; b < static_cast<size_t> (kBands); ++b)
+    {
+        running = std::max (in[b], running - (BrainActivity::kSpreadUp - BrainActivity::kSpreadUpByLevel * running));
+        out[b] = std::max (running, 0.0f);
+    }
+    running = 0.0f;
+    for (size_t b = static_cast<size_t> (kBands); b-- > 0;)
+    {
+        running = std::max (in[b], running - BrainActivity::kSpreadDown);
+        out[b] = std::max (out[b], running);
+    }
+}
+
 float decayFactor (double dt, float seconds) noexcept
 {
     return static_cast<float> (std::exp (-std::max (0.0, dt) / seconds));
@@ -92,10 +109,20 @@ void normalise (float& r, float& g, float& b) noexcept
 BrainActivity::BrainActivity (const BrainAnatomy& a) : anatomy (a)
 {
     history.resize (static_cast<size_t> (kHistory));
-    const size_t n = anatomy.getTracts().size() * static_cast<size_t> (kPoints);
-    segmentHeld.resize (n);
-    segments.resize (n);
-    eventAccum.resize (n);
+    int divided = 0, lines = 0;
+    for (const auto& t : anatomy.getTracts())
+    {
+        int& next = t.rows > 1 ? divided : lines;
+        firstLevel.push_back (next);
+        next += (t.segments + 1) * t.rows;
+    }
+    wireHeld.resize (static_cast<size_t> (divided));
+    wireLevels.resize (static_cast<size_t> (divided));
+    lineHeld.resize (static_cast<size_t> (lines));
+    lineGlow.resize (static_cast<size_t> (lines));
+    eventAccum.resize (static_cast<size_t> (lines));
+    for (size_t i = 0; i < brightnessTable.size(); ++i)
+        brightnessTable[i] = brightness (static_cast<float> (i) / kBrightnessSteps);
     for (int side = kLeft; side <= kRight; ++side)
     {
         const char* suffix = side == kLeft ? "-L" : "-R";
@@ -128,8 +155,10 @@ void BrainActivity::reset() noexcept
 {
     oldest = count = 0;
     lastPulseSlot = -1.0;
-    std::fill (segmentHeld.begin(), segmentHeld.end(), Held {});
-    std::fill (segments.begin(), segments.end(), Glow {});
+    std::fill (wireHeld.begin(), wireHeld.end(), 0.0f);
+    std::fill (wireLevels.begin(), wireLevels.end(), 0.0f);
+    std::fill (lineHeld.begin(), lineHeld.end(), Held {});
+    std::fill (lineGlow.begin(), lineGlow.end(), Glow {});
     std::fill (eventAccum.begin(), eventAccum.end(), std::array<float, 4> {});
     nodeHeld.fill (Held {});
     nodeGlow.fill (Glow {});
@@ -137,6 +166,9 @@ void BrainActivity::reset() noexcept
         side.fill (0.0f);
     for (auto& side : cochHeld)
         side.fill (0.0f);
+    for (auto& map : relayHeld)
+        for (auto& side : map)
+            side.fill (0.0f);
     earHeld.fill (0.0f);
     for (auto& w : waves)
         w.active = false;
@@ -161,6 +193,19 @@ float BrainActivity::heschlPeak (int side) const noexcept
     for (const float v : hgHeld[static_cast<size_t> (side)])
         best = std::max (best, v);
     return brightness (best);
+}
+
+BrainActivity::Glow BrainActivity::segment (int tract, int j) const noexcept
+{
+    const auto& t = anatomy.getTracts()[static_cast<size_t> (tract)];
+    if (t.rows == 1)
+        return glows (tract)[j];
+    int best = 0;
+    for (int r = 1; r < t.rows; ++r)
+        if (wire (tract, r, j) > wire (tract, best, j))
+            best = r;
+    const auto rgb = frequencyRgb (BrainAnatomy::rowHz (t, best));
+    return { wire (tract, best, j), rgb[0], rgb[1], rgb[2] };
 }
 
 int BrainActivity::getActiveWaves() const noexcept
@@ -203,7 +248,7 @@ void BrainActivity::addHop (const HopFrame& f) noexcept
         region.add (onT.x * wT, onT.r, onT.g, onT.b);
         region.add (onP.x * wP, onP.r, onP.g, onP.b);
         region.add (kSteady * lev.x * wT, lev.r, lev.g, lev.b);
-        d.tract = tract.x;
+        d.line = tract.x;
         d.region = region.x;
         tract.colour (d.r, d.g, d.b);
         if (tract.w <= 0.0f)
@@ -211,39 +256,40 @@ void BrainActivity::addHop (const HopFrame& f) noexcept
     };
     using C = HopFrame::Class;
     using G = HopFrame::Group;
+    auto spread = f.band; // [ear][class][band], what the fibres at each place answer to
+    for (size_t e = 0; e < 2; ++e)
+        for (size_t k = 0; k < static_cast<size_t> (C::kClasses); ++k)
+            spreadExcitation (f.band[e][k], spread[e][k]);
     for (int side = kLeft; side <= kRight; ++side)
     {
         const int other = 1 - side;
         const auto& me = f.ear[static_cast<size_t> (side)];
         const auto& op = f.ear[static_cast<size_t> (other)];
         const auto channel = [r, side] (Channel c) -> Drive& { return r->channel[static_cast<size_t> (channelIndex (c, side))]; };
-        const struct
-        {
-            Channel ear;
-            G group;
-        } groups[] = { { Channel::EarAll, G::All }, { Channel::EarLow, G::Low }, { Channel::EarHigh, G::High } };
-        for (const auto& gr : groups)
-        {
-            const auto g = static_cast<size_t> (gr.group);
-            drive (me[C::OnsetTonal][g], me[C::OnsetPercussive][g], me[C::Level][g], 1.0f, 1.0f, channel (gr.ear));
-        }
-        // The superior olive: the MSO hears both ears alike (low bands), the LSO its own ear less the other one (high bands).
         const auto low = static_cast<size_t> (G::Low), high = static_cast<size_t> (G::High), all = static_cast<size_t> (G::All);
+        drive (me[C::OnsetTonal][all], me[C::OnsetPercussive][all], me[C::Level][all], 1.0f, 1.0f, channel (Channel::Ear));
+        // The superior olive: the MSO hears both ears alike (low bands), the LSO its own ear less the other one (high bands).
         drive (blend (me[C::OnsetTonal][low], kMsoEachEar, op[C::OnsetTonal][low], kMsoEachEar),
                blend (me[C::OnsetPercussive][low], kMsoEachEar, op[C::OnsetPercussive][low], kMsoEachEar),
                blend (me[C::Level][low], kMsoEachEar, op[C::Level][low], kMsoEachEar), 1.0f, 1.0f, channel (Channel::OliveLow));
         drive (inhibited (me[C::OnsetTonal][high], op[C::OnsetTonal][high]), inhibited (me[C::OnsetPercussive][high], op[C::OnsetPercussive][high]),
                inhibited (me[C::Level][high], op[C::Level][high]), 1.0f, 1.0f, channel (Channel::OliveHigh));
         // From the lateral lemniscus up: 35 % this side's ear, 65 % the other ear.
-        const Part ascendT = blend (me[C::OnsetTonal][all], kIpsilateral, op[C::OnsetTonal][all], kContralateral);
-        const Part ascendP = blend (me[C::OnsetPercussive][all], kIpsilateral, op[C::OnsetPercussive][all], kContralateral);
-        const Part ascendL = blend (me[C::Level][all], kIpsilateral, op[C::Level][all], kContralateral);
-        drive (ascendT, ascendP, ascendL, 1.0f, 1.0f, channel (Channel::AscendAll));
+        drive (blend (me[C::OnsetTonal][all], kIpsilateral, op[C::OnsetTonal][all], kContralateral),
+               blend (me[C::OnsetPercussive][all], kIpsilateral, op[C::OnsetPercussive][all], kContralateral),
+               blend (me[C::Level][all], kIpsilateral, op[C::Level][all], kContralateral), 1.0f, 1.0f, channel (Channel::Ascend));
         // The radiation to the cortex: percussive onsets weigh more on the left, tonal sound on the right.
         const float wT = side == kRight ? kTonalRight : kOtherSide;
         const float wP = side == kLeft ? kPercussiveLeft : kOtherSide;
-        drive (ascendT, ascendP, ascendL, wT, wP, channel (Channel::Radiation));
-        // Per band: the cochlea (one ear) and Heschl's gyrus (this side above the olive).
+        // Per band: the cochlea (one ear), Heschl's gyrus (this side above the olive) and what runs along each fibre of the
+        // tracts (an onset fully, sustained sound at the pulse's or the floor's share).
+        const float hold = pulse ? kPulse : kFloor;
+        const auto along = [r, side] (Channel c) -> std::array<float, kBands>& { return r->wire[static_cast<size_t> (channelIndex (c, side))]; };
+        auto& ear = along (Channel::Ear);
+        auto& ascend = along (Channel::Ascend);
+        auto& oliveLow = along (Channel::OliveLow);
+        auto& oliveHigh = along (Channel::OliveHigh);
+        auto& radiation = along (Channel::Radiation);
         const auto& bm = f.band[static_cast<size_t> (side)];
         const auto& bo = f.band[static_cast<size_t> (other)];
         for (size_t b = 0; b < static_cast<size_t> (kBands); ++b)
@@ -253,6 +299,21 @@ void BrainActivity::addHop (const HopFrame& f) noexcept
             const float onP = kIpsilateral * bm[C::OnsetPercussive][b] + kContralateral * bo[C::OnsetPercussive][b];
             const float lev = kIpsilateral * bm[C::Level][b] + kContralateral * bo[C::Level][b];
             r->hg[static_cast<size_t> (side)][b] = std::max ({ onT * wT, onP * wP, kSteady * lev * wT });
+            r->up[static_cast<size_t> (side)][b] = std::max ({ onT, onP, kSteady * lev });
+            const auto ears = [&spread, side, other, b, hold] (auto&& mix, float tonal, float percussive)
+            {
+                const auto& own = spread[static_cast<size_t> (side)];
+                const auto& opposite = spread[static_cast<size_t> (other)];
+                return std::max ({ tonal * mix (own[C::OnsetTonal][b], opposite[C::OnsetTonal][b]), percussive * mix (own[C::OnsetPercussive][b], opposite[C::OnsetPercussive][b]),
+                                   hold * tonal * mix (own[C::Level][b], opposite[C::Level][b]) });
+            };
+            const auto crossed = [] (float own, float opposite) { return kIpsilateral * own + kContralateral * opposite; };
+            ear[b] = ears ([] (float own, float) { return own; }, 1.0f, 1.0f);
+            ascend[b] = ears (crossed, 1.0f, 1.0f);
+            radiation[b] = ears (crossed, wT, wP);
+            const bool isLow = b < static_cast<size_t> (kLowBands);
+            oliveLow[b] = isLow ? ears ([] (float own, float opposite) { return kMsoEachEar * (own + opposite); }, 1.0f, 1.0f) : 0.0f;
+            oliveHigh[b] = isLow ? 0.0f : ears ([] (float own, float opposite) { return std::max (0.0f, own - kLsoInhibition * opposite); }, 1.0f, 1.0f);
         }
     }
 }
@@ -374,35 +435,60 @@ void BrainActivity::update (double t, double dt) noexcept
     const auto& tracts = anatomy.getTracts();
     const float trail = decayFactor (frame, kTrailSeconds), regionDecay = decayFactor (frame, kRegionSeconds);
     const float hgDecay = decayFactor (frame, kHeschlSeconds), cochDecay = decayFactor (frame, kCochleaSeconds);
-    float brightest = 0.0f; // of every tract segment and node (Heschl's gyrus and the cochlea: their strongest band)
+    float brightest = 0.0f; // of every fibre and node (Heschl's gyrus and the cochlea: their strongest band)
 
-    // ---- Ascending pathway: delayed readout of the history ----------------------------------
+    // ---- Ascending pathway: delayed readout of the history, one lookup per step for all the fibres of a tract -------------
     for (size_t ti = 0; ti < tracts.size(); ++ti)
     {
         const auto& tr = tracts[ti];
-        Held* held = &segmentHeld[ti * kPoints];
-        Glow* glow = &segments[ti * kPoints];
         if (tr.kind != TractKind::Auditory)
             continue;
         const size_t ch = static_cast<size_t> (channelIndex (tr.channel, tr.channelSide));
-        for (int j = 0; j < kPoints; ++j)
+        const int rows = tr.rows, first = firstLevel[ti];
+        for (int j = 0; j <= tr.segments; ++j)
         {
-            auto& h = held[j];
-            decay (h.x, trail);
-            const double d = tr.delayStart + (tr.delayEnd - tr.delayStart) * static_cast<double> (j) / BrainAnatomy::kSegments;
-            const double a = previous - d, b = now - d;
-            for (int k = firstAfter (a); k < count && record (k).time <= b; ++k)
+            const double d = tr.delayStart + (tr.delayEnd - tr.delayStart) * static_cast<double> (j) / tr.segments;
+            const double b = now - d;
+            int k = firstAfter (previous - d);
+            if (rows == 1)
             {
-                const auto& dr = record (k).channel[ch];
-                h.take (dr.tract * tr.weight, dr.r, dr.g, dr.b);
+                auto& h = lineHeld[static_cast<size_t> (first + j)];
+                decay (h.x, trail);
+                for (; k < count && record (k).time <= b; ++k)
+                {
+                    const auto& dr = record (k).channel[ch];
+                    h.take (dr.line * tr.weight, dr.r, dr.g, dr.b);
+                }
+                auto& gl = lineGlow[static_cast<size_t> (first + j)];
+                gl = { brightness (h.x), h.r, h.g, h.b };
+                brightest = std::max (brightest, gl.level);
+                normalise (gl.r, gl.g, gl.b);
+                continue;
             }
-            auto& gl = glow[j];
-            gl.level = brightness (h.x);
-            brightest = std::max (brightest, gl.level);
-            gl.r = h.r;
-            gl.g = h.g;
-            gl.b = h.b;
-            normalise (gl.r, gl.g, gl.b);
+            float* held = &wireHeld[static_cast<size_t> (first + j * rows)];
+            for (int r = 0; r < rows; ++r)
+                decay (held[r], trail);
+            for (; k < count && record (k).time <= b; ++k)
+            {
+                const float* bands = record (k).wire[ch].data() + tr.firstBand;
+                if (tr.bandsPerRow == 1)
+                    for (int r = 0; r < rows; ++r)
+                        held[r] = std::max (held[r], tr.weight * bands[r]);
+                else
+                    for (int r = 0; r < rows; ++r)
+                        for (int i = 0; i < tr.bandsPerRow; ++i)
+                            held[r] = std::max (held[r], tr.weight * bands[r * tr.bandsPerRow + i]);
+            }
+            float* levels = &wireLevels[static_cast<size_t> (first + j * rows)];
+            float strongest = 0.0f;
+            for (int r = 0; r < rows; ++r)
+                strongest = std::max (strongest, held[r]);
+            const float share = strongest > 0.0f ? 1.0f / strongest : 0.0f;
+            for (int r = 0; r < rows; ++r)
+            {
+                levels[r] = shown (held[r]) * contrast (held[r] * share);
+                brightest = std::max (brightest, levels[r]);
+            }
         }
     }
 
@@ -417,6 +503,10 @@ void BrainActivity::update (double t, double dt) noexcept
             decay (v, cochDecay);
     for (auto& v : earHeld)
         decay (v, cochDecay);
+    for (auto& map : relayHeld)
+        for (auto& side : map)
+            for (auto& v : side)
+                decay (v, regionDecay);
     const auto readRegion = [this] (double delay, auto&& take)
     {
         for (int k = firstAfter (previous - delay); k < count && record (k).time <= now - delay; ++k)
@@ -429,9 +519,9 @@ void BrainActivity::update (double t, double dt) noexcept
         {
             Station station;
             Channel channel;
-        } spots[] = { { Station::CochlearNucleus, Channel::EarAll }, { Station::Mso, Channel::OliveLow }, { Station::Lso, Channel::OliveHigh },
-                      { Station::LateralLemniscus, Channel::AscendAll }, { Station::InferiorColliculus, Channel::AscendAll },
-                      { Station::Mgn, Channel::AscendAll } };
+        } spots[] = { { Station::CochlearNucleus, Channel::Ear }, { Station::Mso, Channel::OliveLow }, { Station::Lso, Channel::OliveHigh },
+                      { Station::LateralLemniscus, Channel::Ascend }, { Station::InferiorColliculus, Channel::Ascend },
+                      { Station::Mgn, Channel::Ascend } };
         for (const auto& spot : spots)
         {
             auto& h = nodeHeld[static_cast<size_t> (node (spot.station, side))];
@@ -449,7 +539,17 @@ void BrainActivity::update (double t, double dt) noexcept
                         for (size_t b = 0; b < static_cast<size_t> (kBands); ++b)
                             cochHeld[s][b] = std::max (cochHeld[s][b], rec.coch[s][b]);
                     });
-        const auto earCh = static_cast<size_t> (channelIndex (Channel::EarAll, side));
+        for (const Station st : { Station::CochlearNucleus, Station::InferiorColliculus, Station::Mgn })
+        {
+            auto& relay = relayHeld[static_cast<size_t> (pitchMapOf (st))][s];
+            readRegion (BrainAnatomy::stationDelay (st), [&relay, s, st] (const Record& rec)
+                        {
+                            const auto& bands = st == Station::CochlearNucleus ? rec.coch[s] : rec.up[s];
+                            for (size_t b = 0; b < static_cast<size_t> (kBands); ++b)
+                                relay[b] = std::max (relay[b], bands[b]);
+                        });
+        }
+        const auto earCh = static_cast<size_t> (channelIndex (Channel::Ear, side));
         readRegion (0.0, [this, s, earCh] (const Record& rec) { earHeld[s] = std::max (earHeld[s], rec.channel[earCh].region); });
     }
     // Heschl's gyrus as one node (its strongest band) and the cochlea's (for hover and tests).
@@ -473,10 +573,10 @@ void BrainActivity::update (double t, double dt) noexcept
         ear.take (earHeld[s], 0.62f, 0.68f, 0.85f);
     }
 
-    // ---- Event waves ---------------------------------------------------------------------------
+    // ---- Event waves (every strand of an event tract shows the same wave) --------------------------
     for (size_t ti = 0; ti < tracts.size(); ++ti)
         if (tracts[ti].kind != TractKind::Auditory)
-            std::fill_n (eventAccum.begin() + static_cast<std::ptrdiff_t> (ti * kPoints), kPoints, std::array<float, 4> {});
+            std::fill_n (eventAccum.begin() + static_cast<std::ptrdiff_t> (firstLevel[ti]), tracts[ti].segments + 1, std::array<float, 4> {});
     for (auto& w : waves)
     {
         if (! w.active)
@@ -498,10 +598,10 @@ void BrainActivity::update (double t, double dt) noexcept
             hitNode (tr.to, w.amplitude, w.rgb);
         }
         const float head = std::min (h, 1.0f);
-        auto* acc = &eventAccum[static_cast<size_t> (w.tract) * kPoints];
-        for (int j = 0; j < kPoints; ++j)
+        auto* acc = &eventAccum[static_cast<size_t> (firstLevel[static_cast<size_t> (w.tract)])];
+        for (int j = 0; j <= tr.segments; ++j)
         {
-            const float u = static_cast<float> (j) / BrainAnatomy::kSegments;
+            const float u = static_cast<float> (j) / static_cast<float> (tr.segments);
             if (u > head)
                 break;
             const float q = w.amplitude * fade * std::exp (-(head - u) / kWaveTrail);
@@ -516,15 +616,12 @@ void BrainActivity::update (double t, double dt) noexcept
     {
         if (tracts[ti].kind == TractKind::Auditory)
             continue;
-        for (size_t j = 0; j < static_cast<size_t> (kPoints); ++j)
+        for (int j = 0; j <= tracts[ti].segments; ++j)
         {
-            const auto& a = eventAccum[ti * kPoints + j];
-            auto& gl = segments[ti * kPoints + j];
-            gl.level = brightness (a[3]);
+            const auto& a = eventAccum[static_cast<size_t> (firstLevel[ti] + j)];
+            auto& gl = lineGlow[static_cast<size_t> (firstLevel[ti] + j)];
+            gl = { brightness (a[3]), a[0], a[1], a[2] };
             brightest = std::max (brightest, gl.level);
-            gl.r = a[0];
-            gl.g = a[1];
-            gl.b = a[2];
             normalise (gl.r, gl.g, gl.b);
         }
     }
@@ -541,6 +638,10 @@ void BrainActivity::update (double t, double dt) noexcept
         gl.b = h.b;
         normalise (gl.r, gl.g, gl.b);
     }
+    for (const auto& map : relayHeld)
+        for (const auto& side : map)
+            for (const float v : side)
+                brightest = std::max (brightest, v);
     dark = brightest <= 0.0f;
 }
 } // namespace flub::app::ui::vis::brain

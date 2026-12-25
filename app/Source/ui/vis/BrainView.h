@@ -4,26 +4,33 @@
 //
 // A rotating 3D point-cloud brain (two folded hemispheres, cerebellum,
 // brainstem) with the ears, the cochlea spirals and the nerve tracts that
-// connect every station (BrainAnatomy). What BrainListener hears in the post
-// tap lights it (BrainActivity): each band enters the cochlea at its place
-// and runs up the auditory pathway, mostly to the opposite hemisphere, to
-// Heschl's gyrus at its tonotopic place, shown 20 times slower than real;
+// connect every station (BrainAnatomy), each a bundle of separate fibres. What
+// BrainListener hears in the post tap lights it (BrainActivity): each band
+// enters the cochlea at its place and runs on wires of its own up the auditory
+// pathway, mostly to the opposite hemisphere, to Heschl's gyrus at its
+// tonotopic place, shown 20 times slower than real;
 // beats run through the cerebellum, thalamus, premotor cortex, SMA and
 // putamen, chord changes to the inferior frontal gyrus, build-ups and drops
 // release dopamine to the caudate and the nucleus accumbens. A signal lights
-// the tract itself as a bright segment that runs along it and fades; landing
-// spots grow brighter and bigger with the level that reaches them and go
-// dark in silence. It is a model from published research driven by the
-// music, not a scan of the listener (the caption says so).
+// the fibres themselves as a bright segment that runs along them and fades
+// (louder: brighter, wider and on more of them); the others stay visible as
+// fine dark threads. Landing spots grow brighter and bigger with the level
+// that reaches them and go dark in silence. It is a model from published
+// research driven by the music, not a scan of the listener (the caption says
+// so).
 //
-// Rendering: the app's own CPU rendering (no OpenGL): the points, tracts and
-// glows are projected (perspective, the mockup's camera) and splatted
-// additively into a preallocated 32-bit frame buffer (integer arithmetic, a
-// hue-preserving saturation: a crowded spot reaches its hue at full brightness,
-// never white), the points in a fixed top-to-bottom order (cache friendly);
-// only the changed rectangle is copied into a native image (BitmapData; a
-// Direct2D window then re-uploads the whole image to the GPU when it next
-// draws it, so the rectangle saves the CPU-side copy). The view's axes are a
+// Rendering: the app's own CPU rendering (no OpenGL): everything is projected
+// (perspective, the mockup's camera) into a preallocated 32-bit frame buffer.
+// The fibres come first, bundle by bundle from back to front, as thin
+// anti-aliased lines where the brighter one wins (thread(): no adding up, so a
+// bundle never melts into a block); a hearing bundle is drawn over a dark edge
+// (edge()), so at a crossing the nearer one passes visibly over the other. The
+// ears, cochleas, points and glows are splatted additively over them (integer
+// arithmetic, a hue-preserving saturation: a crowded spot reaches its hue at
+// full brightness, never white), the points in a fixed top-to-bottom order
+// (cache friendly). Only the changed rectangle is copied into a native image
+// (BitmapData; a Direct2D window then re-uploads the whole image to the GPU
+// when it next draws it, so the rectangle saves the CPU-side copy). The view's axes are a
 // left-handed frame (x right, y up, z front), so the projection mirrors screen
 // x: the picture is the brain itself, not its mirror image. The legend and
 // caption are drawn once per size into an image; the status pills and hover
@@ -49,6 +56,7 @@
 #include "Visualiser.h"
 
 #include <array>
+#include <utility>
 #include <vector>
 
 namespace flub::app::ui::vis
@@ -136,6 +144,14 @@ public:
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void mouseMagnify (const juce::MouseEvent& e, float scaleFactor) override;
 
+    /** A projected point of a fibre: screen x and y (image pixels), half the line's width there and its colour (0..255). */
+    struct ThreadPoint
+    {
+        float x = 0.0f, y = 0.0f, half = 0.0f;
+        std::array<float, 3> rgb {};
+        bool visible = false; // in front of the camera
+    };
+
 private:
     struct Projection
     {
@@ -150,6 +166,7 @@ private:
         uint32_t* data = nullptr; // the frame buffer: one 32-bit ARGB word per pixel
         int stride = 0, width = 0, height = 0;
         int minX = 0, minY = 0, maxX = -1, maxY = -1; // what was drawn (for the next clear)
+        void include (juce::Rectangle<int> box) noexcept;
     };
 
     void updateProjection() noexcept;
@@ -158,6 +175,16 @@ private:
         with the neighbouring segments are cut along the given boundary normals (unnormalised directions). */
     void segment (Target& t, const float* a, const float* b, float halfWidth, const float* c0, const float* c1, float glow, const float* startNormal,
                   const float* endNormal) const noexcept;
+    /** A thin anti-aliased line of a fibre. It never adds up: a pixel moves towards the fibre's colour only where the fibre is
+        brighter than what is there, so crossing and crowded fibres keep their own colours and stay lines. */
+    static void thread (Target& t, const ThreadPoint& a, const ThreadPoint& b) noexcept;
+    /** The background colour under a fibre and `width` pixels to either side: the dark edge of a bundle that passes over others. */
+    void edge (Target& t, const ThreadPoint& a, const ThreadPoint& b, float width) const noexcept;
+    /** All tracts, back to front. */
+    void drawFibres (Target& t) noexcept;
+    void drawBundle (Target& t, size_t tract) noexcept;
+    /** The ear canal: air, one line. */
+    void drawCanal (Target& t, size_t tract) noexcept;
     void drawPolyline (Target& t, const brain::Vec3* points, int count, float radius, const float* colours, const float* levels, bool closed) noexcept;
     void fillBackgroundRow();
     void renderLegend();
@@ -197,6 +224,10 @@ private:
     juce::Rectangle<int> pendingUpload; // changed since the last upload
     double sinceRender = 1.0;
     std::vector<float> polyColours, polyLevels, screen; // scratch for one polyline, per point: RGB, level, x / y / depth
+    std::vector<int> firstRowRgb;                       // per tract: its rows' colours in rowRgb (divided tracts)
+    std::vector<std::array<float, 3>> rowRgb;
+    std::vector<ThreadPoint> threads;                   // scratch for one tract's fibres: [fibre x (segments + 1) + point]
+    std::vector<std::pair<float, size_t>> drawOrder;    // the tracts by depth, back to front
     std::array<juce::Point<float>, brain::kNumNodes> nodeScreen {};
     std::array<float, brain::kNumNodes> nodeRadius {};
     std::array<std::array<juce::Point<float>, 2>, 2> heschlEnds {};
@@ -204,7 +235,9 @@ private:
     std::array<float, brain::BrainAnatomy::kSpiralPoints> spiralFrac {};
     std::array<std::array<float, 3>, brain::BrainAnatomy::kSpiralPoints> spiralRgb {};
     std::array<std::array<float, 3>, brain::kBands> bandRgb {};
-    std::array<std::array<float, brain::kBands>, 2> heschlLevel {}; // this frame's, per side and band
+    using LevelsByPitch = std::array<std::array<float, brain::kBands>, 2>; // per side and band
+    LevelsByPitch heschlLevel {};                                          // this frame's
+    std::array<LevelsByPitch, brain::kPitchMaps> relayLevel {};
     std::array<float, 65> profile {};
     std::array<int, 65> profileFixed {}; // the same, 0..256
 };

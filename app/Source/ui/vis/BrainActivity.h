@@ -8,21 +8,27 @@
 //     brightness (x) = x^1.2 (soft, so loud and very loud stay apart; colours
 //     never turn white: a hue at full brightness).
 //   * Ascending pathway: every analysis hop (BrainListener::HopFrame) goes into
-//     a history ring. A tract carries one channel (an ear's activity, all /
-//     low / high bands; the MSO: 0.5 x each ear's low bands; the LSO: its own
-//     ear's high bands less 0.5 x the other ear's; from the lateral lemniscus
-//     up 0.35 x the same-side ear + 0.65 x the other ear; the radiation to the
+//     a history ring, band by band. A tract carries one channel (an ear's
+//     activity; the MSO: 0.5 x each ear's low bands; the LSO: its own ear's
+//     high bands less 0.5 x the other ear's; from the lateral lemniscus up
+//     0.35 x the same-side ear + 0.65 x the other ear; the radiation to the
 //     cortex with percussive onsets +15 % on the left and tonal sound +15 % on
-//     the right, a simplification of Zatorre and Belin 2001).
-//     Segment j of a tract shows what entered the pathway delayStart +
-//     (delayEnd - delayStart) x j / kSegments seconds ago (display time, 20 x
-//     the real latency): an onset runs along it as a bright segment and leaves
+//     the right, a simplification of Zatorre and Belin 2001), and each of its
+//     fibres its own band (or three or four neighbouring ones) of it, in that
+//     pitch's colour: one note lights the few wires it runs on, a louder one
+//     lights them brighter and spreads to their neighbours. In a full mix the
+//     strongest fibres of a bundle stand out from the others (contrast(), a
+//     simple stand-in for lateral inhibition along the pathway).
+//     Step j of a tract shows what entered the pathway delayStart +
+//     (delayEnd - delayStart) x j / segments seconds ago (display time, 20 x
+//     the real latency; one history lookup per step for all its fibres): an
+//     onset runs along a fibre as a bright segment and leaves
 //     a fading trail (kTrailSeconds). Onsets count fully, sustained sound pulses
 //     every kPulseSeconds at kPulse x its level and keeps a floor of kFloor x
 //     its level, so a held tone keeps its path lit with repeated weaker
-//     activity. Landing spots (the nuclei, Heschl's gyrus per band, the
-//     cochlea per band) take the onsets and kSteady x the level at their own
-//     delay and hold it (kRegionSeconds).
+//     activity. Landing spots (the nuclei; per band the cochlea, Heschl's gyrus
+//     and the relays with a pitch map) take the onsets and kSteady x the level
+//     at their own delay and hold it (kRegionSeconds).
 //   * Beyond hearing: detected events (beat, chord change, build-up, drop)
 //     start waves on their tracts at fixed delays (the mockup's): a wave's head
 //     runs from the start to the end in its duration with a trail behind it,
@@ -34,6 +40,7 @@
 
 #include "BrainAnatomy.h"
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -73,6 +80,11 @@ public:
     static constexpr int kMaxWaves = 384;
     static constexpr float kSteady = 0.75f, kPulse = 0.7f, kFloor = 0.35f;
     static constexpr double kPulseSeconds = 0.125;
+    /** The spread of excitation along the cochlea, activity lost per band: downwards, and upwards (less when loud). */
+    static constexpr float kSpreadDown = 0.5f, kSpreadUp = 0.42f, kSpreadUpByLevel = 0.15f;
+    /** On a bundle the strongest fibres stand out: at each step a fibre shows its level x (kQuietest + (1 - kQuietest) x k^2), k
+        running from 0 at kContrastFrom of the strongest fibre's activity there to 1 at all of it. */
+    static constexpr float kQuietest = 0.35f, kContrastFrom = 0.35f;
     static constexpr float kTrailSeconds = 0.18f, kRegionSeconds = 0.35f, kHeschlSeconds = 0.2f, kCochleaSeconds = 0.15f;
     static constexpr float kWaveFadeSeconds = 0.18f, kWaveTrail = 0.22f;
     static constexpr float kPercussiveLeft = 1.15f, kTonalRight = 1.15f, kOtherSide = 0.85f;
@@ -108,10 +120,17 @@ public:
     void update (double now, double dt) noexcept;
 
     // ---- Output ---------------------------------------------------------------------------
-    const Glow& segment (int tract, int j) const noexcept
+    /** What a divided tract's row carries at step j of its grid (display intensity): the level of every fibre of that row. */
+    float wire (int tract, int row, int j) const noexcept
     {
-        return segments[static_cast<size_t> (tract * (BrainAnatomy::kSegments + 1) + j)];
+        const auto& t = anatomy.getTracts()[static_cast<size_t> (tract)];
+        return wireLevels[static_cast<size_t> (firstLevel[static_cast<size_t> (tract)] + j * t.rows + row)];
     }
+    /** The same for the renderer: a divided tract's levels, [step x rows + row]; an undivided tract's glow per step. */
+    const float* wires (int tract) const noexcept { return &wireLevels[static_cast<size_t> (firstLevel[static_cast<size_t> (tract)])]; }
+    const Glow* glows (int tract) const noexcept { return &lineGlow[static_cast<size_t> (firstLevel[static_cast<size_t> (tract)])]; }
+    /** A tract at step j: an undivided one's glow, a bundle's strongest fibre. */
+    Glow segment (int tract, int j) const noexcept;
     const Glow& glow (int nodeIndex) const noexcept { return nodeGlow[static_cast<size_t> (nodeIndex)]; }
     /** Heschl's gyrus, band b on a side (intensity) and its held activity. */
     float heschl (int side, int band) const noexcept { return brightness (hgHeld[static_cast<size_t> (side)][static_cast<size_t> (band)]); }
@@ -119,6 +138,11 @@ public:
     float cochlea (int side, int band) const noexcept { return brightness (cochHeld[static_cast<size_t> (side)][static_cast<size_t> (band)]); }
     /** The ear ring's intensity (what enters the ear now). */
     float ear (int side) const noexcept { return brightness (earHeld[static_cast<size_t> (side)]); }
+    /** A relay with a pitch map (pitchMapOf), band b on a side (intensity). */
+    float relay (int map, int side, int band) const noexcept
+    {
+        return shown (relayHeld[static_cast<size_t> (map)][static_cast<size_t> (side)][static_cast<size_t> (band)]);
+    }
     /** Strongest Heschl band on a side (intensity). */
     float heschlPeak (int side) const noexcept;
 
@@ -144,15 +168,16 @@ public:
 private:
     struct Drive
     {
-        float tract = 0.0f, region = 0.0f;
+        float line = 0.0f, region = 0.0f; // along an undivided tract (the ear canal), at a landing spot
         float r = 0.0f, g = 0.0f, b = 0.0f;
     };
     static constexpr int kChannels = 2 * kNumChannelKinds;
     struct Record
     {
         double time = 0.0;
-        std::array<Drive, kChannels> channel {};
-        std::array<std::array<float, kBands>, 2> hg {}, coch {};
+        std::array<Drive, kChannels> channel {};                    // all bands together (not the radiation)
+        std::array<std::array<float, kBands>, kChannels> wire {};   // band by band, what runs along the fibres
+        std::array<std::array<float, kBands>, 2> hg {}, coch {}, up {}; // at the cortex, the cochlea, the relays above the olive
     };
     struct Wave
     {
@@ -178,6 +203,17 @@ private:
     };
 
     static int channelIndex (Channel c, int side) noexcept { return 2 * static_cast<int> (c) + side; }
+    /** How much of its level a fibre shows whose activity is `share` of the strongest one's (0..1). */
+    static float contrast (float share) noexcept
+    {
+        const float k = std::max (0.0f, share - kContrastFrom) * (1.0f / (1.0f - kContrastFrom));
+        return kQuietest + (1.0f - kQuietest) * k * k;
+    }
+    /** brightness() from a table. */
+    float shown (float x) const noexcept
+    {
+        return x > 0.0f ? brightnessTable[static_cast<size_t> (std::min (x * kBrightnessSteps, 1.3f * kBrightnessSteps) + 0.5f)] : 0.0f;
+    }
     /** Logical index (0 oldest) of the first record later than t. */
     int firstAfter (double t) const noexcept;
     const Record& record (int logical) const noexcept
@@ -191,12 +227,18 @@ private:
     std::vector<Record> history;
     int oldest = 0, count = 0;
     double lastPulseSlot = -1.0;
-    std::vector<Held> segmentHeld;  // auditory tracts' segments
-    std::vector<Glow> segments;     // every tract's display
-    std::vector<std::array<float, 4>> eventAccum; // event tracts: per segment RGB + amplitude
+    static constexpr float kBrightnessSteps = 1000.0f;
+    std::array<float, 1301> brightnessTable {};
+    std::vector<int> firstLevel;    // per tract: where its steps start in the arrays below (divided and undivided tracts apart)
+    std::vector<float> wireHeld;    // divided tracts: [step x rows + row]
+    std::vector<float> wireLevels;  // the same, displayed
+    std::vector<Held> lineHeld;     // undivided tracts (the canals), per step
+    std::vector<Glow> lineGlow;     // undivided tracts (the canals and the event tracts), displayed
+    std::vector<std::array<float, 4>> eventAccum; // event tracts: per step RGB + amplitude
     std::array<Held, kNumNodes> nodeHeld {};
     std::array<Glow, kNumNodes> nodeGlow {};
     std::array<std::array<float, kBands>, 2> hgHeld {}, cochHeld {};
+    std::array<std::array<std::array<float, kBands>, 2>, kPitchMaps> relayHeld {};
     std::array<float, 2> earHeld {};
     std::array<Wave, kMaxWaves> waves {};
     int nextWave = 0;

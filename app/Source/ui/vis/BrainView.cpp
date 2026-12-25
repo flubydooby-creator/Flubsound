@@ -33,7 +33,15 @@ constexpr float kPutamen[3] = { 0.24f, 0.22f, 0.37f };
 constexpr float kCaudate[3] = { 0.27f, 0.19f, 0.33f };
 constexpr float kLimbic[3] = { 0.32f, 0.17f, 0.28f };
 constexpr float kCortexRegion[3] = { 0.16f, 0.16f, 0.26f };
-constexpr float kTract[3] = { 0.09f, 0.11f, 0.18f };
+constexpr float kTract[3] = { 0.09f, 0.11f, 0.18f }; // the cochlea and the ear canal at rest
+constexpr float kFibre[3] = { 0.15f, 0.185f, 0.3f };  // a fibre at rest: hearing, beat, chord, dopamine
+constexpr float kBeatFibre[3] = { 0.165f, 0.155f, 0.29f };
+constexpr float kChordFibre[3] = { 0.1f, 0.2f, 0.21f };
+constexpr float kDopamineFibre[3] = { 0.21f, 0.135f, 0.185f };
+constexpr float kLitWidth = 0.9f;  // a fully lit fibre is 1 + this times as wide as at rest
+constexpr float kWireLight = 0.9f; // of full light: the landing spots stay the brightest things
+constexpr float kEdge = 0.0042f;   // the dark edge around a bundle's fibres (view units; kEdgeLeast .. kEdgeMost pixels)
+constexpr float kEdgeLeast = 1.2f, kEdgeMost = 5.0f;
 constexpr float kRing[3] = { 0.30f, 0.34f, 0.44f };
 constexpr float kCortexSize = 0.032f, kHeschlSize = 0.036f, kRegionSize = 0.022f;
 constexpr int kProfileLast = 64; // the dot profile's last entry (BrainView::profile has 65)
@@ -52,6 +60,25 @@ const float* baseColour (brain::PointKind kind, bool region) noexcept
         case brain::PointKind::Limbic: return kLimbic;
     }
     return kCortex;
+}
+
+const float* fibreColour (brain::TractKind kind) noexcept
+{
+    switch (kind)
+    {
+        case brain::TractKind::Auditory: return kFibre;
+        case brain::TractKind::Beat: return kBeatFibre;
+        case brain::TractKind::Chord: return kChordFibre;
+        case brain::TractKind::Dopamine: return kDopamineFibre;
+    }
+    return kFibre;
+}
+
+/** How much of a fibre's colour shows at a display level (0 .. 1.37): a thin line needs more light than a thick spot for the
+    same level, so it rises fast at first (0.43 at 0.235, a held loud note) and then ever slower (0.95 at 1). */
+inline float threadLight (float level) noexcept
+{
+    return std::min (1.0f, 2.6f * level / (1.0f + 1.75f * level));
 }
 
 // Where R, G and B sit in a pixel read as one 32-bit word (JUCE's ARGB layout: 0xAARRGGBB on these platforms).
@@ -149,11 +176,23 @@ BrainView::BrainView() : anatomy (brain::BrainAnatomy::get()), activity (anatomy
     for (int b = 0; b < brain::kBands; ++b)
         bandRgb[static_cast<size_t> (b)] = brain::frequencyRgb (brain::bandHz (b));
     // Scratch for one polyline (a tract, a ring or a spiral; the spiral is the longest).
-    constexpr auto kLongest = static_cast<size_t> (std::max ({ brain::BrainAnatomy::kSpiralPoints, brain::BrainAnatomy::kSegments + 1,
+    constexpr auto kLongest = static_cast<size_t> (std::max ({ brain::BrainAnatomy::kSpiralPoints, brain::BrainAnatomy::kMaxSegments + 1,
                                                                 brain::BrainAnatomy::kRingPoints }));
     polyColours.resize (3 * kLongest);
     polyLevels.resize (kLongest);
     screen.resize (3 * kLongest);
+    // Each fibre's colour: the pitch it carries. Scratch for a whole tract's fibres and for the drawing order.
+    int mostPoints = 0;
+    for (const auto& t : anatomy.getTracts())
+    {
+        mostPoints = std::max (mostPoints, t.numFibres * (t.segments + 1));
+        firstRowRgb.push_back (static_cast<int> (rowRgb.size()));
+        if (t.rows > 1)
+            for (int r = 0; r < t.rows; ++r)
+                rowRgb.push_back (brain::frequencyRgb (brain::BrainAnatomy::rowHz (t, r)));
+    }
+    threads.resize (static_cast<size_t> (mostPoints));
+    drawOrder.resize (anatomy.getTracts().size());
     lookAndFeelChanged();
 }
 
@@ -647,6 +686,218 @@ void BrainView::drawPolyline (Target& t, const Vec3* points, int count, float ra
     }
 }
 
+namespace
+{
+/** Walks the pixels of a thin line from a to b, `widen` pixels wider than its half widths on either side: along its longer
+    axis one row or column of pixels per step, `pixel (address, weight 0..256, step's red, green, blue)`. Both ends round outwards to
+    a whole pixel, so neighbouring segments overlap there: `pixel` must not add up. Returns the box it touched. */
+template <typename Pixel>
+inline juce::Rectangle<int> walkLine (uint32_t* data, int stride, int width, int height, const BrainView::ThreadPoint* a, const BrainView::ThreadPoint* b, float widen,
+                                      Pixel&& pixel) noexcept
+{
+    const bool steep = std::abs (b->y - a->y) > std::abs (b->x - a->x);
+    if (steep ? b->y < a->y : b->x < a->x)
+        std::swap (a, b);
+    const float u0 = steep ? a->y : a->x, u1 = steep ? b->y : b->x, v0 = steep ? a->x : a->y, v1 = steep ? b->x : b->y;
+    const float span = u1 - u0;
+    const int uLast = (steep ? height : width) - 1, vLast = (steep ? width : height) - 1;
+    if (span < 1.0e-3f || u1 < 0.0f || u0 >= static_cast<float> (uLast + 1))
+        return {};
+    const float slope = (v1 - v0) / span, secant = std::sqrt (1.0f + slope * slope), cosine = 1.0f / secant;
+    const float halfA = a->half + widen, halfB = b->half + widen;
+    const float widest = (std::max (halfA, halfB) + 0.5f) * secant + 1.0f;
+    const float vLow = std::min (v0, v1) - widest, vHigh = std::max (v0, v1) + widest;
+    if (vHigh < 0.0f || vLow >= static_cast<float> (vLast + 1))
+        return {};
+    // Everything below stays within the picture, however far away an end lies (a zoomed-in view).
+    const int from = static_cast<int> (std::max (0.0f, u0)), to = static_cast<int> (std::min (static_cast<float> (uLast), u1));
+    const int along = steep ? stride : 1, across = steep ? 1 : stride;
+    // Fixed point (16.16 colours, 8.8 distances and widths): a few integer operations per pixel.
+    const float inv = 1.0f / span, d0 = static_cast<float> (from) + 0.5f - u0;
+    const float s0 = std::clamp (d0 * inv, 0.0f, 1.0f), s1 = std::clamp ((static_cast<float> (to) + 0.5f - u0) * inv, 0.0f, 1.0f);
+    const float perStep = to > from ? (s1 - s0) / static_cast<float> (to - from) : 0.0f;
+    int colour[3], colourStep[3];
+    for (size_t c = 0; c < 3; ++c)
+    {
+        const float range = b->rgb[c] - a->rgb[c];
+        colour[c] = static_cast<int> ((a->rgb[c] + range * s0) * 65536.0f);
+        colourStep[c] = static_cast<int> (range * perStep * 65536.0f);
+    }
+    float v = v0 + d0 * slope, edge = halfA + (halfB - halfA) * s0 + 0.5f;
+    const float edgeStep = (halfB - halfA) * perStep;
+    const int offStep = static_cast<int> (256.0f * cosine);
+    uint32_t* line = data + from * along;
+    for (int i = from; i <= to; ++i, line += along, v += slope, edge += edgeStep)
+    {
+        const float reach = edge * secant;
+        const float low = v - reach + 0.5f, high = v + reach - 0.5f;
+        const int r = colour[0] >> 16, g = colour[1] >> 16, bl = colour[2] >> 16;
+        for (size_t c = 0; c < 3; ++c)
+            colour[c] += colourStep[c];
+        if (high < 0.0f || low >= static_cast<float> (vLast + 1))
+            continue;
+        const int lo = static_cast<int> (std::max (0.0f, low)), hi = static_cast<int> (std::min (static_cast<float> (vLast), high));
+        const int edgeFixed = static_cast<int> (256.0f * edge);
+        uint32_t* px = line + lo * across;
+        int off = static_cast<int> (256.0f * (static_cast<float> (lo) + 0.5f - v) * cosine);
+        for (int k = lo; k <= hi; ++k, px += across, off += offStep)
+            if (const int w = std::min (256, edgeFixed - std::abs (off)); w > 0)
+                pixel (px, w, r, g, bl);
+    }
+    const int vFrom = static_cast<int> (std::max (0.0f, vLow)), vTo = static_cast<int> (std::min (static_cast<float> (vLast), vHigh));
+    return steep ? juce::Rectangle<int>::leftTopRightBottom (vFrom, from, vTo + 1, to + 1) : juce::Rectangle<int>::leftTopRightBottom (from, vFrom, to + 1, vTo + 1);
+}
+
+/** A pixel `w` (0..256) of the way from what is there to a colour. */
+inline uint32_t towards (uint32_t p, int w, int r, int g, int b) noexcept
+{
+    const int R = static_cast<int> ((p >> kShiftR) & 0xffu), G = static_cast<int> ((p >> kShiftG) & 0xffu), B = static_cast<int> ((p >> kShiftB) & 0xffu);
+    return (0xffu << kShiftA) | (static_cast<uint32_t> (R + (((r - R) * w) >> 8)) << kShiftR) | (static_cast<uint32_t> (G + (((g - G) * w) >> 8)) << kShiftG)
+           | (static_cast<uint32_t> (B + (((b - B) * w) >> 8)) << kShiftB);
+}
+} // namespace
+
+void BrainView::Target::include (juce::Rectangle<int> box) noexcept
+{
+    if (box.isEmpty())
+        return;
+    minX = std::min (minX, box.getX());
+    minY = std::min (minY, box.getY());
+    maxX = std::max (maxX, box.getRight() - 1);
+    maxY = std::max (maxY, box.getBottom() - 1);
+}
+
+void BrainView::thread (Target& t, const ThreadPoint& a, const ThreadPoint& b) noexcept
+{
+    t.include (walkLine (t.data, t.stride, t.width, t.height, &a, &b, 0.0f,
+                         [] (uint32_t* px, int w, int r, int g, int bl)
+                         {
+                             const uint32_t p = *px;
+                             const int there = static_cast<int> (std::max ((p >> kShiftR) & 0xffu, std::max ((p >> kShiftG) & 0xffu, (p >> kShiftB) & 0xffu)));
+                             if (std::max (r, std::max (g, bl)) > there)
+                                 *px = towards (p, w, r, g, bl);
+                         }));
+}
+
+void BrainView::edge (Target& t, const ThreadPoint& a, const ThreadPoint& b, float width) const noexcept
+{
+    const int r = background[0], g = background[1], bl = background[2];
+    const uint32_t empty = towards (0, 256, r, g, bl); // most of what lies under an edge: nothing to do
+    walkLine (t.data, t.stride, t.width, t.height, &a, &b, width,
+              [r, g, bl, empty] (uint32_t* px, int w, int, int, int)
+              {
+                  if (*px != empty)
+                      *px = towards (*px, w, r, g, bl);
+              });
+}
+
+void BrainView::drawCanal (Target& t, size_t index) noexcept
+{
+    const auto& f = anatomy.getFibres()[static_cast<size_t> (anatomy.getTracts()[index].firstFibre)];
+    const auto* glows = activity.glows (static_cast<int> (index));
+    for (int j = 0; j < f.numPoints; ++j)
+    {
+        const auto k = static_cast<size_t> (j);
+        const float lit = std::min (1.0f, glows[j].level);
+        polyLevels[k] = 0.5f * lit;
+        polyColours[3 * k] = 255.0f * (kTract[0] * (1.0f - lit) + 0.8f * glows[j].r * lit);
+        polyColours[3 * k + 1] = 255.0f * (kTract[1] * (1.0f - lit) + 0.8f * glows[j].g * lit);
+        polyColours[3 * k + 2] = 255.0f * (kTract[2] * (1.0f - lit) + 0.8f * glows[j].b * lit);
+    }
+    drawPolyline (t, &anatomy.getFibrePoints()[static_cast<size_t> (f.firstPoint)], f.numPoints, f.radius, polyColours.data(), polyLevels.data(), false);
+}
+
+void BrainView::drawBundle (Target& t, size_t index) noexcept
+{
+    const auto& tr = anatomy.getTracts()[index];
+    const bool divided = tr.rows > 1;
+    const float* levels = divided ? activity.wires (static_cast<int> (index)) : nullptr;
+    const auto* glows = divided ? nullptr : activity.glows (static_cast<int> (index));
+    const float* rest = fibreColour (tr.kind);
+    // The light along the tract: a seventh of its length in from either end it is full.
+    std::array<float, brain::BrainAnatomy::kMaxSegments + 1> alongTract {};
+    const float rise = 7.0f / static_cast<float> (tr.segments);
+    for (int j = 0; j <= tr.segments; ++j)
+        alongTract[static_cast<size_t> (j)] = tr.light * std::min ({ 1.0f, tr.lightAtStart + static_cast<float> (j) * rise, tr.lightAtEnd + static_cast<float> (tr.segments - j) * rise });
+
+    const int stride = tr.segments + 1;
+    for (int i = 0; i < tr.numFibres; ++i)
+    {
+        const auto& f = anatomy.getFibres()[static_cast<size_t> (tr.firstFibre + i)];
+        const auto* pt = &anatomy.getFibrePoints()[static_cast<size_t> (f.firstPoint)];
+        const auto* rgb = divided ? &rowRgb[static_cast<size_t> (firstRowRgb[index] + f.row)] : nullptr;
+        auto* out = &threads[static_cast<size_t> (i * stride)];
+        for (int k = 0; k < f.numPoints; ++k)
+        {
+            auto& p = out[k];
+            float depth = 0.0f;
+            p.visible = projection.project (pt[k], p.x, p.y, depth);
+            if (! p.visible)
+                continue;
+            const int j = f.firstStep + k;
+            const float lit = threadLight (divided ? levels[j * tr.rows + f.row] : glows[j].level);
+            const std::array<float, 3> hue = divided ? *rgb : std::array<float, 3> { glows[j].r, glows[j].g, glows[j].b };
+            // Depth: a far fibre is dimmer (and thinner, by the perspective) than a near one.
+            const float light = 255.0f * alongTract[static_cast<size_t> (j)];
+            const float dark = light * (1.0f - lit) * f.shade * std::clamp (1.0f + 0.55f * (3.05f - depth), 0.55f, 1.15f);
+            const float bright = light * lit * kWireLight * std::clamp (1.0f + 0.4f * (3.05f - depth), 0.65f, 1.0f);
+            p.half = std::max (0.42f, f.radius * projection.focal / depth) * (1.0f + kLitWidth * lit);
+            for (size_t c = 0; c < 3; ++c)
+                p.rgb[c] = rest[c] * dark + hue[c] * bright;
+        }
+    }
+    // The dark edge first, then the fibres: what lies behind the bundle ends a little beside it. Not at its ends, where it
+    // joins the next one; in the nerve, whose fibres are closer than the edge is wide, around every second fibre.
+    if (tr.edged)
+    {
+        float x = 0.0f, y = 0.0f, depth = 0.0f;
+        if (projection.project (tr.centre, x, y, depth))
+        {
+            const float width = std::clamp (kEdge * projection.focal / depth, kEdgeLeast, kEdgeMost);
+            for (int i = 0; i < tr.numFibres; i += tr.bandsPerRow == 1 ? 2 : 1)
+            {
+                const auto& f = anatomy.getFibres()[static_cast<size_t> (tr.firstFibre + i)];
+                const auto* p = &threads[static_cast<size_t> (i * stride)];
+                for (int k = f.firstStep > 0 ? 0 : 2; k + 3 < f.numPoints; ++k)
+                    if (p[k].visible && p[k + 1].visible)
+                        edge (t, p[k], p[k + 1], width);
+            }
+        }
+    }
+    for (int i = 0; i < tr.numFibres; ++i)
+    {
+        const auto& f = anatomy.getFibres()[static_cast<size_t> (tr.firstFibre + i)];
+        const auto* p = &threads[static_cast<size_t> (i * stride)];
+        for (int k = 0; k + 1 < f.numPoints; ++k)
+            if (p[k].visible && p[k + 1].visible)
+                thread (t, p[k], p[k + 1]);
+    }
+}
+
+void BrainView::drawFibres (Target& t) noexcept
+{
+    // The tracts back to front, so a nearer bundle's dark edge passes over a farther one (a middle behind the camera's plane, which
+    // no zoom or tilt reaches, would count as the nearest).
+    const auto& tracts = anatomy.getTracts();
+    for (size_t i = 0; i < tracts.size(); ++i)
+    {
+        float x = 0.0f, y = 0.0f, depth = 0.0f;
+        if (! projection.project (tracts[i].centre, x, y, depth))
+            depth = 0.0f;
+        drawOrder[i] = { depth, i };
+    }
+    std::sort (drawOrder.begin(), drawOrder.end(),
+               [] (const std::pair<float, size_t>& a, const std::pair<float, size_t>& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    for (const auto& [depth, index] : drawOrder)
+    {
+        juce::ignoreUnused (depth);
+        if (tracts[index].from == brain::node (brain::Station::Ear, tracts[index].side))
+            drawCanal (t, index);
+        else
+            drawBundle (t, index);
+    }
+}
+
 void BrainView::renderScene() noexcept
 {
     dirty = false;
@@ -670,25 +921,7 @@ void BrainView::renderScene() noexcept
                      static_cast<size_t> (cleared.getWidth()) * sizeof (uint32_t));
     updateProjection();
 
-    // ---- Tracts: the base colour, lit by what runs along them --------------------------------
-    const auto& tracts = anatomy.getTracts();
-    const auto& tractPoints = anatomy.getTractPoints();
-    constexpr int kPoints = brain::BrainAnatomy::kSegments + 1;
-    for (size_t ti = 0; ti < tracts.size(); ++ti)
-    {
-        const auto& tr = tracts[ti];
-        for (int j = 0; j < kPoints; ++j)
-        {
-            const auto& gl = activity.segment (static_cast<int> (ti), j);
-            const float lit = std::min (1.0f, gl.level);
-            const auto k = static_cast<size_t> (j);
-            polyLevels[k] = lit;
-            polyColours[3 * k] = 255.0f * (kTract[0] * (1.0f - lit) + gl.r * lit);
-            polyColours[3 * k + 1] = 255.0f * (kTract[1] * (1.0f - lit) + gl.g * lit);
-            polyColours[3 * k + 2] = 255.0f * (kTract[2] * (1.0f - lit) + gl.b * lit);
-        }
-        drawPolyline (t, &tractPoints[static_cast<size_t> (tr.firstPoint)], kPoints, tr.radius, polyColours.data(), polyLevels.data(), false);
-    }
+    drawFibres (t);
 
     // ---- Ears and cochleas -------------------------------------------------------------------------
     for (int side = brain::kLeft; side <= brain::kRight; ++side)
@@ -722,7 +955,12 @@ void BrainView::renderScene() noexcept
     // ---- Points ------------------------------------------------------------------------------------
     for (int side = brain::kLeft; side <= brain::kRight; ++side)
         for (int b = 0; b < brain::kBands; ++b)
-            heschlLevel[static_cast<size_t> (side)][static_cast<size_t> (b)] = activity.heschl (side, b);
+        {
+            const auto si = static_cast<size_t> (side), bi = static_cast<size_t> (b);
+            heschlLevel[si][bi] = activity.heschl (side, b);
+            for (int map = 0; map < brain::kPitchMaps; ++map)
+                relayLevel[static_cast<size_t> (map)][si][bi] = activity.relay (map, side, b);
+        }
     for (const auto& pt : anatomy.getPoints())
     {
         float x = 0.0f, y = 0.0f, depth = 0.0f;
@@ -731,19 +969,20 @@ void BrainView::renderScene() noexcept
         float size = kCortexSize, lit = 0.0f;
         const float* base = baseColour (pt.kind, pt.node >= 0);
         float hr = 0.0f, hg = 0.0f, hb = 0.0f;
-        if (pt.kind == brain::PointKind::Heschl)
+        if (pt.kind == brain::PointKind::Heschl || pt.pitchMap >= 0)
         {
+            // By pitch: the cortex's strip and the relays with a map of their own.
             const float band = pt.tonotopy * static_cast<float> (brain::kBands - 1);
             const int b0 = std::min (brain::kBands - 2, static_cast<int> (band));
             const float f = band - static_cast<float> (b0);
-            const auto& levels = heschlLevel[static_cast<size_t> (pt.side)];
+            const auto& levels = (pt.pitchMap < 0 ? heschlLevel : relayLevel[static_cast<size_t> (pt.pitchMap)])[static_cast<size_t> (pt.side)];
             lit = levels[static_cast<size_t> (b0)] * (1.0f - f) + levels[static_cast<size_t> (b0 + 1)] * f;
             const auto& c0 = bandRgb[static_cast<size_t> (b0)];
             const auto& c1 = bandRgb[static_cast<size_t> (b0 + 1)];
             hr = c0[0] + (c1[0] - c0[0]) * f;
             hg = c0[1] + (c1[1] - c0[1]) * f;
             hb = c0[2] + (c1[2] - c0[2]) * f;
-            size = kHeschlSize + 0.03f * std::min (lit, 1.3f);
+            size = pt.pitchMap < 0 ? kHeschlSize + 0.03f * std::min (lit, 1.3f) : kRegionSize + 0.05f * std::min (lit, 1.37f);
         }
         else if (pt.node >= 0)
         {
@@ -947,12 +1186,15 @@ void BrainView::renderLegend()
     // The caption: the longest wording that fits (only the hearing pathway is slowed 20 times; the beat, chord and
     // reward responses run at roughly the mockup's delays, not to scale).
     static const char* const captions[] = {
-        "A model from published research, driven by the music playing now - not a scan of your brain. The trip from ear to "
-        "cortex (about 15 ms) is shown 20 times slower; the beat, chord and reward responses are not to scale.",
-        "A model from published research driven by the music, not a scan of your brain. Ear to cortex (about 15 ms) shown "
-        "20 times slower; beat, chord and reward not to scale.",
-        "A research-based model driven by the music, not a brain scan. Ear to cortex shown 20x slower; beat, chord, reward "
-        "not to scale.",
+        "A model from published research, driven by the music playing now - not a scan of your brain. Each wire from the ear stands for about a "
+        "thousand nerve fibres, spread apart so you can see them. Ear to cortex (about 15 ms) is shown 20 times slower; beat, chord and "
+        "reward are not to scale.",
+        "A model from published research driven by the music, not a scan of your brain. A wire from the ear stands for about 1,000 nerve fibres, "
+        "spread apart to be seen. Ear to cortex shown 20x slower; beat, chord, reward not to scale.",
+        "A research-based model driven by the music, not a brain scan. A wire from the ear = about 1,000 nerve fibres, spread apart. Ear to cortex 20x "
+        "slower; beat, chord, reward not to scale.",
+        "A research-based model driven by the music, not a brain scan. Wires spread apart, ear to cortex 20x slower, the rest not to "
+        "scale.",
     };
     const auto captionFont = Theme::font (roomy ? 11.5f : 10.5f);
     juce::String caption;

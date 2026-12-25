@@ -462,7 +462,7 @@ Flubsound/
 │           │                               VisualiserRegistry (the list), VisualiserHost, VisCommon (shared pieces),
 │           │                               Goniometer, StereoField, CorrelationMeter, LoudnessHistory, WaveformView,
 │           │                               GainReductionTrace, Waterfall3D, RadialSpectrum, ChordView, ChromagramView, KeyView,
-│           │                               BrainView (BrainAnatomy: stations, tracts, point cloud; BrainListener: bands,
+│           │                               BrainView (BrainAnatomy: stations, fibres, point cloud; BrainListener: bands,
 │           │                               onsets, beat / chord / build-up / drop; BrainActivity: what lights when)
 │           ├── EqCurveEditor.{h,cpp}       interactive 10-band EQ curve drawn from ParametricEq::responseDb
 │           ├── WaveformHistory.{h,cpp}     scrolling min/max output history with a short-term LUFS trace
