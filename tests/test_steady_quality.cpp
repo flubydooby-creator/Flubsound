@@ -428,17 +428,18 @@ TEST_CASE ("KnownGap closed (docs/13 S06) - Signature and Synthwave: dense chord
     CHECK_LE (rowOf (syn, "chords", -24.0).worstDb, -45.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Signature: dense chords at -18 dBFS read -35.2 dB (target -45 dB); -49.5 dB with the dynamic EQ held off")
+TEST_CASE ("KnownGap closed (docs/13 S06, S17) - Signature: dense chords at -18 dBFS read -45 dB or lower (-49.1 dB; -35.2 dB before S17), as without the dynamic EQ")
 {
     const auto whole = steadyWith (signature(), kSteadyChords, {}, false, { -18.0 });
     const auto held = steadyWith (signature(), kSteadyChords, { param::DynEqOn }, false, { -18.0 });
     measured ("Signature chords -18 dBFS", rowOf (whole, "chords", -18.0).worstDb);
     measured ("Signature chords -18 dBFS, the dynamic EQ held off", rowOf (held, "chords", -18.0).worstDb);
-    // KNOWN_GAP: target <= -45 dB at -18 dBFS per docs/13 S06 (-30.26 dB
-    // before). What S06's stages leave meets it; the rest is the dynamic EQ's
-    // 120 Hz de-boom band, whose cut follows the chord's beats.
-    CHECK_NEAR (rowOf (whole, "chords", -18.0).worstDb, -35.19, 0.5);
+    // -30.26 dB before S06, whose stages meet the target; the rest was the
+    // dynamic EQ's 120 Hz de-boom band, whose cut followed the chord's beats
+    // (-35.19 dB). Since S17 it holds one gain on them.
+    CHECK_LE (rowOf (whole, "chords", -18.0).worstDb, -45.0);
     CHECK_LE (rowOf (held, "chords", -18.0).worstDb, -45.0);
+    CHECK_LE (rowOf (whole, "chords", -18.0).worstDb, rowOf (held, "chords", -18.0).worstDb + 1.0);
 }
 
 TEST_CASE ("KnownGap closed (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interval at -12 dBFS reads -50 dB or lower (-81.5 dB with S11; -43.1 dB before)")
@@ -449,17 +450,46 @@ TEST_CASE ("KnownGap closed (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interva
     CHECK_LE (rowOf (r, "bassInterval", -12.0).imdDb, -50.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S06) - Synthwave: dense chords at -18 dBFS read -36.1 dB (target -45 dB); -47.8 dB with the dynamic EQ and the bass engine held off")
+TEST_CASE ("KNOWN_GAP (docs/13 S06, S17) - Synthwave: dense chords at -18 dBFS read -44.9 dB (target -45 dB; -36.1 dB before S17); -47.8 dB with the dynamic EQ and the bass engine held off")
 {
     const auto whole = steadyWith (synthwave(), kSteadyChords, {}, false, { -18.0 });
     const auto held = steadyWith (synthwave(), kSteadyChords, { param::DynEqOn, param::BassOn }, false, { -18.0 });
     measured ("Synthwave chords -18 dBFS", rowOf (whole, "chords", -18.0).worstDb);
     measured ("Synthwave chords -18 dBFS, the dynamic EQ and the bass engine held off", rowOf (held, "chords", -18.0).worstDb);
     // KNOWN_GAP: target <= -45 dB at -18 dBFS per docs/13 S06 (-35.01 dB
-    // before): the dynamic EQ's de-boom band (-43.9 dB with only that held
-    // off, S11 included), then what the bass protection still moves.
-    CHECK_NEAR (rowOf (whole, "chords", -18.0).worstDb, -36.10, 0.5);
+    // before it, -36.10 dB with the de-boom band's ride, S17). What is left
+    // is the bass protection's (-43.9 dB with only the dynamic EQ held off:
+    // its steady cut takes the shelf's peaks down a little).
+    CHECK_NEAR (rowOf (whole, "chords", -18.0).worstDb, -44.90, 0.5);
     CHECK_LE (rowOf (held, "chords", -18.0).worstDb, -45.0);
+}
+
+// The other synth presets the de-boom band works in: -45 dB, and no worse
+// than without the dynamic EQ (docs/13 S17).
+static void checkChordsAsWithoutDynamicEq (const std::string& preset)
+{
+    const auto values = valuesFor ({ "--preset", preset });
+    const auto whole = steadyWith (values, kSteadyChords, {}, false, { -18.0 });
+    const auto held = steadyWith (values, kSteadyChords, { param::DynEqOn }, false, { -18.0 });
+    measured (preset + " chords -18 dBFS", rowOf (whole, "chords", -18.0).worstDb);
+    measured (preset + " chords -18 dBFS, the dynamic EQ held off", rowOf (held, "chords", -18.0).worstDb);
+    CHECK_LE (rowOf (whole, "chords", -18.0).worstDb, -45.0);
+    CHECK_LE (rowOf (whole, "chords", -18.0).worstDb, rowOf (held, "chords", -18.0).worstDb + 1.0);
+}
+
+TEST_CASE ("KnownGap closed (docs/13 S17) - Electronic & Ambient: dense chords at -18 dBFS read as without the dynamic EQ (-47.4 dB; -35.9 dB before)")
+{
+    checkChordsAsWithoutDynamicEq ("Electronic & Ambient");
+}
+
+TEST_CASE ("KnownGap closed (docs/13 S17) - Wide Stage: dense chords at -18 dBFS read as without the dynamic EQ (-50.0 dB; -35.3 dB before)")
+{
+    checkChordsAsWithoutDynamicEq ("Wide Stage");
+}
+
+TEST_CASE ("KnownGap closed (docs/13 S17) - R&B & Vocal: dense chords at -18 dBFS read as without the dynamic EQ (-46.4 dB; -35.7 dB before)")
+{
+    checkChordsAsWithoutDynamicEq ("R&B & Vocal");
 }
 
 TEST_CASE ("KnownGap closed (docs/13 S06) - Signature just after a note starts: -90 dB or lower in the worst 1 s window starting 1 .. 2 s after the onset (-103.0 dB; -45.3 dB before: Tighten)")

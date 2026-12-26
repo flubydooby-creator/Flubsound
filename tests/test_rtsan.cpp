@@ -107,6 +107,9 @@ static_assert (hasNonblockingReset<AsyncModelProcessor>);
 // tracker per control tick.
 static_assert (hasNonblockingReset<BackgroundTracker>);
 static_assert (std::is_same_v<decltype (&BackgroundTracker::update), float (BackgroundTracker::*) (float, float) noexcept FLUB_NONBLOCKING>);
+// A dynamic-EQ band's steady gain (docs/13 S17), stepped per control tick.
+static_assert (hasNonblockingReset<SteadyGain>);
+static_assert (std::is_same_v<decltype (&SteadyGain::process), float (SteadyGain::*) (float, float, bool) noexcept FLUB_NONBLOCKING>);
 // The chain's fold headroom (docs/11 E28a) and the per-frame LFE path of
 // the app's capture FIFO and test signal (docs/11 E01).
 static_assert (hasNonblockingReset<FoldHeadroom>);

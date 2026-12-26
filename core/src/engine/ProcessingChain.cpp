@@ -337,6 +337,8 @@ void modeBandParams (std::array<DynEqBandParams, ProcessingChain::kNumModeBands>
         // Bass boost is paired with a dynamic de-boom band.
         out[2] = modeBand (DynEqMode::CutAbove, EqBandType::Bell, hz[2], 1.0f, -14.0f, 2.5f, 4.0f * boost, 10.0f, 150.0f, -80.0f);
         out[3] = modeBand (DynEqMode::CutAbove, EqBandType::Bell, hz[3], 1.0f, 0.0f, 1.0f, 0.0f, 5.0f, 80.0f, -80.0f);
+        for (DynEqBandParams& band : out) // one gain on a chord, not a new one for every beat (docs/13 S17)
+            band.steadyGain = true;
     }
 }
 
@@ -1199,6 +1201,9 @@ void ProcessingChain::applyParameters() noexcept
         dp.attackMs = e[dyn (b, DynFieldAttack)];
         dp.releaseMs = e[dyn (b, DynFieldRelease)];
         dp.noiseFloorDb = e[dyn (b, DynFieldNoiseFloor)];
+        // In Music a compressor band holds one gain on steady sound, like the
+        // mode bands (docs/13 S17); Gaming keeps the plain ballistics.
+        dp.steadyGain = mode == ModeValue::Music;
         dynEq.setBand (b, dp);
     }
     // ---- Startle Guard and Tame (docs/11 E21 / E20; StartleGuard.h) ----

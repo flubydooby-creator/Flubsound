@@ -739,6 +739,29 @@ A step or reload stands several dB out of a steady bed at any programme level, s
 - Once within 1e-5 dB, the gain snaps exactly onto its target.
 - Time constants shorter than one control period (0.33 ms at 48 kHz) effectively act within a single tick.
 
+**Steady gain (Music, docs/13 S17; `SteadyGain.h`).** A dense chord is steady to the ear, but its partials beat: in the 120 Hz band a −18 dBFS chord moves between about −19.5 and −12 dBFS, 5 to 30 times a second, right across the de-boom threshold of −14 dBFS. The smoothed gain followed every crest (−0.13 to −1.25 dB of Signature's 1.4 dB range), and a gain that moves like that puts sidebands on every note: −34.9 dB re the chord, the band alone. Longer times would also have slowed the catch of a real boom, and holding the peaks (§4.3.3's `SustainHold`) reached only −36.4 dB, because a dense chord's crests differ by more than its 1.5 dB. So the gain, not the level, is averaged, and only while the sound is steady. With `DynEqBandParams::steadyGain` a `CutAbove` or `BoostBelow` band runs, at every control tick, on the level `L` (read with a release of at least 25 ms) and on the smoothed gain `g`:
+
+```
+age   += 1 tick
+mean  += (L − mean) / clamp(age, 20 ms, 2 s)              the level's own mean since the last event
+recent = one-pole over 100 ms of g
+event  = L > mean + 5 dB  or  L < mean − 7.5 dB  or  L < −100 dBFS
+         or (holding and |recent − out| > 1 dB)  or a setting changed
+event:   age = 0, mean = L, offset = out − (g of the last tick)
+follow:  out = g + offset,  offset decays with 3 ms                          (offset = 0: g to the bit)
+         for at least 200 ms after an event, and on while g is still settling:
+         |one-pole(g − recent)| > 0.95 · one-pole(|g − recent|), both 100 ms   (it moves one way only)
+hold:    T += 0.35 tick (from 0, at most 2 s),  out += (g − out) / T           until the next event
+dyn   = out
+```
+
+- **The average cut stays.** `out` is a linear mean of the same gain, so a steady sound gets the average reduction it had (−0.8333 dB against −0.8332 to −0.8333 dB per minute over ten minutes): nothing creeps.
+- **Events are the old band.** A row of kicks, notes with gaps, syllables or sibilants is one event after another and passes to the bit. The first tick of a hit after a held chord starts from the held gain and lands on the plain one within about 10 ms.
+- **A single note settles as before.** Without the wait for a gain that still moves one way, the mean dragged the start of a note along (Signature at 997 Hz 1 s after the start −103.0 → −93.9 dB); with it the reading is unchanged.
+- **The window** comes from measurement: the crests of chords, pads and pink noise reach 3 to 4.5 dB over their mean, the dips of a beating semitone 7 dB under it, a −3 dBFS kick over a −18 dBFS chord 7 to 11 dB over it.
+- **A changed setting** (threshold or range by 0.1 dB, ratio, frequency or Q by 1 %, added up) is followed at once instead of being averaged in.
+- The chain sets it on every band in Music: the mode bands 4–6 and the user bands 0–3, whose computers ride for the same reason (in a model, on a bright saw lead: de-harsh −42.7, de-essers −39.6 to −41.5 dB alone; 2 to 6 dB less now, because a lead's beats are slow and deep, and about 30 dB less on a bright chord). In Gaming it is off, and the bands are bit for bit what they were. `BoostAbove`, `CutBelow` and `CueLift` ignore it: their gain is meant to move with the level.
+
 **Total gain and the EQ section.**
 
 ```
@@ -807,6 +830,8 @@ EQ      = SvfCoeffs::make(shape ∈ {Bell, LowShelf, HighShelf}, f', Q', totalDb
 
 The macro values used are the *effective* (post-MacroMap) values.
 
+Music bands 4 to 6 (and the user bands in Music) hold one gain on steady sound since docs/13 S17 (*Steady gain*, §3.3).
+
 Gaming bands 4 and 5 are the docs/11 E19 cue enhancer (`CueLift`, §3.3): a cue that rises out of the band's own background gets the full range from its first milliseconds at any programme level, while the stationary bed, steady tones, loud events and hiss get none. Before it (the E19 interim) they were static bells with a −6 dBFS threshold: full lift for every cue under about −16 / −11 dBFS, including the bed itself, so the step/bed contrast moved only as a static EQ moves it (+0.8 dB), the loud roll-off cut −14 LUFS steps to 2.6–3.8 dB, and a step out of digital silence got 0.5–1.7 dB (the BoostBelow taper, below). Band 4 is off when the chain runs at 32 kHz or less (docs/11 E17): those are Bluetooth hands-free rates, where 3.2 kHz sits at 0.2–0.8 × Nyquist of a narrowband link. Band 6 (anti-masking) no longer follows Footsteps (docs/11 E20): at Footsteps 100 an explosion 3 dB under full scale came out 4.3 dB quieter, so the footstep control was also a loud-event control. Since docs/11 E21 Phase 3 it is keyed to the Dynamic Range control's Tame amount instead (`guard.range` Off / 20 / 15 / 10 / 6 LU → 0 / 0.25 / 0.5 / 0.75 / 1, `StartleGuard::tameAmountFor`): range = Tame × 18 dB at 4:1, threshold min (−22 dBFS, the Startle Guard's reference + 6 dB), so an explosion's low end is taken down at any listening level ahead of the guard, whose sidechain leaves it out (§14.5). Off keeps the band at range 0 and −22 dBFS, 3:1, as since E20. The presets that tamed loud LF (Competitive FPS, Battle Royale, Night Mode, Horror Detail, 7.1 Headphone Surround) carry the same band as user band 0 with their old amount (6 dB × their old Footsteps value; switching it off alone gave Competitive FPS +3.4 dB on −6 dBFS 55 Hz kicks).
 
 The frequency column is a table in `ProcessingChain.cpp` (`kGamingModeBandHz`, `kMusicModeBandHz`); `ProcessingChain::modeBandFrequency(mode, band)` returns it for GUI markers (bands `kFirstModeBand = 4` … 4 + `kNumModeBands` − 1 = 7; 0 for any other band).
@@ -815,7 +840,7 @@ The frequency column is a table in `ProcessingChain.cpp` (`kGamingModeBandHz`, `
 
 | Change | Mechanism |
 |---|---|
-| dynamic gain | `GainSmoother` (attack/release per mode convention) at control rate + per-sample (g, k, m) glide over 16 samples |
+| dynamic gain | `GainSmoother` (attack/release per mode convention) at control rate, in Music then the steady gain (§3.3), + per-sample (g, k, m) glide over 16 samples |
 | frequency, Q, threshold, ratio, range, static gain, noise floor | 20 ms one-pole at control rate (log domain for f and Q) |
 | enable / disable, mode / shape swap | 20 ms linear fade of the band's dB gain to 0 (an exact identity) → swap or remove → fade in |
 | module on/off | `ModuleSlot` 20 ms crossfade |
@@ -835,6 +860,8 @@ Measured distortion from the gain control (implementer's measurements):
 | 8 active bands | 212 | 1.0 % |
 | all bands idle | ≈ 0 | ≈ 0 % |
 
+The steady gain (docs/13 S17) adds about 1 ns per band and stereo sample while it is on (one band 19.8 → 20.9 ns, three bands 67.0 → 69.7 ns on the owner's PC, busy with other work) and nothing in Gaming.
+
 ### 3.7 Gaming vs Music usage
 
 - **Gaming.**
@@ -845,7 +872,7 @@ Measured distortion from the gain control (implementer's measurements):
 - **Music.**
   - Clarity scales the de-harsh cut and the air lift that accompany the presence and air boosts of the clarity enhancer.
   - Boost Intensity scales the de-boom band that accompanies the bass boost.
-- **Both.** Macros engage `dyneq.on`: Music via Boost Intensity and Clarity, Gaming via Footsteps and Voice & Score (section 14). The user bands 0–3 behave identically in both modes.
+- **Both.** Macros engage `dyneq.on`: Music via Boost Intensity and Clarity, Gaming via Footsteps and Voice & Score (section 14). The user bands 0–3 behave identically in both modes, except that in Music a Cut Above or Boost Below band holds one gain on steady sound (docs/13 S17, §3.3).
 
 ### 3.8 Tests that prove it (`tests/test_dynamic_eq.cpp`)
 
@@ -884,9 +911,11 @@ Measured distortion from the gain control (implementer's measurements):
   - *DynamicEq review: hammering discrete changes stays click-free and settles on the last request*
   - *DynamicEq review: NaN / Inf input is flushed within two control intervals*
   - *DynamicEq review: re-preparing at another sample rate keeps levels and timing right*
+- **Steady gain (docs/13 S17, `tests/test_steady_gain.cpp`):** `SteadyGain` on its own (hits, syllables and a 1 Hz swell pass, beats of 5–25 Hz are held, ten minutes without creep, a single note settles as before, the way back, NaN) and the band with it against the band without it (chords, noise, a semitone, a detuned pad; kicks alone to the bit, kicks over a chord, boomy bass lines, voices and 808s, the time to catch a new boom, sibilants, 44.1–192 kHz, blocks of 1–4096, switches, silence, Gaming). The settled chord rows of the presets are in `tests/test_steady_quality.cpp`.
 
 ### 3.9 Known limitations
 
+- **The steady gain (§3.3) holds only what is steady.** Slow, deep swells are followed as before: one note of three saws 15 cents apart rises and falls by 20 dB once a second, and at the full 4 dB range (Boost 100) so do a detuned pad's slow beats. A new sound that rises less than 5 dB out of the band gets the held gain until the gain's own 100 ms mean is 1 dB away, so a resonant bass line at Boost 100 is cut 0.4 dB less on its loudest notes (0.02 dB at Boost 35).
 - **No look-ahead**, by design, for zero latency. A fast transient passes at full level for roughly the attack time before a cut arrives.
 - **The hold adds 1–2 windows before the release starts:**
   - 1–2 ms for treble bands;
@@ -3906,7 +3935,7 @@ Every entry from `kMusicTable` / `kGamingTable` (amount at 100 %, active window,
 | **Loudness** | Maximizer on; drive +10 dB\* (0–100 %, curve^1.3); glue +0.5 (30–100 %) | — |
 | **Warmth** | Warmth tilt `warmth.tone` +1 (0–100 %: +3.5 dB at 200 Hz, −2.5 dB at 10 kHz on pink noise at 100 %, level compensated, §14.13); Saturation on; saturation drive +0.9 dB\* (0–100 %); `sat.type` Tube while `sat.on` is off and `sat.type` at its default in the base values (override row). With `warmth.tapeGrit` on, the v1 rows instead: Saturation on; saturation drive +9 dB\* (0–100 %); harmonic bass +0.2\* (40–100 %); bass boost +2 dB\* (30–100 %); Bass on; no tilt | — |
 
-- **Always-on Music companion.** Band 6 is a **de-boom** bell at 120 Hz, Q 1.0, *cut above* −14 dBFS, 2.5:1, with range 4 dB × Boost Intensity (10 / 150 ms). When the bass is boosted, boomy passages are held in check dynamically. Band 7 is unused in Music: a 1 kHz bell with range 0, so idle.
+- **Always-on Music companion.** Band 6 is a **de-boom** bell at 120 Hz, Q 1.0, *cut above* −14 dBFS, 2.5:1, with range 4 dB × Boost Intensity (10 / 150 ms). When the bass is boosted, boomy passages are held in check dynamically; on a held chord it keeps one steady cut (docs/13 S17, §3.3). Band 7 is unused in Music: a 1 kHz bell with range 0, so idle.
 - **Floor.** All Music mode bands use a −80 dBFS noise floor.
 - **Idle bands.** A mode band is enabled only while its range exceeds 0.01 dB, so it costs nothing while its macro is at 0.
 

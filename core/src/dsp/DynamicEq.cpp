@@ -56,6 +56,12 @@ constexpr double kCueCapUpMs = 20.0;          // ... and gives it back this fast
 constexpr double kCueFluxRiseMs = 15.0;       // onset flux: the gate's start to its top within this, ...
 constexpr double kCueFluxArmMs = 30.0;        // ... counted from a start after this long under it
 
+// steadyGain (docs/13 S17): a change of the computer's settings by more than
+// this (dB; the ratio, frequency and Q by a hundredth) is followed at once,
+// not averaged in. Smaller steps add up until they reach it.
+constexpr float kSteadySettingDb = 0.1f;
+constexpr float kSteadySettingShare = 0.01f;
+
 // Recursive states below this are flushed so silence cannot leave subnormals
 // circulating (the host also sets FTZ/DAZ, this is a cheap second line).
 constexpr float kStateFlush = 1.0e-20f;
@@ -89,6 +95,13 @@ float flushTiny (SvfState& s) noexcept
 float sanitise (float v, float lo, float hi, float fallback) noexcept
 {
     return std::isfinite (v) ? std::clamp (v, lo, hi) : fallback;
+}
+
+/** The modes whose gain steadyGain may hold (docs/13 S17): the two
+    compressors. An expander's gain is meant to move with the level. */
+bool canHold (DynEqMode mode) noexcept
+{
+    return mode == DynEqMode::CutAbove || mode == DynEqMode::BoostBelow;
 }
 
 bool isExpander (DynEqMode mode) noexcept
@@ -227,6 +240,23 @@ void DynamicEq::setBand (int index, const DynEqBandParams& params) noexcept FLUB
     band.staticGainDb.setTarget (p.staticGainDb);
     band.noiseFloorDb.setTarget (p.noiseFloorDb);
     band.dynGain.setTimes (p.attackMs, p.releaseMs);
+
+    const auto moved = [] (float now, float then) { return std::abs (now - then) > kSteadySettingShare * then; };
+    if (std::abs (p.thresholdDb - band.steadyThresholdDb) > kSteadySettingDb || std::abs (p.rangeDb - band.steadyRangeDb) > kSteadySettingDb
+        || moved (p.ratio, band.steadyRatio) || moved (p.frequency, band.steadyFrequency) || moved (p.q, band.steadyQ))
+    {
+        noteSteadySettings (band, p);
+        band.steadyFollow = true;
+    }
+}
+
+void DynamicEq::noteSteadySettings (BandState& band, const DynEqBandParams& p) noexcept
+{
+    band.steadyThresholdDb = p.thresholdDb;
+    band.steadyRatio = p.ratio;
+    band.steadyRangeDb = p.rangeDb;
+    band.steadyFrequency = p.frequency;
+    band.steadyQ = p.q;
 }
 
 const DynEqBandParams& DynamicEq::getBand (int index) const noexcept
@@ -268,6 +298,7 @@ void DynamicEq::clearBandState (BandState& band) noexcept
     band.cueRiseTicks = 0;
     band.cueQuietTicks = 0;
     band.cueOnset = false;
+    band.steady.reset();
 }
 
 void DynamicEq::activateBand (int index, bool fadeIn) noexcept
@@ -288,6 +319,9 @@ void DynamicEq::activateBand (int index, bool fadeIn) noexcept
     band.staticGainDb.reset (controlRate, kParamSmoothMs, t.staticGainDb);
     band.noiseFloorDb.reset (controlRate, kParamSmoothMs, t.noiseFloorDb);
     band.dynGain.prepare (controlRate, t.attackMs, t.releaseMs, isExpander (t.mode));
+    band.steady.prepare (controlRate);
+    noteSteadySettings (band, t);
+    band.steadyFollow = false;
     band.fade.reset (controlRate, kFadeMs, fadeIn ? 0.0f : 1.0f);
 
     updateDetector (band);
@@ -543,6 +577,15 @@ void DynamicEq::controlTick (int index) noexcept
         band.dynGain.reset (targetDb);
         dynDb = targetDb;
     }
+    if (canHold (band.mode))
+    {
+        // Steady sound gets one gain, the mean of the one above (docs/13 S17).
+        if (t.steadyGain || ! band.steady.isFollowing())
+            dynDb = band.steady.process (levelDb, dynDb, t.steadyGain && ! band.steadyFollow);
+        else
+            band.steady.reset();
+        band.steadyFollow = false;
+    }
     if (cue)
     {
         float capped = dynDb * band.cueCap;
@@ -586,6 +629,7 @@ void DynamicEq::controlTick (int index) noexcept
             band.shape = t.shape;
             band.dynGain.setExpanderMode (isExpander (t.mode));
             band.dynGain.reset (0.0f);
+            band.steady.reset();
             band.segmentPeak = band.windowPeak = band.prevWindowPeak = band.env = 0.0f;
             for (auto& h : band.detHistory) // old-topology outputs must not feed the interpolator
                 h.fill (0.0f);
