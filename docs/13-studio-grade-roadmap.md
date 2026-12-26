@@ -1,10 +1,10 @@
-# 13 · Studio-grade roadmap (S01–S16)
+# 13 · Studio-grade roadmap (S01–S18)
 
 This roadmap answers the owner's question of 2026-11-04, "how can we make this studio level", and his go-ahead of
 2026-12-09 ("continue with the build to make this better than studio quality"). It was produced by six audits of HEAD
 b655fcb (fidelity, headphone correction, spatial, mastering, delivery, workflow), each re-run by an independent
 verifier and then critiqued (23 corrections applied). The text below is addressed to the owner ("you"). The roadmap
-items in section 3 are numbered S01–S16; "item N" in the text means SNN, and "Free today #N" means entry N of section 2.
+items in section 3 are numbered S01–S18 (S17 and S18 were added on 2026-12-26, from what batch 2 left); "item N" in the text means SNN, and "Free today #N" means entry N of section 2.
 Each item has a Status line like docs/11's E-items: update it in the change that moves the item.
 
 **Provisional decisions for the first build batch (2026-12-09; the owner can change any of them, section 5):**
@@ -17,7 +17,7 @@ Each item has a Status line like docs/11's E-items: update it in the change that
 - S12: code only; soaks run on the silent S/PDIF output, never on the headset, until the owner allows it.
 - S13 and S16 wait for the owner (question 5). (2026-12-26: S13 is built as an opt-in that is off; keeping it is still question 5.)
 
-**Build state (2026-12-23).** Batch 1 (S01, S02, S03, S04, S07, S08, S10, S15) is combined on `wip/studio-batch1`, batch 2
+**Build state of batches 1 and 2 (2026-12-23; batch 3 follows below).** Batch 1 (S01, S02, S03, S04, S07, S08, S10, S15) is combined on `wip/studio-batch1`, batch 2
 (S05, S06, S09, S11, S12, S14) on top of it on `wip/studio-batch2`. Neither is reviewed or merged into the development
 branch: the owner asked for building only. Each item's own Status below was written on its own branch; the figures of the
 combined tree are these. Locally (MSVC 19.51, warnings as errors) flub_tests pass 1346 / 1346, flub_app_tests 539 / 539, and
@@ -46,15 +46,72 @@ the strict render diff reads 0 of 5287 against the baseline re-recorded once on 
 - **What is left, by stage** (`--stages`): the chords at -18 dBFS are the dynamic EQ's 120 Hz de-boom band, which rides on
   the chord's beats (alone -34.9 dB; Signature without it -49.4, Synthwave -43.9 dB); the wide pad is Clarity's (alone
   -47.8 / -45.9 dB; Signature without it -65.1, Synthwave -76.5 dB); Synthwave's and Electronic's chords at -12 dBFS are
-  the bass stage's (alone -36.8 / -37.6 dB, without it -47.3 / -49.4 dB). A calmer de-boom band is the largest single step left.
-- **Since S17 (2026-12-26, on its own branch):** the chords at -18 dBFS read -49.1 dB in Signature, -44.9 in Synthwave,
-  -47.4 in Electronic, -50.0 in Wide Stage and -46.4 in R&B ([S17](#s17--a-calmer-de-boom-band-effort-s-to-m)); the table above is from before it.
+  the bass stage's (alone -36.8 / -37.6 dB, without it -47.3 / -49.4 dB). All three are gone since batch 3 (below).
 - **Header room:** S12's counter now always shows on shared Windows Audio (34 px), beside S08's Δ. At 1100 px, the
   tightest window, the preset box is 106 px wide (140 before S08) and cuts a long preset name. Left for the owner (hide the zero count in tight windows, or switch to the narrow header a little earlier).
 - **A blind test's side is the live strip** also with the new stages: -107 dB or lower from a 4 s loop up (the bench
   records 10 to 20 s). Its test used a 2 s loop, too short for the width guard's 1.5 s averages (-53 dB), and uses 4 s now.
 - **Two tests that failed at random are fixed:** the wake-up test counted a stale wake-up, which `WakeEvent.h` allows, as a
   1 s timeout; the control server counted a request only after its reply was on the way.
+
+**Build state of batch 3 (2026-12-26).** S17 (a calmer de-boom band), S18 (steadier pads and bass chords) and S13 (Studio
+Monitors) are combined on `wip/studio-batch3`, on top of batch 2 and the first version of the shorter delay (docs/11 E42e,
+be282b0). Not reviewed, not merged, not on CI, **not heard**. Locally (MSVC 19.51, warnings as errors) flub_tests pass
+1467 / 1467, flub_app_tests 559 / 559, and the strict render diff reads 0 against the baseline re-recorded once on the combined
+tree. The Status lines of S17 and S18 were written on their own branches; where they differ, the figures here are the ones that hold.
+
+- **Nothing is counted twice.** None of the 5287 render values differs by more than 0.05 dB from the sum of what the
+  items move alone. Against batch 2, 629 values in 22 presets differ at all, 132 by more than 0.02: a preset's loudness by
+  at most 0.09 LU and a band by at most 0.10 dB (both Punchy Pop, on the 7.1 programme). Two values move by more than
+  0.3 dB, Punchy Pop's distortion readings on kicks at -122 and -132 dB: 0.01 dB of input gain alone moves them by 1.9 dB.
+  The gaming presets and Studio Reference do not change in any digit, and S13 changes nothing while it is off.
+- **The two sound changes need each other.** The dense chord at -18 dBFS reads -49.1 dB in Signature with S17 alone, -35.3
+  with S18 alone and -57.0 with both (Synthwave -44.9 / -36.7 / -61.4); Signature's wide pad -48.4 / -64.5 / -92.9 dB. The
+  same rows as above, batch 2 → batch 3, and the change of a kick's first 10 ms and of its body (`quality`'s Kick row):
+
+| Preset | Two panned tones | Wide pad | 50 + 63 Hz, -12 dBFS | the same, -6 dBFS | Chords -24 | Chords -18 | Chords -12 dBFS | Kick, first 10 ms | Kick, body |
+|---|---|---|---|---|---|---|---|---|---|
+| Flubsound Signature | -89 → -93 | -48 → **-93** | -90 → -130 | -50 → -60 | -50 → -65 | -35 → **-57** | -49 → -63 | +0.02 dB | 0.00 dB |
+| Synthwave | -76 → -76 | -46 → **-76** | -81 → -82 | -48 → -51 | -50 → -84 | -36 → **-61** | -37 → **-61** | 0.00 | 0.00 |
+| Electronic & Ambient | -89 → -89 | -48 → **-122** | -126 → -134 | -47 → -49 | -51 → -120 | -36 → **-60** | -37 → **-57** | 0.00 | 0.00 |
+| Punchy Pop | -78 → -79 | -43 → -45 | -42 → -42 | -40 → -41 | -41 → -43 | -32 → **-44** | -41 → -42 | 0.00 | 0.00 |
+| Rock & Metal | -84 → -90 | -52 → **-85** | -87 → -133 | -52 → -67 | -52 → -64 | -34 → **-57** | -52 → -61 | +0.03 | 0.00 |
+| Wide Stage | -91 → -123 | -48 → **-95** | -100 → -130 | -53 → -99 | -51 → -79 | -35 → **-59** | -50 → -78 | +0.01 | 0.00 |
+| R&B & Vocal | -77 → -77 | -48 → **-78** | -82 → -83 | -51 → -58 | -50 → -66 | -36 → **-59** | -50 → -64 | +0.02 | +0.01 |
+
+- **A row is one arrangement of the tones' phases, and a lucky one for some.** The whole chain over eight others (range,
+  and how many of the eight meet -60 dB on the pad and -45 dB on the chords):
+
+| | Wide pad | Chords -24 | Chords -18 | Chords -12 dBFS |
+|---|---|---|---|---|
+| Flubsound Signature | -58 … -102 (7 of 8) | -42 … -60 (6) | -42 … -56 (6) | -41 … -59 (6) |
+| Synthwave | -60 … -77 (8 of 8) | -46 … -85 (8) | -46 … -75 (8) | -37 … -57 (7) |
+| Electronic & Ambient | -61 … -122 (8 of 8) | -45 … -121 (7) | -45 … -73 (7) | -39 … -53 (7) |
+
+- **Kicks over other sounds** (seven presets, 100 and 128 BPM, batch 2 → batch 3): over a pad the first 10 ms and the body
+  move by at most 0.03 dB on average. Over a dense -18 dBFS chord a kick of -4 dBFS or louder stays within 0.08 dB on average
+  (three presets, single kicks up to 0.16). **One case is over the 0.2 dB limit:** a kick no louder than the chord's own
+  beats (-8 dBFS) keeps more of its body, +0.17 dB in Synthwave, +0.24 in Signature and +0.31 in Punchy Pop on average,
+  single kicks up to 0.66 dB, because S17's band cannot tell it from a beat. It is pinned as a `KNOWN_GAP` in `tests/test_steady_gain.cpp`; S17's own figure (0.01 dB) was for louder kicks.
+- **Loudness and limiting:** on a -9 and a -14 LUFS master and on held chords nine presets move by at most 0.04 LU. The
+  limiter works over 1 dB for at most 0.1 points more of the time on the masters (Signature 28.49 → 28.53 %); on
+  mid-level chords Club Loud 35.0 → 36.7 %. True peaks stay at -1.05 dBTP on every loud programme.
+- **CPU, the whole chain** (pad and groove, eight presets, least of 9 runs each, measured twice): no measurable change,
+  757 → 762 ns per sample on average in one set and 771 → 765 in the other (3.2 to 4.4 % of a core). Studio Monitors adds 69 to 84 ns while it plays.
+- **What is left, by stage** (`--stages`):
+  - Signature: in two of eight phase sets Punch's onset gate (S06) takes one of a chord's beats for a hit (-42 and -44 dB at
+    -18 dBFS; -52 and -62 with Punch at 0). It is the largest single leftover on this preset now.
+  - The limiter: the loud interval at -6 dBFS (Synthwave -51, without the limiter -78 dB) and one phase set of the chords at -12 dBFS.
+  - Punchy Pop: the harmonics Boost adds to the bass from 35 % on, on purpose (the preset has 40 %). At 35 % its pad reads -84
+    and its chords -71 / -58 / -48 dB.
+  - Synthwave's two panned tones: its tape saturator, on purpose.
+- **One reading got worse, at the start of a sound only:** while a levelling preset still moves after a steady tone starts,
+  S18's gains follow in small starts and stops. The older alias rows, which read the second second, show it (Podcast & Voice
+  5 kHz -102 → -71, Voice & Chat 1 kHz -92 → -80, Late Night 1 kHz -103 → -79 dB). In 100 ms windows it stays at -92 dB
+  or lower for about four seconds, then it is gone (-116 dB, as before).
+- **Checked on the combined tree:** the two-minute offline soak (8 → 6 clicks in the five user rows, all of kinds known
+  before; the random row draws other settings since S13 added two, and matches S13's own build), protection Normal on 60 s
+  of pink (89 %, as S18 alone), the plug-in and the command-line tool build.
 
 *How this was made: six audits of your build (HEAD b655fcb), one for each meaning of "studio level". An independent reviewer re-ran each audit and corrected it, and wherever the reviewer corrected an auditor this report uses the corrected figure. Most numbers come from renders, test runs or code reads on your PC. Some are published third-party data: the Rtings / AutoEq measurement of your headset, SoundGuys, the EBU, and listening studies such as Lindau's. A few are estimates (CPU shares, engineer-weeks, how much fit moves the bass), and each one is marked as an estimate.*
 
@@ -414,7 +471,7 @@ Status (2026-12-23, local, Windows, MSVC 19.51): built; four of the five numeric
 - **Side effects measured:** Tighten's cut starts about 20 ms later after a hit. Bass Head's bass line under kicks pumps 5.02 → 5.33 dB (without Tighten 5.56 dB before and after: the old Tighten hid some of the protection's pumping, S11). The protection loop at Normal, on steady pink with Signature: 85 % after 12 s, 67 % after 60 s (89 and 71 % before; S10's open question); with Boost and the macros at 0 it now holds 100 % after 12 s (72 % before).
 - **Tests:** `tests/test_sustained_synths.cpp` (17 cases) and the flipped S06 cases in `tests/test_steady_quality.cpp`. Synthetic signals only. Locally flub_tests 1282 / 1282 and flub_app_tests 479 / 479.
 - **CI:** run 51333035723 on `wip/studio2-transients` (c795d49): the gcc, clang, MSVC and Apple Clang core legs, the sanitizers, RTSan, fuzz, `asio`, `pipewire` and the Windows app job green; the strict render diff on gcc 0 of 5287 values different, so the re-recorded baseline (MSVC) holds there. The Linux app job failed on a preset browser test that read freed memory (older than this item; fixed with it), and the macOS app job got no runner.
-- **Since S17 (2026-12-26):** the chords at -18 dBFS are met in Signature (-49.1 dB) and 0.1 dB short in Synthwave (-44.9 dB); question (a) below is answered by it.
+- **Since S17 and S18 (2026-12-26, together):** the chords at -18 dBFS are met, Signature -57.0 and Synthwave -61.4 dB; question (a) below is answered by them. What is left of this item: in two of eight other phase sets Punch's gate opens on a beat of Signature's chord (-42.2 / -43.5 dB, a new `KNOWN_GAP`).
 - **You:** (a) the chords at -18 dBFS need a calmer de-boom band in the dynamic EQ: its own item? (b) Listen to Rock & Metal, Club Loud and Punchy Pop: they carry up to 0.6 LU more sustained bass on dense mixes now. Fine, or should their Tighten or bass go down a little?
 
 - **What:**
@@ -657,7 +714,7 @@ Status (2026-12-23, local, Windows, MSVC 19.51; CI 51341441824 all 12 jobs green
 
 #### S17 · A calmer de-boom band (effort S to M)
 
-Status (2026-12-26, local, Windows, MSVC 19.51; not reviewed, not on CI): built; every numeric target is met except Synthwave's chords, 0.1 dB short. Not heard yet.
+Status (2026-12-26, local, Windows, MSVC 19.51; not reviewed, not on CI): built; every numeric target is met except Synthwave's chords, 0.1 dB short. Not heard yet. **Combined with S18 that one is met too (-61.4 dB); a soft kick over a chord is not (build state of batch 3, above).**
 
 - **Why it rode:** the partials of a dense chord beat. In the de-boom band (120 Hz) a -18 dBFS chord moves between about -19.5 and -12 dBFS, 5 to 30 times a second, right across the threshold of -14 dBFS, and the band's 10 / 150 ms times follow it (-0.13 to -1.25 dB). Threshold and ratio are not at fault, slower times would let a real boom through for longer, and S11's peak hold reaches only -36.4 dB, because a chord's crests differ by more than it allows.
 - **Built:** while the level stays within +5 / -7.5 dB of its own mean, the band applies the mean of the gain it would have applied, so the average cut stays. A kick, a new or ending note, a booming syllable or a changed setting is followed as before, to the bit when hits follow each other. Design: [03 §3.3](03-dsp-design.md#33-algorithm--maths), *Steady gain*; `core/include/flub/dsp/SteadyGain.h`.
@@ -673,13 +730,13 @@ Status (2026-12-26, local, Windows, MSVC 19.51; not reviewed, not on CI): built;
   | Wide Stage | -35.3 | **-50.0** | -50.6 |
   | R&B & Vocal | -35.7 | **-46.4** | -46.5 |
 
-  Synthwave's rest is the bass protection's (-47.8 dB without both); its case stays a `KNOWN_GAP` at -44.9 dB. The 50 + 63 Hz interval at -6 dBFS gains too: Signature -50.2 → -60.2, Synthwave -48.2 → -51.2, R&B -51.2 → -58.0, Wide Stage -53.4 → -101.5 dB. Also at -18 dBFS: Rock & Metal -34.4 → -51.1, Acoustic -39.3 → -52.7, Punchy Pop -32.2 → -42.8, Crystal Clarity -34.3 → -43.4, Bluetooth -35.0 → -43.1 dB. Over 23 presets no settled row is more than 0.3 dB worse.
+  Synthwave's rest is the bass protection's (-47.8 dB without both); its case stayed a `KNOWN_GAP` at -44.9 dB until S18 joined it. The 50 + 63 Hz interval at -6 dBFS gains too: Signature -50.2 → -60.2, Synthwave -48.2 → -51.2, R&B -51.2 → -58.0, Wide Stage -53.4 → -101.5 dB. Also at -18 dBFS: Rock & Metal -34.4 → -51.1, Acoustic -39.3 → -52.7, Punchy Pop -32.2 → -42.8, Crystal Clarity -34.3 → -43.4, Bluetooth -35.0 → -43.1 dB. Over 23 presets no settled row is more than 0.3 dB worse.
 - **Its real job** (the band at Boost 35 and 100 %, before → after): a bass line on a 120 Hz resonance -1.37 → -1.37 and -2.74 → -2.78 dB on average, a booming voice unchanged, 808s at most 0.17 dB more. A new boom over a chord is caught at most 2.2 ms later (29.6 → 31.8 ms), over a quieter one at the same time. Ten minutes of beats: no creep (-0.833 dB in every minute).
-- **Kicks:** alone bit-identical at 90 to 175 BPM. Over a -18 dBFS chord the first 10 ms gain 0.03 to 0.06 dB on average (single kicks up to 0.35 dB, because the band no longer happens to be at a crest or a dip), the body 0.01 dB at most.
+- **Kicks:** alone bit-identical at 90 to 175 BPM. Over a -18 dBFS chord the first 10 ms gain 0.03 to 0.06 dB on average (single kicks up to 0.35 dB, because the band no longer happens to be at a crest or a dip), the body 0.01 dB at most, for kicks of -6 dBFS peak or more. A kick no louder than the chord's own beats is averaged in with them: at -8 dBFS its body keeps 0.18 dB more at Boost 35 % and 0.42 dB at Boost 100 % (found on the combined tree, a `KNOWN_GAP`).
 - **What it costs:** at Boost 100 the resonant bass line's loudest notes are cut 0.4 dB less than before (weighted by energy -3.28 → -2.86 dB). Punchy Pop on a hot master limits a little more often (over 1 dB 51.5 → 53.1 % of the time, same loudness). About 1 ns per band and stereo sample more (one band 19.8 → 20.9, three 67.0 → 69.7 ns, the PC busy). Two readings taken while a leveller still moves (100 Hz THD+N in the first seconds) are 1.4 and 1.1 dB worse, in Late Night (-33.7 → -32.3) and Podcast & Voice (-30.8 → -29.7); their settled rows do not move. In Podcast an 8 kHz tone dips 1.02 instead of 0.73 dB under kicks.
 - **Limits:** a sound whose beats are deep and slower than about 5 a second (one bass note of three detuned saws) is followed as before; pink noise keeps a quarter of its movement.
 - **Preset sound** (strict render diff, re-recorded once): 81 of 5287 values in 16 presets move, the largest 0.04 dB (Voice Chat at 8 kHz, 7.1); loudness and balance at most 0.02 dB elsewhere, no gaming preset at all. The two-minute soak finds the same 15 clicks before and after.
-- **Tests:** `tests/test_steady_gain.cpp` (18 cases) and the S06 / S17 cases in `tests/test_steady_quality.cpp`. Seen to fail without the change: the chord, noise, interval, de-esser, sample-rate and Music / Gaming cases and the preset rows; and, with a first version that averaged too early, the single note's settling. Two pinned readings of docs/11 E07 / E11 are re-based, their limits unchanged. Synthetic signals only. Locally flub_tests 1394 / 1394 and flub_app_tests 554 / 554 (one frame-time limit of the brain view fails now and then while the PC is fully loaded; not touched here).
+- **Tests:** `tests/test_steady_gain.cpp` (19 cases, one of them the soft-kick `KNOWN_GAP` added on the combined tree) and the S06 / S17 cases in `tests/test_steady_quality.cpp`. Seen to fail without the change: the chord, noise, interval, de-esser, sample-rate and Music / Gaming cases and the preset rows; and, with a first version that averaged too early, the single note's settling. Two pinned readings of docs/11 E07 / E11 are re-based, their limits unchanged. Synthetic signals only. Locally flub_tests 1394 / 1394 and flub_app_tests 554 / 554 (one frame-time limit of the brain view fails now and then while the PC is fully loaded; not touched here).
 - **You:** (a) Competitive FPS, Battle Royale, 7.1 Headphone Surround, Horror & Detail and Night Mode tame loud low end with a 90 Hz shelf that rides on music in a game the same way (in a model, alone: -30.5 dB at -24 dBFS, Night Mode -33 dB): the same fix there, once you have heard this one? (b) Listen on a held chord with bass under it ([12 §12](12-feature-guide.md#12-by-ear-checklist) row 75).
 
 - **What:** make the dynamic EQ's 120 Hz de-boom band hold one gain on steady sound while it still tames real boom.
@@ -703,7 +760,8 @@ Status (2026-12-26, local, Windows, MSVC 19.51): done in software; not heard yet
   | Electronic & Ambient, chords -12 dBFS | -36.8 → **-57.2 dB** | -22.7 … -40.7 → -38.5 … -52.7 (7 of 8 at -45) | without the limiter -44.9 or lower |
 
   The stages alone, nine phase sets: Clarity on the pad -47.8 (Signature) / -45.9 (Synthwave) → -84.2 / -79.7 dB or lower; Synthwave's shelf on the chord -25 … -57 → -101 dB or lower (its whole bass stage -79.8 or lower).
-- **Not met in place:** the pad in phase sets 5 and 8 of Signature (-44.4, -59.5) and 5 of Synthwave (-43.2) is the dynamic EQ's; the chord in set 6 is the limiter's, which has to catch its crests; chords at -18 dBFS stay at -35.3 / -36.7 dB (S17).
+- **Together with S17** (build state of batch 3, above): the pads reach -57.6 dB or lower in Signature and -60.1 in Synthwave over the eight phase sets, the chords at -18 dBFS -57.0 / -61.4 dB on the row.
+- **Not met in place (this item alone):** the pad in phase sets 5 and 8 of Signature (-44.4, -59.5) and 5 of Synthwave (-43.2) is the dynamic EQ's; the chord in set 6 is the limiter's, which has to catch its crests; chords at -18 dBFS stay at -35.3 / -36.7 dB (S17).
 - **No steady row of the 32 presets is worse by more than 0.33 dB** (Synthwave's 997 Hz tone 1.5 s after a cold start, -76.2 → -75.9; every other one within 0.3). Signature at 997 Hz settles to -134 instead of -107 dB, for the same reason. The older `MTND` row reads the 2nd second of a sound, where the chord hold makes its one move: better in 13 presets, worse in three (Orchestral -51.4 → -44.1, Punchy Pop -41.5 → -38.8, R&B -35.7 → -34.2 dB).
 - **Kept:** kicks alone, over chords (12 to 24 dB down) and over a sustained 55 Hz note at 60 to 175 a minute: 0.000 dB from the bass stage. Clarity's lift: within 0.05 dB on hats, plucks, consonants and kicks over a pad; over 36 other hit signals within 0.07 dB full band and 0.23 dB over 7 kHz in the first 10 ms (a saw sequence through Signature). The boost comes back at most 80 ms later after a chord.
 - **Loud masters** (limiter share over 1 dB, peak): at -9 LUFS Signature 28.49 → 28.56 %, Synthwave 33.40 → 33.44, Electronic 31.00 → 31.07, Bass Head 20.87 → 20.93, Club Loud 79.69 → 79.71; on held 8 s chords at -9 LUFS Synthwave 3.57 → 3.43, Electronic 1.30 → 1.20. Peaks -1.05 dBTP throughout.

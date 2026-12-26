@@ -559,6 +559,32 @@ TEST_CASE ("DynamicEq steady gain: kicks over a chord keep their first 10 ms and
         }
 }
 
+TEST_CASE ("KNOWN_GAP (docs/13 S17): a kick no louder than the chord's own beats is averaged in with them - its body keeps 0.18 dB (Boost 35 %) and 0.42 dB (Boost 100 %) more than with the plain band (target 0.2 dB)")
+{
+    // Under kRiseDb over the mean the band cannot tell a kick from a beat, and
+    // cuts both by the same mean: found on the combined batch 3 tree (whole
+    // presets, kick -8 dBFS over a -18 dBFS chord: body +0.17 dB in Synthwave,
+    // +0.24 in Signature, +0.31 in Punchy Pop). Louder kicks: the case above.
+    const auto bed = chord (16.0, -18.0);
+    for (const auto& [boost, today] : { std::pair { 0.35, 0.18 }, std::pair { 1.0, 0.42 } })
+    {
+        const double period = 0.6;
+        const auto x = mixed (every (16.0, period, [] (double t, int) { return kick (t, -8.0); }), bed);
+        const Both r = renderBoth (x, deBoom (false, boost));
+        double body = 0.0, worst = 0.0;
+        int kicks = 0;
+        for (double t = 4.0 * period; t + 0.1 < 16.0; t += period, ++kicks)
+        {
+            const double apart = statsOf (r.after.gain, tickAt (t + 0.010), tickAt (t + 0.100)).mean - statsOf (r.before.gain, tickAt (t + 0.010), tickAt (t + 0.100)).mean;
+            body += apart;
+            worst = std::max (worst, std::abs (apart));
+        }
+        body /= kicks;
+        std::printf ("    measured kicks at -8 dBFS over a chord, Boost %.0f %%: body %+.3f dB (worst kick %.2f)\n", 100.0 * boost, body, worst);
+        CHECK_NEAR (body, today, 0.05);
+    }
+}
+
 TEST_CASE ("DynamicEq steady gain: boomy bass lines, voices and 808s keep their average reduction within 0.5 dB")
 {
     struct Row

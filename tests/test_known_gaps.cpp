@@ -2176,7 +2176,11 @@ TEST_CASE ("KnownGap closed: a single 1e30 sample disturbs the output for under 
     // Re-based by docs/13 S06, 457.5 -> 247.7 ms: on this steady pink noise
     // Tighten no longer cuts and Punch lifts far less, so less of the output
     // depends on the envelopes that restart.
-    CHECK_NEAR (burst.spanMs, 247.7, 20.0);
+    // Re-based by docs/13 S17 and S18 together, 247.7 -> 286.9 ms (alone 264.3
+    // and 228.5 ms): the gains they hold on steady sound are means that start
+    // again with the path, so the last sample that still differs by more than
+    // -60 dBFS comes a little later. The level is back as before (0.01 dB).
+    CHECK_NEAR (burst.spanMs, 286.9, 20.0);
     CHECK_LE (burst.worstChangeDb, 0.3);
 }
 
@@ -2466,8 +2470,8 @@ TEST_CASE ("KnownGap closed: hot master - the automatic preamp (auto.preamp, all
     // -9.75 LUFS). The de-boom band keeps its average cut on the programme's
     // chords but no longer shaves each beat's crest, so slightly more of
     // them reach the limiter. Signature stays, and so does the Done-when row.
-    // Re-based again by docs/13 S18 (Clarity and the bass protection stand
-    // still on sustained sounds); alone 50.67 %.
+    // docs/13 S18 (Clarity and the bass protection stand still on sustained
+    // sounds) reads 50.67 % alone and leaves S17's values with it.
     const Row rows[] = {
         { "music-flubsound-signature.json", 19.47, 8.00, -35.50, -42.48 },
         { "music-punchy-pop.json", 53.07, 8.27, -30.94, -45.32 },
