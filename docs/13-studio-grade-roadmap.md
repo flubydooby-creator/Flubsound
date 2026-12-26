@@ -47,6 +47,8 @@ the strict render diff reads 0 of 5287 against the baseline re-recorded once on 
   the chord's beats (alone -34.9 dB; Signature without it -49.4, Synthwave -43.9 dB); the wide pad is Clarity's (alone
   -47.8 / -45.9 dB; Signature without it -65.1, Synthwave -76.5 dB); Synthwave's and Electronic's chords at -12 dBFS are
   the bass stage's (alone -36.8 / -37.6 dB, without it -47.3 / -49.4 dB). A calmer de-boom band is the largest single step left.
+- **Since S17 (2026-12-26, on its own branch):** the chords at -18 dBFS read -49.1 dB in Signature, -44.9 in Synthwave,
+  -47.4 in Electronic, -50.0 in Wide Stage and -46.4 in R&B ([S17](#s17--a-calmer-de-boom-band-effort-s-to-m)); the table above is from before it.
 - **Header room:** S12's counter now always shows on shared Windows Audio (34 px), beside S08's Δ. At 1100 px, the
   tightest window, the preset box is 106 px wide (140 before S08) and cuts a long preset name. Left for the owner (hide the zero count in tight windows, or switch to the narrow header a little earlier).
 - **A blind test's side is the live strip** also with the new stages: -107 dB or lower from a 4 s loop up (the bench
@@ -412,6 +414,7 @@ Status (2026-12-23, local, Windows, MSVC 19.51): built; four of the five numeric
 - **Side effects measured:** Tighten's cut starts about 20 ms later after a hit. Bass Head's bass line under kicks pumps 5.02 → 5.33 dB (without Tighten 5.56 dB before and after: the old Tighten hid some of the protection's pumping, S11). The protection loop at Normal, on steady pink with Signature: 85 % after 12 s, 67 % after 60 s (89 and 71 % before; S10's open question); with Boost and the macros at 0 it now holds 100 % after 12 s (72 % before).
 - **Tests:** `tests/test_sustained_synths.cpp` (17 cases) and the flipped S06 cases in `tests/test_steady_quality.cpp`. Synthetic signals only. Locally flub_tests 1282 / 1282 and flub_app_tests 479 / 479.
 - **CI:** run 51333035723 on `wip/studio2-transients` (c795d49): the gcc, clang, MSVC and Apple Clang core legs, the sanitizers, RTSan, fuzz, `asio`, `pipewire` and the Windows app job green; the strict render diff on gcc 0 of 5287 values different, so the re-recorded baseline (MSVC) holds there. The Linux app job failed on a preset browser test that read freed memory (older than this item; fixed with it), and the macOS app job got no runner.
+- **Since S17 (2026-12-26):** the chords at -18 dBFS are met in Signature (-49.1 dB) and 0.1 dB short in Synthwave (-44.9 dB); question (a) below is answered by it.
 - **You:** (a) the chords at -18 dBFS need a calmer de-boom band in the dynamic EQ: its own item? (b) Listen to Rock & Metal, Club Loud and Punchy Pop: they carry up to 0.6 LU more sustained bass on dense mixes now. Fine, or should their Tighten or bass go down a little?
 
 - **What:**
@@ -651,6 +654,37 @@ Status (2026-12-23, local, Windows, MSVC 19.51; CI 51341441824 all 12 jobs green
   - permission to run the soaks while you are away. Nothing is audible, but keep the headset off your head for the first run;
   - after a long session, read the "App capture" line in the header tooltip.
 - **Verified by:** soak reports, and a unit test that a stalled callback counts exactly one underrun.
+
+#### S17 · A calmer de-boom band (effort S to M)
+
+Status (2026-12-26, local, Windows, MSVC 19.51; not reviewed, not on CI): built; every numeric target is met except Synthwave's chords, 0.1 dB short. Not heard yet.
+
+- **Why it rode:** the partials of a dense chord beat. In the de-boom band (120 Hz) a -18 dBFS chord moves between about -19.5 and -12 dBFS, 5 to 30 times a second, right across the threshold of -14 dBFS, and the band's 10 / 150 ms times follow it (-0.13 to -1.25 dB). Threshold and ratio are not at fault, slower times would let a real boom through for longer, and S11's peak hold reaches only -36.4 dB, because a chord's crests differ by more than it allows.
+- **Built:** while the level stays within +5 / -7.5 dB of its own mean, the band applies the mean of the gain it would have applied, so the average cut stays. A kick, a new or ending note, a booming syllable or a changed setting is followed as before, to the bit when hits follow each other. Design: [03 §3.3](03-dsp-design.md#33-algorithm--maths), *Steady gain*; `core/include/flub/dsp/SteadyGain.h`.
+- **The other bands have the same cause and get the same fix, in Music only:** de-harsh (3.5 kHz) and the de-essers (Vocal, Crystal Clarity, Earbuds, Rock & Metal and others) ride on bright chords and leads (alone -39.6 to -42.7 dB; about 30 dB better on a chord, 2 to 6 dB on a lead, whose beats are slow and deep). **Gaming is bit-identical** (0 of its values moved): its bands follow events on purpose. One of them does ride on music in a game (below).
+- **Dense chords at -18 dBFS** (target -45 dB):
+
+  | Preset | Before | After | Without the dynamic EQ |
+  |---|---|---|---|
+  | (the de-boom band alone) | -34.9 | **-59.1** | |
+  | Flubsound Signature | -35.1 | **-49.1** | -49.4 |
+  | Synthwave | -36.1 | **-44.9** | -43.9 |
+  | Electronic & Ambient | -35.9 | **-47.4** | -46.5 |
+  | Wide Stage | -35.3 | **-50.0** | -50.6 |
+  | R&B & Vocal | -35.7 | **-46.4** | -46.5 |
+
+  Synthwave's rest is the bass protection's (-47.8 dB without both); its case stays a `KNOWN_GAP` at -44.9 dB. The 50 + 63 Hz interval at -6 dBFS gains too: Signature -50.2 → -60.2, Synthwave -48.2 → -51.2, R&B -51.2 → -58.0, Wide Stage -53.4 → -101.5 dB. Also at -18 dBFS: Rock & Metal -34.4 → -51.1, Acoustic -39.3 → -52.7, Punchy Pop -32.2 → -42.8, Crystal Clarity -34.3 → -43.4, Bluetooth -35.0 → -43.1 dB. Over 23 presets no settled row is more than 0.3 dB worse.
+- **Its real job** (the band at Boost 35 and 100 %, before → after): a bass line on a 120 Hz resonance -1.37 → -1.37 and -2.74 → -2.78 dB on average, a booming voice unchanged, 808s at most 0.17 dB more. A new boom over a chord is caught at most 2.2 ms later (29.6 → 31.8 ms), over a quieter one at the same time. Ten minutes of beats: no creep (-0.833 dB in every minute).
+- **Kicks:** alone bit-identical at 90 to 175 BPM. Over a -18 dBFS chord the first 10 ms gain 0.03 to 0.06 dB on average (single kicks up to 0.35 dB, because the band no longer happens to be at a crest or a dip), the body 0.01 dB at most.
+- **What it costs:** at Boost 100 the resonant bass line's loudest notes are cut 0.4 dB less than before (weighted by energy -3.28 → -2.86 dB). Punchy Pop on a hot master limits a little more often (over 1 dB 51.5 → 53.1 % of the time, same loudness). About 1 ns per band and stereo sample more (one band 19.8 → 20.9, three 67.0 → 69.7 ns, the PC busy). Two readings taken while a leveller still moves (100 Hz THD+N in the first seconds) are 1.4 and 1.1 dB worse, in Late Night (-33.7 → -32.3) and Podcast & Voice (-30.8 → -29.7); their settled rows do not move. In Podcast an 8 kHz tone dips 1.02 instead of 0.73 dB under kicks.
+- **Limits:** a sound whose beats are deep and slower than about 5 a second (one bass note of three detuned saws) is followed as before; pink noise keeps a quarter of its movement.
+- **Preset sound** (strict render diff, re-recorded once): 81 of 5287 values in 16 presets move, the largest 0.04 dB (Voice Chat at 8 kHz, 7.1); loudness and balance at most 0.02 dB elsewhere, no gaming preset at all. The two-minute soak finds the same 15 clicks before and after.
+- **Tests:** `tests/test_steady_gain.cpp` (18 cases) and the S06 / S17 cases in `tests/test_steady_quality.cpp`. Seen to fail without the change: the chord, noise, interval, de-esser, sample-rate and Music / Gaming cases and the preset rows; and, with a first version that averaged too early, the single note's settling. Two pinned readings of docs/11 E07 / E11 are re-based, their limits unchanged. Synthetic signals only. Locally flub_tests 1394 / 1394 and flub_app_tests 554 / 554 (one frame-time limit of the brain view fails now and then while the PC is fully loaded; not touched here).
+- **You:** (a) Competitive FPS, Battle Royale, 7.1 Headphone Surround, Horror & Detail and Night Mode tame loud low end with a 90 Hz shelf that rides on music in a game the same way (in a model, alone: -30.5 dB at -24 dBFS, Night Mode -33 dB): the same fix there, once you have heard this one? (b) Listen on a held chord with bass under it ([12 §12](12-feature-guide.md#12-by-ear-checklist) row 75).
+
+- **What:** make the dynamic EQ's 120 Hz de-boom band hold one gain on steady sound while it still tames real boom.
+- **Why:** it was the largest single leftover after S05, S06 and S11 on your kind of music.
+- **Changes preset sound:** yes, on dense sustained sound; the gaming presets no.
 
 ### D. Pro features
 

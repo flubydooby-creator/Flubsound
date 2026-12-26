@@ -19,6 +19,12 @@
 //                (see "CueLift" below); threshold and ratio are not used.
 //   smoothing: GainSmoother (attack = level rising), control-rate coefficient
 //              update every kControlInterval samples (the SVF is modulation-safe).
+//   steady   : optional per band (DynEqBandParams::steadyGain; the chain sets
+//              it in Music): on steady sound - a chord, a pad, noise - the
+//              gain is the mean of what the smoothing makes of the beats, so
+//              it stands still; kicks, notes, sibilants and any other change
+//              of the level are followed as without it (SteadyGain.h, docs/13
+//              S17). CutAbove and BoostBelow only.
 //
 // CueLift (the footstep / cue enhancer): a short cue under a steady bed
 // must get its lift from its first milliseconds, and the bed must not be
@@ -75,6 +81,7 @@
 #include "EnvelopeFollower.h"
 #include "ParametricEq.h"
 #include "Processor.h"
+#include "SteadyGain.h"
 #include "Svf.h"
 #include "flub/common/SmoothedValue.h"
 
@@ -107,6 +114,7 @@ struct DynEqBandParams
     float releaseMs = 80.0f;             // 5 .. 2000
     float noiseFloorDb = -70.0f;         // BoostBelow: no lift below this level
     bool cueOnsetFlux = false;           // CueLift: the gate is also keyed on onset flux (see above)
+    bool steadyGain = false;             // CutAbove / BoostBelow: one gain on steady sound (docs/13 S17, see above)
 
     bool operator== (const DynEqBandParams&) const = default;
 };
@@ -147,6 +155,10 @@ private:
         LinearSmoothedValue fade;             // 0..1, multiplies the total gain in dB
         OnePoleSmoother logFreq, logQ, thresholdDb, ratio, rangeDb, staticGainDb, noiseFloorDb;
         GainSmoother dynGain;                 // dynamic gain (dB), attack = detector level rising
+        SteadyGain steady;                    // holds dynGain's mean on steady sound (steadyGain)
+        // The computer's settings since steady last followed a change of them.
+        float steadyThresholdDb = 0.0f, steadyRatio = 1.0f, steadyRangeDb = 0.0f, steadyFrequency = 1000.0f, steadyQ = 1.0f;
+        bool steadyFollow = false;            // a setting has changed: the next tick follows
         float freq = 1000.0f, q = 1.0f;       // current (smoothed) geometry
 
         // Sidechain detector (reads the module's dry input) and EQ section.
@@ -203,6 +215,7 @@ private:
     void updateDetector (BandState& band) const noexcept;
     void updateEq (BandState& band, float totalDb, bool glide) const noexcept;
     static void clearBandState (BandState& band) noexcept;
+    static void noteSteadySettings (BandState& band, const DynEqBandParams& params) noexcept;
     void controlTick (int index) noexcept;
     float cueTargetDb (BandState& band, float rangeDb, float noiseFloorDb, bool onsetFlux) const noexcept;
 

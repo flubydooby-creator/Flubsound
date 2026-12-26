@@ -2461,9 +2461,14 @@ TEST_CASE ("KnownGap closed: hot master - the automatic preamp (auto.preamp, all
     // sustained bass under the kicks, so 0.1 dB more level reaches the
     // limiter (alone 20.00 / 53.07 %), and Punch no longer lifts the chords'
     // beats into the clipper.
+    // Punchy Pop re-based by docs/13 S17: 51.47 / 8.27 % / -31.12 / -45.97 dB
+    // -> the values below (mean GR -1.24 -> -1.25 dB, loudness -9.74 ->
+    // -9.75 LUFS). The de-boom band keeps its average cut on the programme's
+    // chords but no longer shaves each beat's crest, so slightly more of
+    // them reach the limiter. Signature stays, and so does the Done-when row.
     const Row rows[] = {
         { "music-flubsound-signature.json", 19.47, 8.00, -35.50, -42.48 },
-        { "music-punchy-pop.json", 51.47, 8.27, -31.12, -45.97 },
+        { "music-punchy-pop.json", 53.07, 8.27, -30.94, -45.32 },
     };
     for (const auto& row : rows)
     {
@@ -2623,7 +2628,7 @@ double fftBandPowerOver (const std::vector<float>& x, int begin, int end, double
 }
 } // namespace
 
-TEST_CASE ("KnownGap closed: sibilance over voice - a sung vocal at Music Boost 100 + Clarity 100 rises +2.6 dB; Smoothness 100 holds it to <= +0.5 dB (<= +1 dB at +8 dB input), the maximizer after the stage included (E07)")
+TEST_CASE ("KnownGap closed: sibilance over voice - a sung vocal at Music Boost 100 + Clarity 100 rises +2.5 dB; Smoothness 100 holds it to <= +0.5 dB (<= +1 dB at +8 dB input), the maximizer after the stage included (E07)")
 {
     // Change of sibilance / voice against the input (bypass), at 0 and +8 dB
     // input. Smoothness (smooth.amount, SmoothnessGuard.h) sits after the
@@ -2659,8 +2664,9 @@ TEST_CASE ("KnownGap closed: sibilance over voice - a sung vocal at Music Boost 
         change[k] = sibilanceOverVoiceDb (out[0], scene.onsets) - sibilanceOverVoiceDb (scene.input.channels[0], scene.onsets);
         measured (std::string ("sibilance / voice change, ") + s.name, change[k], "dB");
     }
-    // Smoothness 0 is the chain before E07, bit for bit.
-    CHECK_NEAR (change[0], 2.64, 0.1);
+    // Smoothness 0 is the chain before E07, bit for bit (2.64 dB until
+    // docs/13 S17: the de-harsh and air bands keep one gain through the vowels).
+    CHECK_NEAR (change[0], 2.46, 0.1);
     CHECK_NEAR (change[2], 3.61, 0.1);
     // The enhancement's own share is taken back: Clarity 100 alone (no
     // maximizer) and Boost 100 + Clarity 100 at -10 dB (the maximizer idle).

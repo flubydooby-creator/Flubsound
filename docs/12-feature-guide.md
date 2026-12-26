@@ -475,8 +475,8 @@ Each card has a power switch, its key controls, a Δ (hold to hear only what the
 ### Dynamic EQ card
 
 - **What it is:** 4 user bands that act only when their band is loud (or quiet): modes Cut Above, Boost Below, Boost Above, Cut Below; shapes Bell / Low / High Shelf; threshold, ratio, range, static gain, attack, release. The card cycles the user bands; the mode's own 4 internal bands (footsteps, anti-masking and voice in Gaming; de-harsh, air and de-boom in Music) are driven by the macros and shown as amber markers in the analyser.
-- **What it does to the sound:** Demo pack (band 3 at 3.5 kHz, Cut Above −30 dB, range 6 dB): 4 kHz −1.6 dB, 2 kHz −0.6 dB, 8 kHz −0.9 dB, only while the band is loud.
-- **Listen for:** the loud vowels and snare hits lose their edge; the quiet passages keep theirs.
+- **What it does to the sound:** Demo pack (band 3 at 3.5 kHz, Cut Above −30 dB, range 6 dB): 4 kHz −1.6 dB, 2 kHz −0.6 dB, 8 kHz −0.9 dB, only while the band is loud. In Music, since 2026-12-26 ([13 S17](13-studio-grade-roadmap.md)), a Cut Above or Boost Below band (yours and the internal ones) keeps one steady gain while a chord or a pad is held, the average of what it did before, instead of turning up and down with every beat between the notes. The internal de-boom band did that on every dense chord at a normal level: its by-product falls from −35 to −59 dB, and Flubsound Signature as a whole from −35 to −49 dB (Synthwave −36 to −45). Kicks, bass notes, booming voices and s-sounds are caught as before.
+- **Listen for:** the loud vowels and snare hits lose their edge; the quiet passages keep theirs. On a held synth chord: a low end that stands still ([§12](#12-by-ear-checklist) row 75).
 - **Demo pairs:** `dynamic-eq`
 
 ### Bass Engine card
@@ -992,6 +992,7 @@ One row per feature, for the owner to fill in and return. Play the pair (in the 
 | 72 | Virtualiser idle notice (app) | — | a stereo game on the Game strip: after ~10 s its row says *This game sends stereo: virtualiser idle*; the same game set to 7.1 on a 7.1 device: no line, and steps circle outside the head | | docs/13 S09 |
 | 73 | Clean width (app) † | — | wide supersaw pads in Synthwave or at Boost 50: smooth and still, no haze or roughness that comes and goes; as wide as before; a hard-panned part stays on its side | | docs/13 S05 |
 | 74 | Sustained bass chords through the bass boost (app) | — | Synthwave or Electronic & Ambient, a loud synthwave / EDM track with a held low chord or fifth, Edge at 100 %: the low end stands still under the chord (no flutter or buzz below 100 Hz), kicks hit as before; on fast repeated bass notes the boost stays put instead of breathing with each note (slightly less of it) | | docs/13 S11, S06 |
+| 75 | Calmer de-boom band (app) | — | Flubsound Signature or Synthwave, a held pad or chord with bass under it (a synthwave intro, a deadmau5 build-up), Edge at 100 %: the low mids (100 to 200 Hz) should stand still, with no roughness that follows the chord's beats; a booming bass line or voice should be as tamed as before, and kicks hit the same. The step is small; to hear it alone, hold the Dynamic EQ card's Δ on the chord: a steady hum, not a pulsing one | | docs/13 S17 |
 
 ---
 
