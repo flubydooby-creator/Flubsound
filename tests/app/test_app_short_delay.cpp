@@ -79,6 +79,8 @@ struct World
     flub::platform::ProcessLoopbackCapture::FrameCallback process, endpoint;
     juce::StringArray endpointsOpened;
     bool endpointFails = false;
+    int endpointsDied = 0; // so many of the endpoint captures opened first have ended by themselves
+    bool loops = false;    // Flubsound plays to the app's own output device too: its loopback carries both
     std::function<void()> service;
 
     World* const previous = current();
@@ -103,6 +105,26 @@ struct World
             packet[static_cast<size_t> (2 * i)] = packet[static_cast<size_t> (2 * i + 1)] = app (first + i);
         to (packet.data(), kPeriod, 2);
     }
+    /** The loopback of the app's own output device: all that is played there. */
+    void sendDevice (int64_t first)
+    {
+        std::array<float, 2 * kPeriod> packet;
+        for (int i = 0; i < kPeriod; ++i)
+        {
+            const int64_t own = taken - kPeriod + i;
+            const float flubsound = loops && own >= 0 && own < static_cast<int64_t> (rendered.size()) ? rendered[static_cast<size_t> (own)] : 0.0f;
+            packet[static_cast<size_t> (2 * i)] = packet[static_cast<size_t> (2 * i + 1)] = app (first + i) + flubsound;
+        }
+        endpoint (packet.data(), kPeriod, 2);
+    }
+
+    /** The whole PC stands still, then everything goes on where it was. */
+    void freeze (double seconds)
+    {
+        const auto still = static_cast<int64_t> (1.0e9 * seconds);
+        for (auto* t : { &now, &nextPass, &nextPacket, &nextService })
+            *t += still;
+    }
 
     void advanceTo (int64_t t)
     {
@@ -123,7 +145,7 @@ struct World
                 now = std::max (now, nextPacket);
                 played.emplace_back (packets * kPeriod, nextPacket);
                 if (endpoint)
-                    send (endpoint, packets * kPeriod);
+                    sendDevice (packets * kPeriod);
                 if (process)
                     send (process, packets * kPeriod - processLate);
                 ++packets;
@@ -185,6 +207,7 @@ struct SimCapture final : flub::platform::ProcessLoopbackCapture
 struct SimEndpoint final : flub::platform::EndpointLoopbackCapture
 {
     bool running = false;
+    const int before = World::current()->endpointsOpened.size();
     bool start (const std::string& id, double, int, FrameCallback callback, std::string& error) override
     {
         World::current()->endpointsOpened.add (juce::String (id));
@@ -202,11 +225,13 @@ struct SimEndpoint final : flub::platform::EndpointLoopbackCapture
             World::current()->endpoint = nullptr;
         running = false;
     }
-    bool isRunning() const override { return running; }
+    bool isRunning() const override { return running && before >= World::current()->endpointsDied; }
 };
 
 struct HostRig
 {
+    static constexpr const char* kSecondOutput = "Digital Output";
+
     World world;
     AudioEngineHost host;
     int captureId = -1;
@@ -223,8 +248,9 @@ struct HostRig
         host.setOutputBufferProbeFactory ([] (juce::AudioIODevice&) { return std::make_unique<SimProbe>(); });
         host.setCaptureFactory ([] { return std::make_unique<SimCapture>(); });
         host.setEndpointCaptureFactory ([] { return std::make_unique<SimEndpoint>(); });
-        host.getDeviceManager().addAudioDeviceType (std::make_unique<HoldingType> (std::make_unique<SoakVirtualDeviceType>(),
-                                                                                  [] (juce::AudioIODevice&) { return std::make_unique<SimRoom>(); }));
+        host.getDeviceManager().addAudioDeviceType (std::make_unique<HoldingType> (
+            std::make_unique<SoakVirtualDeviceType> (juce::StringArray { SoakVirtualDeviceType::kOutputName, kSecondOutput }),
+            [] (juce::AudioIODevice&) { return std::make_unique<SimRoom>(); }));
         world.service = [this] { host.serviceCaptures(); };
     }
 
@@ -234,14 +260,33 @@ struct HostRig
         host.stopAllCaptures();
     }
 
-    void open()
+    void open (const juce::String& output = SoakVirtualDeviceType::kOutputName)
     {
         juce::XmlElement saved ("DEVICESETUP");
         saved.setAttribute ("deviceType", SoakVirtualDeviceType::kTypeName);
-        saved.setAttribute ("audioOutputDeviceName", SoakVirtualDeviceType::kOutputName);
+        saved.setAttribute ("audioOutputDeviceName", output);
         saved.setAttribute ("audioDeviceBufferSize", kPeriod);
         host.openDevice (&saved, 0, 2);
         REQUIRE (device() != nullptr);
+        CHECK (device()->getName() == output);
+    }
+
+    /** The output stops, and this one starts (its buffer full of silence). */
+    void moveTo (const juce::String& output)
+    {
+        host.closeDevice();
+        world.queued = kBuffer;
+        world.taken = renderedFrames() - kBuffer;
+        open (output);
+    }
+
+    /** RMS of what was rendered, dBFS. */
+    double levelDb (int64_t from, int64_t to) const
+    {
+        double sum = 0.0;
+        for (int64_t i = from; i < to; ++i)
+            sum += static_cast<double> (world.rendered[static_cast<size_t> (i)]) * world.rendered[static_cast<size_t> (i)];
+        return 10.0 * std::log10 (sum / static_cast<double> (std::max<int64_t> (1, to - from)) + 1.0e-20);
     }
 
     void capture()
@@ -577,6 +622,93 @@ TEST_CASE ("App: E42e a device that cannot be captured is tried three times, not
     CHECK (rig.host.getCaptures().front().endpointError.isEmpty());
 }
 
+TEST_CASE ("App: E42e an app's own output that was captured for a minute is captured again whenever that ends; one that keeps ending soon is given up")
+{
+    // How often it was opened when it ends `seconds` after every start (the routing pass asks every 2 s).
+    const auto opened = [] (double seconds, int starts)
+    {
+        HostRig rig;
+        rig.open();
+        rig.capture();
+        for (int i = 0; i < starts; ++i)
+        {
+            for (double t = 0.0; t < seconds; t += 2.0)
+            {
+                rig.host.setCaptureEndpoint (rig.captureId, "silent");
+                rig.world.freeze (2.0);
+            }
+            rig.world.endpointsDied = rig.world.endpointsOpened.size(); // the audio service restarted
+        }
+        return rig.world.endpointsOpened.size();
+    };
+    CHECK (opened (90.0, 8) == 8);
+    CHECK (opened (32.0, 8) == AudioEngineHost::kMaxEndpointAttempts);
+}
+
+TEST_CASE ("App: E42e Flubsound's output changes to the one its captured app plays to: it does not hear itself")
+{
+    HostRig rig;
+    rig.world.processLate = 480;
+    rig.world.typicalMs = 10.0;
+    rig.open();
+    rig.capture();
+    rig.run (3.0);
+    rig.host.setCaptureEndpoint (rig.captureId, "digital");
+    rig.run (3.5);
+    REQUIRE (rig.host.getCaptures().front().lanes.onEndpoint);
+
+    // The same output again (a re-plug, another buffer size): the app still has the other one to itself.
+    rig.moveTo (SoakVirtualDeviceType::kOutputName);
+    CHECK (rig.world.endpoint != nullptr);
+    CHECK (rig.world.endpointsOpened.size() == 1);
+    rig.run (3.5);
+    REQUIRE (rig.host.getCaptures().front().lanes.onEndpoint);
+    const double before = rig.levelDb (rig.renderedFrames() - 9600, rig.renderedFrames());
+
+    // The headset is gone (or the user picks the other output): Flubsound now plays where the app does.
+    rig.moveTo (HostRig::kSecondOutput);
+    CHECK (rig.world.endpoint == nullptr); // before the first callback, not with the next routing pass
+    rig.world.loops = true;
+    const auto from = rig.renderedFrames();
+    rig.run (1.5);
+    double loudest = -200.0;
+    for (int64_t f = from; f + 960 <= rig.renderedFrames(); f += 960)
+        loudest = std::max (loudest, rig.levelDb (f, f + 960));
+    std::cout << "    " << before << " dBFS before, loudest 20 ms after " << loudest << " dBFS\n";
+    CHECK (loudest < before + 1.5);
+    CHECK (! rig.host.getCaptures().front().lanes.onEndpoint);
+
+    // Back: the next pass names the app's output again, and it is opened at once.
+    rig.world.loops = false;
+    rig.moveTo (SoakVirtualDeviceType::kOutputName);
+    rig.host.setCaptureEndpoint (rig.captureId, "digital");
+    CHECK (rig.world.endpoint != nullptr);
+    CHECK (rig.world.endpointsOpened.size() == 2);
+}
+
+TEST_CASE ("App: E42e the whole PC stands still for a moment: the dropout is shown, but no level fails for it")
+{
+    for (const double seconds : { 0.7, 3.0 })
+    {
+        HostRig rig;
+        rig.open();
+        rig.capture();
+        rig.run (3.0);
+        const double before = rig.host.getLatencyInfo().readoutMs();
+        rig.world.freeze (seconds);
+        rig.run (2.0);
+        const auto state = rig.host.getOutputPacerState();
+        std::cout << "    " << seconds << " s: " << before << " -> " << rig.host.getLatencyInfo().readoutMs() << " ms\n";
+        CHECK (rig.host.getStatus().outputUnderruns.count == 1);
+        CHECK (state.spare == 0);
+        CHECK (state.misses == 0);
+        CHECK (state.failedLevels == 0u);
+        rig.host.closeDevice();
+        CHECK (rig.host.getOutputFailures().empty());
+        CHECK (rig.host.getOutputSpares().empty());
+    }
+}
+
 // =============================================================================
 // The device wrapper by itself
 // =============================================================================
@@ -691,6 +823,7 @@ public:
         if (! stream.expired())
             return error = "Couldn't open the output device!";
         error = {};
+        threadRuns = true;
         client = std::make_shared<int> (0);
         stream = client;
         active = outputs;
@@ -701,14 +834,17 @@ public:
     void close() override
     {
         stop();
+        threadRuns = false;
         client.reset();
     }
-    bool isOpen() override { return client != nullptr; }
+    bool isOpen() override { return client != nullptr && threadRuns; }
     void start (juce::AudioIODeviceCallback* c) override
     {
-        if (c == nullptr || client == nullptr || playing)
+        if (c == nullptr || client == nullptr || playing || ! threadRuns)
             return;
         c->audioDeviceAboutToStart (this);
+        if (std::exchange (endsDuringStart, false))
+            threadRuns = false;
         callback = c;
         playing = true;
     }
@@ -717,7 +853,7 @@ public:
         if (std::exchange (playing, false))
             callback->audioDeviceStopped();
     }
-    bool isPlaying() override { return playing; }
+    bool isPlaying() override { return playing && threadRuns; }
     juce::String getLastError() override { return error; }
     int getCurrentBufferSizeSamples() override { return block; }
     double getCurrentSampleRate() override { return rate; }
@@ -747,6 +883,10 @@ public:
     std::shared_ptr<int> client;
     std::weak_ptr<int> stream;
     std::array<float, 480> left {}, right {};
+    /** Windows ends the stream or changes its rate while the application
+        prepares: the device's thread leaves its loop, and what JUCE does about
+        it (close() or rateChanged()) comes with a later message. */
+    bool endsDuringStart = false;
 
 private:
     juce::AudioIODeviceCallback* callback = nullptr;
@@ -754,7 +894,7 @@ private:
     juce::String error;
     double rate = 48000.0;
     int block = 480;
-    bool playing = false;
+    bool playing = false, threadRuns = false;
 };
 
 /** Holds the stream as the Windows room does; the device's time stands still unless a test moves it. */
@@ -781,13 +921,22 @@ struct StreamRoom final : flub::platform::OutputRoom
 
 struct StreamType final : juce::AudioIODeviceType
 {
-    StreamType() : juce::AudioIODeviceType ("Streams") {}
+    /** `firstEnds`: the first device's stream ends during its start (StreamDevice::endsDuringStart). */
+    explicit StreamType (bool firstEnds = false) : juce::AudioIODeviceType ("Streams"), endsDuringStart (firstEnds) {}
     void scanForDevices() override {}
     juce::StringArray getDeviceNames (bool inputs) const override { return inputs ? juce::StringArray() : juce::StringArray { "Stream" }; }
     int getDefaultDeviceIndex (bool) const override { return 0; }
     int getIndexOfDevice (juce::AudioIODevice* d, bool asInput) const override { return d != nullptr && ! asInput ? 0 : -1; }
     bool hasSeparateInputsAndOutputs() const override { return true; }
-    juce::AudioIODevice* createDevice (const juce::String& output, const juce::String&) override { return output == "Stream" ? new StreamDevice() : nullptr; }
+    juce::AudioIODevice* createDevice (const juce::String& output, const juce::String&) override
+    {
+        if (output != "Stream")
+            return nullptr;
+        auto* device = new StreamDevice();
+        device->endsDuringStart = std::exchange (endsDuringStart, false);
+        return device;
+    }
+    bool endsDuringStart;
 };
 
 /** Reads the pacer where the host does: as the device stops. */
@@ -884,6 +1033,89 @@ TEST_CASE ("App: E42e a new buffer size while it plays, a new rate from Windows:
     }
     manager.removeAudioCallback (&reader);
     manager.closeAudioDevice();
+}
+
+TEST_CASE ("App: E42e Windows ends the stream or changes its rate while the application prepares: the wrapper keeps the application, as JUCE's device does")
+{
+    juce::BigInteger outs;
+    outs.setRange (0, 2, true);
+    for (const bool wrapped : { false, true })
+    {
+        StopReader reader;
+        StreamDevice* stream = nullptr;
+        const auto started = [&] (bool ends)
+        {
+            auto own = std::make_unique<StreamDevice>();
+            stream = own.get();
+            std::unique_ptr<juce::AudioIODevice> device = std::move (own);
+            if (wrapped)
+                device = std::make_unique<HoldingDevice> (std::move (device), [stream] (juce::AudioIODevice&) { return std::make_unique<StreamRoom> (*stream); });
+            REQUIRE (device->open ({}, outs, 48000.0, 480).isEmpty());
+            stream->endsDuringStart = ends;
+            reader = {};
+            device->start (&reader);
+            CHECK (device->isPlaying() == ! ends);
+            return device;
+        };
+
+        // Another rate: JUCE opens and starts the device again by itself.
+        auto device = started (true);
+        stream->rateChanged (44100.0);
+        CHECK (device->isPlaying());
+        CHECK (reader.stops == 1);
+        stream->process();
+        CHECK (reader.calls == 1);
+        CHECK (stream->left[7] == 0.5f);
+        device->stop();
+        CHECK (reader.stops == 2);
+        device = nullptr;
+        CHECK (reader.stops == 2);
+
+        // The stream is gone: JUCE closes the device, or it is deleted before that.
+        device = started (true);
+        stream->close();
+        CHECK (reader.stops == 1);
+        device = nullptr;
+        CHECK (reader.stops == 1);
+        device = started (true);
+        device = nullptr;
+        CHECK (reader.stops == 1);
+    }
+
+    // With the engine: it plays on, and keeps nothing of a device that has stopped.
+    for (const bool rateChange : { true, false })
+    {
+        AudioEngineHost host;
+        host.setDeviceWatcher (nullptr);
+        host.setAutomaticBufferSize (false);
+        host.setOutputBufferProbeFactory ([] (juce::AudioIODevice&) { return std::unique_ptr<flub::platform::OutputBufferProbe>(); });
+        host.getDeviceManager().addAudioDeviceType (std::make_unique<HoldingType> (std::make_unique<StreamType> (true), [] (juce::AudioIODevice& d)
+                                                                                  { return std::make_unique<StreamRoom> (dynamic_cast<StreamDevice&> (d)); }));
+        juce::XmlElement saved ("DEVICESETUP");
+        saved.setAttribute ("deviceType", "Streams");
+        saved.setAttribute ("audioOutputDeviceName", "Stream");
+        saved.setAttribute ("audioDeviceBufferSize", 480);
+        host.openDevice (&saved, 0, 2);
+        REQUIRE (host.getDeviceManager().getCurrentAudioDevice() != nullptr);
+        auto& stream = dynamic_cast<StreamDevice&> (flub::platform::unwrapDevice (*host.getDeviceManager().getCurrentAudioDevice()));
+        CHECK (host.getOutputPacerState().period == 480);
+        if (rateChange)
+        {
+            stream.rateChanged (44100.0);
+            const auto callbacks = host.getStatus().callbacks;
+            stream.process();
+            CHECK (host.getStatus().callbacks == callbacks + 1);
+            CHECK (host.getOutputPacerState().sampleRate == 44100.0);
+        }
+        else
+        {
+            stream.close();
+            CHECK (host.getOutputPacerState().period == 0); // the device's own: it goes with the device
+            CHECK (! host.getLatencyInfo().valid);
+        }
+        host.closeDevice();
+        CHECK (host.getOutputPacerState().period == 0);
+    }
 }
 
 TEST_CASE ("App: E42e a device that is stopped while a callback is held back: that is no underrun, and no level fails for it")

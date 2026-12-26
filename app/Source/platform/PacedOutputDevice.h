@@ -142,7 +142,7 @@ private:
     std::unique_ptr<juce::AudioIODevice> inner;
     const OutputRoomFactory makeRoom;
     Proxy proxy { *this };
-    // Set before the inner device starts, cleared after it stopped.
+    // Of the last start(), also after stop() (as JUCE's own device: see start()).
     std::atomic<juce::AudioIODeviceCallback*> target { nullptr };
     // A callback enters with callbackBusy set and leaves again unless it is
     // admitted; the stopping thread clears admitted and then waits for

@@ -790,6 +790,8 @@ void AudioEngineHost::handleAsyncUpdate()
         {
             deviceInputLatency = pendingInputLatency;
             deviceOutputLatency = pendingOutputLatency;
+            if (const auto* device = deviceManager.getCurrentAudioDevice())
+                noteStartedOutput (device->getName());
             configureEngine (pendingSampleRate, pendingBlockSize, true);
             // The callback runs silent until engineReady (release) publishes
             // the guard's gain set here.
@@ -1182,10 +1184,16 @@ void AudioEngineHost::setCaptureEndpoint (int captureId, const juce::String& end
     const auto wanted = getShortDelay() && slot.lanes.canUseEndpoint() ? endpointId : juce::String();
     if (wanted != slot.endpointId)
         closeEndpoint (slot);
-    if (wanted.isEmpty() || (slot.endpointCapture != nullptr && slot.endpointCapture->isRunning()))
+    if (wanted.isEmpty())
         return;
+    const uint64_t now = nowNs() / 1000000;
+    if (slot.endpointCapture != nullptr && slot.endpointCapture->isRunning())
+    {
+        if (now - slot.endpointTriedMs >= kEndpointProvenMs)
+            slot.endpointAttempts = 0; // it works: when it ends one day, that is a new matter
+        return;
+    }
     // New, or it ended by itself (the device went, the audio service restarted).
-    const auto now = juce::Time::getMillisecondCounter();
     if (slot.endpointAttempts > 0 && (slot.endpointAttempts >= kMaxEndpointAttempts || now - slot.endpointTriedMs < kEndpointRetryMs))
         return;
     leaveEndpoint (slot);
@@ -1219,6 +1227,20 @@ void AudioEngineHost::setCaptureEndpoint (int captureId, const juce::String& end
     }
     if (! laneChecker.isThreadRunning() && clock.load() == nullptr)
         laneChecker.startThread (juce::Thread::Priority::normal);
+}
+
+void AudioEngineHost::noteStartedOutput (const juce::String& name)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (std::exchange (startedOutput, name) == name)
+        return;
+    // An app had its output to itself; Flubsound may play there now, and that
+    // device's loopback would bring Flubsound's own sound back. So nothing is
+    // read from one until AppRouting, which knows which device this is, has
+    // looked again.
+    for (auto& slot : captureSlots)
+        if (slot.endpointId.isNotEmpty())
+            closeEndpoint (slot);
 }
 
 void AudioEngineHost::restartCapturesAtDeviceRate()
@@ -2008,6 +2030,7 @@ void AudioEngineHost::audioDeviceAboutToStart (juce::AudioIODevice* device)
         configurePending.store (false, std::memory_order_release);
         deviceInputLatency = device->getInputLatencyInSamples();
         deviceOutputLatency = device->getOutputLatencyInSamples();
+        noteStartedOutput (device->getName());
         configureEngine (sampleRate, blockSize, true);
         applyDeviceStartSafety (device);
         engineReady.store (true, std::memory_order_release);

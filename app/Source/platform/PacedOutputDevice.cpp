@@ -51,17 +51,19 @@ void HoldingDevice::start (juce::AudioIODeviceCallback* callback)
     // callback runs.
     if (inner->isPlaying())
         stop();
+    // Kept until the next start(), as JUCE's device keeps its callback.
+    // isPlaying() may be false right after a start: Windows ended the stream
+    // or changed its rate while the application prepared, and the device's
+    // thread has left. JUCE closes the device then, or opens and starts it
+    // again, by itself: the application has to hear of both.
     target = callback;
     inner->start (&proxy);
-    if (! inner->isPlaying())
-        target = nullptr;
 }
 
 void HoldingDevice::stop()
 {
     release();
     inner->stop(); // waits for the callback in flight, then audioDeviceStopped (innerStopped)
-    target = nullptr;
 }
 
 void HoldingDevice::release() noexcept

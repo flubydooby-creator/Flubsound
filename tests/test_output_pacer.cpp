@@ -262,6 +262,44 @@ TEST_CASE ("Output pacer: a slow start, a PC that slept and the other witness's 
     CHECK (slow.pacer.getState().growths == 1);
 }
 
+TEST_CASE ("Output pacer: a freeze of the whole PC fails no level, between two callbacks or inside one, also when the other witness counts it")
+{
+    // Run, stand still for `seconds`, run on; the meter's count comes a few callbacks after the gap.
+    const auto after = [] (double seconds, bool insideCallback)
+    {
+        Rig rig (480, 1056, 0);
+        uint64_t counted = 0;
+        rig.host = [&counted] (OutputPacer& p) { p.noteUnderruns (counted); if (p.growthWanted()) p.grow(); if (p.shrinkWanted()) p.shrink(); };
+        rig.run (2.0);
+        if (insideCallback)
+            rig.callbackMs = [&rig, seconds] (double) { rig.callbackMs = [] (double) { return 0.5; }; return 1000.0 * seconds; };
+        else
+            rig.t += seconds;
+        rig.once();
+        rig.run (0.06);
+        counted = 1;
+        rig.run (2.0);
+        return rig.pacer.getState();
+    };
+    for (const bool inside : { false, true })
+        for (const double seconds : { 0.7, 3.0 })
+        {
+            const auto s = after (seconds, inside);
+            CHECK (s.spare == 0);
+            CHECK (s.failedLevels == 0u);
+            CHECK (s.growths == 0);
+            CHECK (s.misses == 0);
+        }
+    // A callback 0.2 s late is still a late callback, counted once.
+    for (const bool inside : { false, true })
+    {
+        const auto s = after (0.2, inside);
+        CHECK (s.spare == 1);
+        CHECK (s.failedLevels == 1u);
+        CHECK (s.misses == 1);
+    }
+}
+
 TEST_CASE ("Output pacer: a remembered level from the first callback, the whole buffer on request and back, one block on request")
 {
     Rig rig (480, 1056, 0);

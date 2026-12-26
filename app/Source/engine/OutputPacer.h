@@ -19,6 +19,9 @@
 //     one block more at once. The device played a gap, so the capture FIFO
 //     holds that block already and nothing else is lost. The level that
 //     failed is not used again while this pacer lives (forget() clears it).
+//     A gap of more than kMaxEmptyPasses passes is no late callback but a PC
+//     that stood still or slept, which no level covers: neither witness's
+//     count of it makes one fail.
 //   * a callback that ended within kReserve of a period of its deadline: one
 //     block more, as soon as the caller has it to spare (growthWanted() /
 //     grow(): the capture FIFO saves the block up first, so growing costs no
@@ -208,11 +211,13 @@ public:
             else
             {
                 // More time than the blocks taken account for: passes that
-                // found nothing. (Many of them: the PC slept.)
+                // found nothing. (Many of them: the PC stood still.)
                 const double empty = std::floor ((now - gridNs) / periodNs);
                 gridNs = empty > kMaxEmptyPasses ? now : gridNs + empty * periodNs;
                 gridNs += kGridLeak * (now - gridNs);
-                if (empty >= 1.0 && empty <= kMaxEmptyPasses && settleNs <= 0.0)
+                if (empty > kMaxEmptyPasses)
+                    sinceMissNs = 0.0; // the other witness is about to count this gap: seen, and no level's fault
+                else if (empty >= 1.0 && settleNs <= 0.0)
                     missed();
             }
         }
@@ -225,13 +230,15 @@ public:
     {
         written += format.period;
         const double lateNs = std::max (0.0, static_cast<double> (nowNs - originNs) - gridNs);
-        worstLateNs = std::max (worstLateNs, lateNs);
+        const bool stoodStill = lateNs > kMaxEmptyPasses * periodNs; // the whole PC, in the middle of this callback
+        if (! stoodStill)
+            worstLateNs = std::max (worstLateNs, lateNs);
         if (const auto us = static_cast<uint32_t> (std::min (4.0e9, 0.001 * lateNs)); us > latestUsStat.load (std::memory_order_relaxed))
             latestUsStat.store (us, std::memory_order_relaxed);
         cleanNs += periodNs;
         if (settleNs > 0.0)
             settleNs -= periodNs;
-        else if (level < full && lateNs > deadlineNs (level) - kReserve * periodNs)
+        else if (! stoodStill && level < full && lateNs > deadlineNs (level) - kReserve * periodNs)
         {
             // Too close: in time, but a little later would have been a gap.
             // (Past the deadline it is one: missed(), with the next callback.)
@@ -362,7 +369,7 @@ private:
         any device's clock drifts (200 ppm: 0.4 ms off at most). */
     static constexpr double kGridLeak = 0.005;
     static constexpr uint32_t kLevelBits = (1u << (kMaxSpare + 1)) - 1;
-    /** More passes than this without a block are no late callback (the PC slept). */
+    /** More passes than this without a block are no late callback (the PC stood still, or slept). */
     static constexpr double kMaxEmptyPasses = 50.0;
     /** The other witness counts a gap up to this much after the pacer did. */
     static constexpr double kWitnessNs = 0.25e9;

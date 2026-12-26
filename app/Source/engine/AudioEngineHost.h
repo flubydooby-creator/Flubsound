@@ -958,9 +958,13 @@ public:
         AppRouting sees it: with setShortDelay on, its sound is read from
         there as soon as both are proven equal. Message thread; cheap when
         nothing changed. An endpoint that cannot be captured is tried again
-        after kEndpointRetryMs, kMaxEndpointAttempts times. */
+        after kEndpointRetryMs, kMaxEndpointAttempts times; one that ran for
+        kEndpointProvenMs before it ended starts afresh, at once.
+        When Flubsound's own output becomes another device, every endpoint is
+        let go before that one plays (it may be that very device): name it
+        again. */
     void setCaptureEndpoint (int captureId, const juce::String& endpointId);
-    static constexpr juce::uint32 kEndpointRetryMs = 30000;
+    static constexpr juce::uint32 kEndpointRetryMs = 30000, kEndpointProvenMs = 60000;
     static constexpr int kMaxEndpointAttempts = 3;
 
     /** Starts capturing a process (tree) into a strip. Message thread. Returns
@@ -1203,7 +1207,7 @@ private:
         std::unique_ptr<flub::platform::EndpointLoopbackCapture> endpointCapture;
         juce::String endpointId, endpointError;
         int endpointAttempts = 0;
-        juce::uint32 endpointTriedMs = 0;
+        uint64_t endpointTriedMs = 0;      // nowNs()'s clock
         bool checked = false;              // laneChecker services it
         // A 5.1 / 7.1 capture read by a stereo strip (moved there with
         // setCaptureStrip, or the layout changed under it) is folded here as
@@ -1440,6 +1444,8 @@ private:
     uint64_t nowNs() const noexcept;
     void closeEndpoint (CaptureSlot& slot);
     void leaveEndpoint (CaptureSlot& slot); // its lane is not used from now on, and nothing known about it holds
+    juce::String startedOutput;             // the output device that started last (message thread)
+    void noteStartedOutput (const juce::String& name);
 
     // DEVICE INPUT
     std::function<bool (const juce::String&)> inputNeeded;
