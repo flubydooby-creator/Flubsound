@@ -5,6 +5,7 @@
 //                [--type "<device type>"] [--buffer <samples>|min] [--rate <Hz>]
 //                [--minutes <m>] [--report <file.json>] [--profile ...]
 //                [--audible] [--stall <seconds>:<ms>] [--allow-audible]
+//                [--full-buffers] [--capture-endpoint]
 //
 // What is soaked is the way a game or a player takes: another program plays,
 // Windows hands Flubsound a copy of that program's sound (process loopback),
@@ -35,6 +36,11 @@
 //                source's own underruns (those are not Flubsound's).
 //   The comparison is the referee: a click in the engine's output with no
 //   break in the capture and none after the FIFO is the processing's.
+// * --capture-endpoint (docs/11 E42e): what an app with an output to itself
+//   gets - the capture may also read --capture-source itself, the shorter way.
+//   Every 2 s it is checked that no other program plays there; the comparison
+//   with the programme still judges the per-app capture, the detector what is
+//   heard. The report's "lanes" says which way was heard.
 // * One clock or two: with the source and --device on the same output both
 //   ends follow one clock, so the drift correction has nothing to correct
 //   and a fault that needs two clocks cannot show; the report says so.
@@ -175,6 +181,9 @@ public:
         /** Clock::Virtual: called before every block of the virtual device,
             for the source's and the capture's own progress. */
         std::function<void (int numFrames)> beforeBlock;
+        /** --capture-endpoint: the id of --capture-source while only the
+            source plays there, else empty; empty function: the platform's. */
+        std::function<std::string (uint32_t sourceProcess)> soloEndpoint;
         double timeoutSeconds = 20.0;                   // for the source, the capture and the first sound, each
     };
 
@@ -216,6 +225,7 @@ private:
     void beginRun();
     void drain();
     void sampleStatus (bool force);
+    void offerEndpoint();
     void release();
     void finish (const juce::String& reason);
     void buildReport (const juce::String& reason);
@@ -248,6 +258,11 @@ private:
 
     // The FIFO and the packets
     DriftCompensatedFifo::Stats fifo, fifo0;
+    CaptureLanes::State lanes;                                // docs/11 E42e
+    std::unique_ptr<flub::platform::AppAudioRouter> sessions; // --capture-endpoint: read only
+    double lastSoloMs = -1.0e9;
+    std::string endpointGiven;
+    juce::String endpointError;
     flub::platform::CaptureGaps gaps, gaps0;
     bool settled = false, captureRunning = true;
     double ppmMin = 0.0, ppmMax = 0.0, ppmSum = 0.0;

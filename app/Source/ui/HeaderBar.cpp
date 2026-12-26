@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "engine/DropoutText.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace flub::app::ui
@@ -561,19 +562,36 @@ juce::String HeaderBar::formatLatencyReadout (const LatencyInfo& info)
 {
     if (! info.valid)
         return "--";
-    return (info.estimated ? "~" : "") + juce::String (info.readoutMs(), 1) + " ms"; // docs/13 S15: the longest path
+    // docs/13 S15: the longest path. Whole milliseconds while Windows' app
+    // capture is in it with its typical delay (docs/11 E42e: another one, up
+    // to 5 ms off, at every start).
+    const auto* path = info.longestPath();
+    const bool typical = path != nullptr && path->routeMs > 0.0 && ! path->routeMeasured;
+    return (info.estimated ? "~" : "") + (typical ? juce::String (juce::roundToInt (info.readoutMs())) : juce::String (info.readoutMs(), 1)) + " ms";
 }
 
 juce::String HeaderBar::describeLatencyPath (const LatencyInfo::Path& path, const juce::String& stripName)
 {
     const auto ms = [] (double v) { return juce::String (v, 1); };
     juce::String t;
-    t << stripName << (path.source == LatencyInfo::Path::Source::AppCapture ? " from app capture: capture buffer " : " from the device input: device in ")
-      << ms (path.sourceMs) << " + engine " << ms (path.engineMs) << " + device out " << ms (path.outputMs);
+    t << stripName;
+    if (path.source == LatencyInfo::Path::Source::AppCapture)
+    {
+        // docs/11 E42e: how the app's sound gets here, then how long it waits.
+        t << (path.routeDirect ? " from the app's own output device: " : " from app capture: ");
+        if (path.routeMs > 0.0)
+            t << "Windows' app capture " << (path.routeMeasured ? "" : "~") << ms (path.routeMs) << " + ";
+        t << "capture buffer ";
+    }
+    else
+    {
+        t << " from the device input: device in ";
+    }
+    t << ms (path.sourceMs) << " + engine " << ms (path.engineMs) << " + device out " << ms (path.outputMs);
     if (path.graphMs > 0.0)
         t << " + audio graph " << ms (path.graphMs);
-    if (path.osBufferMs > 0.0)
-        t << " + Windows' buffer ~" << ms (path.osBufferMs);
+    if (path.osBufferMs >= 0.05)
+        t << " + Windows' buffer " << (path.osBufferMeasured ? "" : "~") << ms (path.osBufferMs);
     return t << " = " << ms (path.totalMs()) << " ms";
 }
 
@@ -601,16 +619,21 @@ juce::String HeaderBar::describeLatency (const LatencyInfo& info, const juce::St
         t << "\nNo source feeds a strip: engine " << num (info.engineMs) << " + device out " << num (info.deviceOutputMs);
         if (info.graphQuantumMs > 0.0)
             t << " + audio graph " << num (info.graphQuantumMs);
-        if (info.osBufferMs > 0.0)
-            t << " + Windows' buffer ~" << num (info.osBufferMs);
+        if (info.osBufferMs >= 0.05)
+            t << " + Windows' buffer " << (info.osBufferEstimated ? "~" : "") << num (info.osBufferMs);
         t << " = " << ms (info.readoutMs());
     }
+    if (std::any_of (info.paths.begin(), info.paths.begin() + std::min (info.numPaths, static_cast<int> (info.paths.size())),
+                     [] (const LatencyInfo::Path& p) { return p.routeMs > 0.0 && ! p.routeMeasured; }))
+        t << "\nWindows' app capture is late by another amount at every start (32 to 47 ms measured, ~39 is typical). An app that is alone on a "
+             "silent output is read from that output instead, without this delay (Settings > Routing).";
     if (! info.deviceInputUsed && info.deviceInputMs > 0.0)
         t << "\nThe device input (" << ms (info.deviceInputMs) << ") is open but feeds no strip, so it is on no path.";
     if (info.estimated)
         t << "\nEstimated: the device figures are what the driver reports"
-          << (info.osBufferMs > 0.0 ? juce::String (", Windows' shared buffer beyond them is estimated (about "
-                                                      + juce::String (LatencyInfo::kWasapiSharedBufferPeriods, 1) + " periods in all, one reported)")
+          << (! info.osBufferEstimated && info.osBufferMs >= 0.05 ? juce::String (", Windows' buffer beyond them is read while it runs") : juce::String())
+          << (info.osBufferEstimated ? juce::String (", Windows' shared buffer beyond them is estimated (about "
+                                                      + juce::String (LatencyInfo::kWasapiSharedBufferPeriods, 1) + " periods)")
                                     : juce::String())
           << "; wireless links, Bluetooth codecs and the app's own buffering are not included.";
 

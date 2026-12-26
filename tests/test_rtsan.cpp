@@ -433,6 +433,38 @@ static_assert (std::is_same_v<decltype (&flub::app::OutputUnderrunMeter::callbac
 static_assert (std::is_same_v<decltype (&flub::platform::CaptureContinuity::packet),
                               void (flub::platform::CaptureContinuity::*) (uint64_t, bool, const float*, int, int) noexcept FLUB_NONBLOCKING>);
 
+// The short delay (docs/11 E42e, tests/test_output_pacer.cpp,
+// test_drift_fifo_locked.cpp and test_capture_lanes.cpp drive it): the output
+// pacer at every device callback, the captures' FIFOs and lanes per callback
+// and per packet.
+#include "../app/Source/engine/CaptureLanes.h"
+#include "../app/Source/engine/OutputPacer.h"
+
+namespace
+{
+using Pacer = flub::app::OutputPacer;
+using Lanes = flub::app::CaptureLanes;
+using Fifo = flub::app::DriftCompensatedFifo;
+template <typename Expected, typename Actual>
+constexpr bool isCallable (Actual) { return std::is_same_v<Expected, Actual>; }
+static_assert (isCallable<bool (Pacer::*) (int) const noexcept FLUB_NONBLOCKING> (&Pacer::ready));
+static_assert (isCallable<void (Pacer::*) (uint64_t, int) noexcept FLUB_NONBLOCKING> (&Pacer::callbackBegins));
+static_assert (isCallable<void (Pacer::*) (uint64_t) noexcept FLUB_NONBLOCKING> (&Pacer::callbackEnds));
+static_assert (isCallable<void (Pacer::*) (uint64_t) noexcept FLUB_NONBLOCKING> (&Pacer::noteUnderruns));
+static_assert (isCallable<bool (Pacer::*)() const noexcept FLUB_NONBLOCKING> (&Pacer::growthWanted));
+static_assert (isCallable<void (Pacer::*)() noexcept FLUB_NONBLOCKING> (&Pacer::grow));
+static_assert (isCallable<bool (Pacer::*)() const noexcept FLUB_NONBLOCKING> (&Pacer::shrinkWanted));
+static_assert (isCallable<void (Pacer::*)() noexcept FLUB_NONBLOCKING> (&Pacer::shrink));
+static_assert (isCallable<void (Lanes::*) (const float*, int, int, uint64_t) noexcept FLUB_NONBLOCKING> (&Lanes::pushProcess));
+static_assert (isCallable<void (Lanes::*) (const float*, int, int, uint64_t) noexcept FLUB_NONBLOCKING> (&Lanes::pushEndpoint));
+static_assert (isCallable<bool (Lanes::*) (float* const*, int, int, bool, uint64_t) noexcept FLUB_NONBLOCKING> (&Lanes::pull));
+static_assert (isCallable<void (Lanes::*) (double) noexcept FLUB_NONBLOCKING> (&Lanes::setExtraDelay));
+static_assert (isCallable<void (Lanes::*) (double) noexcept FLUB_NONBLOCKING> (&Lanes::shiftDelay));
+static_assert (isCallable<bool (Lanes::*)() const noexcept FLUB_NONBLOCKING> (&Lanes::isSettled));
+static_assert (isCallable<bool (Fifo::*) (const Fifo&, int64_t, uint64_t) noexcept FLUB_NONBLOCKING> (&Fifo::startAligned));
+static_assert (isCallable<void (Fifo::*) (int) noexcept FLUB_NONBLOCKING> (&Fifo::hold));
+} // namespace
+
 // The app's live latency probe (docs/11 E42d, app/Source/engine): the
 // device callback plays and records it (tests/app/test_app_latency_measure.cpp
 // counts its allocations and locks: none).

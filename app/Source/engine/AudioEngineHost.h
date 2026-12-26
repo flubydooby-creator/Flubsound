@@ -259,6 +259,38 @@
 //   device opened at from the saved state was the user's pick (the app never
 //   asked for one before), so Automatic starts off and keeps it.
 //
+// SHORT DELAY (docs/11 E42e; setShortDelay, default on)
+//   Three things keep little sound waiting, each only as far as the PC keeps
+//   up, and each falling back to what was before by itself:
+//   * the output: a shared-mode Windows output is not kept full
+//     (platform/PacedOutputDevice.h, OutputPacer.h). servicePacer(), at the
+//     end of every callback, gives it one block more when a callback came too
+//     close to its deadline - once the captures have saved that block up
+//     (their FIFOs read up to 0.1 % slower for some seconds), so nothing is
+//     lost - and takes one back after half an hour without one. An underrun
+//     gives it one at once. The blocks a device needed are remembered
+//     (getOutputSpares) and it starts with them; a level that ran dry is not
+//     tried again for kOutputFailureDays (getOutputFailures). While a strip
+//     reads the device input, or with the switch off, the output is kept full
+//     as JUCE does.
+//   * the captures' FIFOs regulate their delay instead of their level
+//     (DriftCompensatedFifo's DELAY-LOCKED).
+//   * an app that has a silent output device of its own is read from that
+//     device instead of Windows' per-process capture, which is some 40 ms
+//     later (CaptureLanes.h; AppRouting calls setCaptureEndpoint). A slow
+//     thread (laneChecker) proves that both are the same sound.
+//
+// DEVICE INPUT (docs/11 E42e; setInputNeeded)
+//   An input device that nothing reads is not opened: no microphone in use,
+//   and the output's own buffer sizes instead of what both can do. It opens
+//   when the hook says a strip reads it, when the user picks one in Settings
+//   (remembered: flubInputPicked in the device state) and for a latency
+//   measurement (borrowInput); never when the user picked none. What it would
+//   be is getInputDeviceName() (flubInputDeviceName in the device state).
+//   Without a hook, and for device types whose inputs are not a device of
+//   their own (PipeWire, JACK, ASIO), the input opens with the output as
+//   JUCE does it.
+//
 // LATENCY PROBE (docs/11 E42d; LatencyMeasurement.h)
 //   startLatencyProbe() hands one or two latency::ProbeSessions (Both: device
 //   only, then through Flubsound, chained) to the audio thread, one atomic
@@ -280,6 +312,7 @@
 #pragma once
 
 #include "BufferPolicy.h"
+#include "CaptureLanes.h"
 #include "DriftCompensatedFifo.h"
 #include "LatencyMeasurement.h"
 #include "ListeningSlot.h"
@@ -291,6 +324,7 @@
 #include "flub/dsp/Bs775Fold.h"
 #include "flub/engine/MixEngine.h"
 #include "platform/OutputBufferProbe.h"
+#include "platform/PacedOutputDevice.h"
 #include "platform/PlatformServices.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -335,7 +369,7 @@ struct LatencyInfo
     int deviceInputSamples = 0, deviceOutputSamples = 0, engineSamples = 0;
     double deviceInputMs = 0.0, deviceOutputMs = 0.0, engineMs = 0.0;
     double graphQuantumMs = 0.0;  // a known audio-graph quantum above the device (setGraphQuantumMs), 0 if unknown
-    double captureBufferMs = 0.0; // extra FIFO latency of per-app capture streams (max over captures)
+    double captureBufferMs = 0.0; // how long per-app captured sound waits in its FIFO, with the resampler's delay (max over captures)
     double totalMs = 0.0;         // device input + device output + engine + graph quantum
     int numStrips = 0;
     std::array<Strip, flub::MixEngine::kMaxStrips> strips {};
@@ -353,12 +387,20 @@ struct LatencyInfo
         };
         Source source = Source::DeviceInput;
         int strip = -1;
-        double sourceMs = 0.0;   // device input (reported) or capture buffer (FIFO target + resampler delay)
+        double sourceMs = 0.0;   // device input (reported) or capture buffer (the FIFO's wait + resampler delay)
         double engineMs = 0.0;   // the strip's output latency in the engine (Strip::outputMs)
         double outputMs = 0.0;   // device output (reported)
         double graphMs = 0.0;    // the audio graph's quantum, when known (graphQuantumMs)
         double osBufferMs = 0.0; // the OS's own output buffering the driver does not report (osBufferMs)
-        double totalMs() const noexcept { return sourceMs + engineMs + outputMs + graphMs + osBufferMs; }
+        /** docs/11 E42e: how late the OS hands a captured app's sound over
+            (AppCapture): Windows' per-app capture, measured against the
+            app's own output device where that could be compared, else what is
+            typical (ProcessLoopbackCapture::getTypicalDelayMs); 0 when it is
+            read from that device. */
+        double routeMs = 0.0;
+        bool routeMeasured = false, routeDirect = false;
+        bool osBufferMeasured = false; // LatencyInfo::osBufferEstimated == false
+        double totalMs() const noexcept { return routeMs + sourceMs + engineMs + outputMs + graphMs + osBufferMs; }
     };
     std::array<Path, 2 * flub::MixEngine::kMaxStrips> paths {};
     int numPaths = 0; // device-input paths (strip order), then capture paths (strip order)
@@ -367,18 +409,26 @@ struct LatencyInfo
         path, and deviceInputMs is left out of every figure but totalMs. */
     bool deviceInputUsed = false;
     /** docs/13 S15: what Windows' shared-mode output buffer holds beyond the
-        one period the driver reports, (kWasapiSharedBufferPeriods - 1)
-        periods, for the shared "Windows Audio" types; 0 for every other
-        type (exclusive mode, ASIO, CoreAudio, ALSA, JACK, PipeWire report
-        their own buffer). An estimate (osBufferEstimated). */
+        one period the driver reports, for the shared "Windows Audio" types;
+        0 for every other type (exclusive mode, ASIO, CoreAudio, ALSA, JACK,
+        PipeWire report their own buffer). Read from the stream while it runs
+        (docs/11 E42e: what was still queued as the last callback began);
+        where that is not possible an estimate, kWasapiSharedBufferPeriods
+        periods (osBufferEstimated). */
     double osBufferMs = 0.0;
     bool osBufferEstimated = false;
+    /** docs/11 E42e: the output is not kept full (outputSpare blocks of
+        outputFull wait beside the one that is taken next). */
+    bool outputHeldBack = false;
+    int outputSpare = 0, outputFull = 0;
     /** WASAPI's shared buffer in periods: 1056 frames for a 480-frame period
         on the owner's endpoints (read-only query, docs/11 E42 Status
-        2026-10-07; docs/01 section 5). */
+        2026-10-07; docs/01 section 5). Kept full, all of it is still queued
+        when a callback begins: a block waits for it and for the period it
+        is part of (measured, docs/11 E42e). */
     static constexpr double kWasapiSharedBufferPeriods = 2.2;
     /** osBufferMs for a device of type `deviceType` with this period:
-        (kWasapiSharedBufferPeriods - 1) periods for "Windows Audio" and
+        kWasapiSharedBufferPeriods periods for "Windows Audio" and
         "Windows Audio (Low Latency Mode)", else 0. */
     static double estimateOsBufferMs (const juce::String& deviceType, int blockSize, double sampleRate) noexcept;
 
@@ -939,6 +989,26 @@ public:
     using CaptureFactory = std::function<std::unique_ptr<flub::platform::ProcessLoopbackCapture>()>;
     void setCaptureFactory (CaptureFactory factory);
 
+    /** docs/11 E42e: the second way to a captured app's sound (CaptureLanes.h).
+        Defaults to the platform's (Windows only); tests inject their own;
+        a factory that returns nullptr = none. Before starting captures. */
+    using EndpointCaptureFactory = std::function<std::unique_ptr<flub::platform::EndpointLoopbackCapture>()>;
+    void setEndpointCaptureFactory (EndpointCaptureFactory factory);
+    /** A clock of the test's own (ns) for the callbacks, the packets and the
+        pacer's rhythm, before the device opens. The capture check then runs
+        only when serviceCaptures() is called (every CaptureLanes::kServiceMs
+        of that clock). */
+    void setClock (uint64_t (*now)());
+    void serviceCaptures();
+    /** The output device that capture's app has to itself (empty: none), as
+        AppRouting sees it: with setShortDelay on, its sound is read from
+        there as soon as both are proven equal. Message thread; cheap when
+        nothing changed. An endpoint that cannot be captured is tried again
+        after kEndpointRetryMs, kMaxEndpointAttempts times. */
+    void setCaptureEndpoint (int captureId, const juce::String& endpointId);
+    static constexpr juce::uint32 kEndpointRetryMs = 30000;
+    static constexpr int kMaxEndpointAttempts = 3;
+
     /** Starts capturing a process (tree) into a strip. Message thread. Returns
         a capture id >= 0, or -1 with `error` set. */
     int startProcessCapture (int strip, uint32_t processId, juce::String& error);
@@ -955,8 +1025,10 @@ public:
         bool running = false;
         double sampleRate = 0.0;   // the rate the capture delivers (the device rate, see restartCapturesAtDeviceRate)
         juce::String restartError; // non-empty while a restart at a new device rate is failing
-        DriftCompensatedFifo::Stats stats;
+        DriftCompensatedFifo::Stats stats; // of the lane that is heard
         flub::platform::CaptureGaps gaps; // docs/13 S12: lost by the OS before the FIFO
+        CaptureLanes::State lanes;        // docs/11 E42e
+        juce::String endpointError;       // why the app's own device cannot be read
     };
     std::vector<CaptureInfo> getCaptures() const;
     /** Starts a new window for the FIFO level range of every capture
@@ -1076,6 +1148,49 @@ public:
     /** False for the types whose buffer the host leaves alone (see DEVICE BUFFER SIZE). */
     static bool managesBufferSize (const juce::String& deviceTypeName);
 
+    // =========================================================================
+    // Short delay and device input (message thread; see SHORT DELAY, DEVICE INPUT)
+    // =========================================================================
+    /** Settings > Audio "Keep the delay short". Applied while playing. */
+    void setShortDelay (bool on);
+    bool getShortDelay() const noexcept { return shortDelay.load (std::memory_order_relaxed); }
+    /** The spare blocks each output needed, "<type>|<output>|<buffer>" ->
+        blocks, for persistence (onBufferChoiceChanged says when). */
+    const std::map<juce::String, int>& getOutputSpares() const noexcept { return outputSpares; }
+    void setOutputSpares (std::map<juce::String, int> spares) { outputSpares = std::move (spares); }
+    /** The levels each output ran dry with, by the same key, for persistence:
+        packOutputFailures (OutputPacer::State::failedLevels, the day of the
+        latest). A device starts without them kOutputFailureDays later. */
+    const std::map<juce::String, int>& getOutputFailures() const noexcept { return outputFailures; }
+    void setOutputFailures (std::map<juce::String, int> failures) { outputFailures = std::move (failures); }
+    static constexpr int kOutputFailureDays = 28;
+    static int today() noexcept { return static_cast<int> (juce::Time::currentTimeMillis() / 86400000); } // since 1970
+    static int packOutputFailures (uint32_t levels, int day) noexcept { return (day << 8) | static_cast<int> (levels & 0xffu); }
+    /** The pacer's state; running == false without one. */
+    OutputPacer::State getOutputPacerState() const noexcept;
+    /** One more block for the output, as the first step of the overload
+        back-off: true when there was one to give. */
+    bool addOutputSpare();
+    /** How long an input block waits for the callback that gets it because
+        the output is held back (frames): a latency measurement's, never the
+        listener's. */
+    int getHeldInputSamples() const noexcept;
+
+    /** Says whether anything reads the input device `inputName` (see DEVICE
+        INPUT). Before openDevice(); refreshInput() when its answer may have
+        changed (`asked`: by the user's wish for the input, which takes back a
+        "none" in the input list). nullptr: the input always opens. */
+    void setInputNeeded (std::function<bool (const juce::String& inputName)> needed);
+    void refreshInput (bool asked = false);
+    /** The input device that is open, or would be. */
+    juce::String getInputDeviceName() const;
+    bool isInputOpen() const;
+    /** Opens the input for a measurement (true: it is open now), or lets it
+        go again. Re-opens the device when that changes it. */
+    bool borrowInput (bool borrow);
+    /** An input could be opened (borrowInput). */
+    bool hasInputToBorrow() const;
+
     /** Called on the message thread when raiseBufferOneStep() changed a
         floor, or when setAutomaticBufferSizeFromSavedState() was decided. */
     std::function<void()> onBufferChoiceChanged;
@@ -1118,7 +1233,7 @@ public:
 private:
     struct CaptureSlot
     {
-        DriftCompensatedFifo fifo;
+        CaptureLanes lanes;
         std::unique_ptr<flub::platform::ProcessLoopbackCapture> capture;
         std::atomic<int> strip { -1 };
         std::atomic<bool> live { false }; // audio thread may read the FIFO
@@ -1130,6 +1245,12 @@ private:
         juce::String restartError;
         bool quarantined = false;          // released while a callback was stalled (see waitForAudioThreadToPass)
         uint64_t quarantineCounter = 0;    // callbackCounter when it was released
+        // docs/11 E42e: the app's own output device (guarded by laneLock where laneChecker looks).
+        std::unique_ptr<flub::platform::EndpointLoopbackCapture> endpointCapture;
+        juce::String endpointId, endpointError;
+        int endpointAttempts = 0;
+        juce::uint32 endpointTriedMs = 0;
+        bool checked = false;              // laneChecker services it
         // A 5.1 / 7.1 capture read by a stereo strip (moved there with
         // setCaptureStrip, or the layout changed under it) is folded here as
         // the chain folds its own 5.1 / 7.1 input (docs/11 E01, E27), not cut
@@ -1171,7 +1292,7 @@ private:
     void clearRemovedStrips() noexcept;
     void dispose (EngineInstance* instance);
     void processBlock (const float* const* inputs, int numInputs, float* const* outputs, int numOutputs, int numSamples,
-                       StripSignalSource* offlineSource) noexcept;
+                       StripSignalSource* offlineSource, uint64_t captureNowNs = 0) noexcept;
     void beginPendingSwap() noexcept;
     void mixSwap (const flub::AudioBlock& mix, int numSamples) noexcept;
     void applyPendingMixSettings (EngineInstance& instance) noexcept;
@@ -1184,7 +1305,7 @@ private:
     bool isSlotQuarantined (CaptureSlot& slot) noexcept;
     bool startCaptureInSlot (CaptureSlot& slot, flub::platform::ProcessLoopbackCapture& capture, uint32_t processId, std::string& error);
     void prepareCaptureFold (CaptureSlot& slot);
-    void pullCapture (CaptureSlot& slot, int strip, const flub::AudioBlock& block, bool addToBlock) noexcept;
+    void pullCapture (CaptureSlot& slot, int strip, const flub::AudioBlock& block, bool addToBlock, uint64_t nowNs) noexcept;
     void applyDeviceStartSafety (juce::AudioIODevice* device);
     void setSafetyState (DeviceSafetyState next);
     void applyGuardToOutput (float* const* outputs, int numOutputs, int numSamples, bool muted) noexcept;
@@ -1198,7 +1319,7 @@ private:
     void updateFallbackState();
     void scheduleRecovery (const juce::String& reason, int delayMs, bool checkHealth);
 
-    juce::AudioDeviceManager deviceManager;
+    flub::platform::PacedDeviceManager deviceManager; // JUCE's, its shared Windows outputs held back (SHORT DELAY)
     std::vector<flub::StripConfig> layout;
 
     // ---- Engine instances ---------------------------------------------------------
@@ -1340,7 +1461,45 @@ private:
     OutputUnderrunMeter underrunMeter;
     std::atomic<bool> underrunsMeasured { false };
     OutputUnderrunMeter::Counts underrunsAtStart; // message thread: the counts when the device started
-    void setOutputProbe (std::unique_ptr<flub::platform::OutputBufferProbe> probe, double sampleRate);
+    void setOutputProbe (std::unique_ptr<flub::platform::OutputBufferProbe> probe, double sampleRate, double minLossSeconds);
+
+    // SHORT DELAY
+    std::atomic<bool> shortDelay { true };
+    std::atomic<OutputPacer*> outputPacer { nullptr }; // the running device's, from its start to its stop
+    std::map<juce::String, int> outputSpares;
+    std::map<juce::String, int> outputFailures;
+    juce::String outputSpareKey;        // of the running device, empty when its output is kept full
+    bool outputChoiceUnreported = false; // onBufferChoiceChanged is due
+    int growthWaitBlocks = 0;    // audio thread: callbacks a growth has waited for the captures
+    void servicePacer (OutputPacer& pacer) noexcept;
+    void rememberOutputSpare();
+    void noteOutputSpare(); // the maps only; the device may be stopping
+
+    EndpointCaptureFactory endpointCaptureFactory;
+    bool endpointCaptureInjected = false;
+    juce::CriticalSection laneLock; // laneChecker against the message thread's changes of a slot
+    struct LaneChecker final : juce::Thread
+    {
+        explicit LaneChecker (AudioEngineHost& h) : juce::Thread ("Flubsound capture check"), host (h) {}
+        void run() override;
+        AudioEngineHost& host;
+    };
+    LaneChecker laneChecker { *this };
+    std::atomic<uint64_t (*)()> clock { nullptr }; // nullptr: the steady clock
+    uint64_t nowNs() const noexcept;
+    void closeEndpoint (CaptureSlot& slot);
+    void leaveEndpoint (CaptureSlot& slot); // its lane is not used from now on, and nothing known about it holds
+
+    // DEVICE INPUT
+    std::function<bool (const juce::String&)> inputNeeded;
+    juce::String rememberedInput, lastExplicitInput;
+    bool inputPicked = false, inputDeclined = false; // the user chose this one / "none"
+    bool inputBorrowed = false, inputOpenedByPolicy = false;
+    bool inputSeenOpen = false; // at the last look: who changed it since?
+    bool wantsInput() const;
+    /** The type's input devices are devices of their own. */
+    static bool inputIsSeparate (const juce::AudioIODeviceType* type);
+    bool inputIsSeparate() const;
 
     void readDeviceChannelMap (juce::AudioIODevice& device);
     std::array<int, flub::kMaxChannels> stripInputOrder (int firstInput, int stripChannels, bool alsaOrder) const noexcept;

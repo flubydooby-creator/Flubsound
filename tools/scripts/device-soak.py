@@ -28,6 +28,10 @@ The rows (--rows picks them by name, comma separated; default: the first three):
 always, and nothing can be heard (docs/13 S12). A capture row is always
 silent on --device; its source is heard on --capture-source.
 
+--full-buffers runs every row with "Keep the delay short" off (docs/11 E42e:
+the output as full as JUCE keeps it), to compare; --capture-endpoint lets the
+capture row read the source's own output too.
+
 Use an output nothing is connected to (or nobody listens to): the soak
 plays generated music and a game scene at -6 dB with automation, which
 reaches full scale (the 7.1 fold over 0 dBFS, strip gain up to +6 dB,
@@ -75,6 +79,16 @@ def run_row(app, device, name, extra, minutes, seed, out_dir, interval):
     return code, data, time.time() - started
 
 
+def delay_text(data):
+    d = data.get("delay")
+    if d is None:
+        return ""
+    o = d["output"]
+    held = (f", {o['spareBlocks']}/{o['fullBlocks']} blocks, {o['growths']} growths, latest {o['latestReadyMs']:.1f} ms"
+            if o["paced"] else "")
+    return f"  delay {d['readoutMs']:.1f} ms (output {o['waitMs']:.1f}{held})"
+
+
 def row_line(name, code, data):
     if data is None:
         return f"{name:12s} exit {code}: no report (see {name}.log)"
@@ -86,7 +100,8 @@ def row_line(name, code, data):
                 f"{c['alteredFrames']} altered)  gaps {w['gaps']} restarts {w['restarts']}  FIFO underruns {f['underruns']} overflows {f['overflows']} "
                 f"level {f['lowestMs']:.1f}-{f['highestMs']:.1f} ms of {f['targetMs']:.1f}, drift {f['correctionMeanPpm']:+.0f} ppm  "
                 f"detections {found}  output underruns {dev['underruns']} late {dev['late']}"
-                + ("  (one shared clock)" if data["sharedClock"] else ""))
+                + ("  (one shared clock)" if data["sharedClock"] else "") + delay_text(data)
+                + (f"  heard from {'the output itself' if data['lanes']['onEndpoint'] else 'the per-app capture'}" if "lanes" in data else ""))
     t = data["timing"]
     d = data["discontinuities"]
     lost = t.get("outputUnderruns", {"measured": False})
@@ -100,7 +115,7 @@ def row_line(name, code, data):
             f"clicks {d['click']} dropouts {d['dropout']} nan {d['non-finite']} dc {d['dc-step']} "
             f"[trans {classes['transition']} static {classes['static']} prog {classes['programme']} restart {classes['restart']} "
             f"gap {classes.get('gap', 0)} headroom {classes.get('headroom', 0)}]  "
-            f"mem {m.get('privateGrowthAfterFirstMinuteMB', 0):+.2f} MB")
+            f"mem {m.get('privateGrowthAfterFirstMinuteMB', 0):+.2f} MB" + delay_text(data))
 
 
 def main():
@@ -112,6 +127,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--interval", type=float, default=0.0, help="mean ms between actions (default: the app's 2000)")
     ap.add_argument("--silent", action="store_true", help="hand the device zeros only (--silent-device)")
+    ap.add_argument("--full-buffers", action="store_true", help="without the short delay (docs/11 E42e)")
+    ap.add_argument("--capture-endpoint", action="store_true", help="the capture row may read the source's output itself")
     ap.add_argument("--capture-source", default="", help="the capture row's source plays here (default: --device)")
     ap.add_argument("--out", default="device-soak-reports")
     args = ap.parse_args()
@@ -130,8 +147,12 @@ def main():
         extra = list(ROWS[name])
         if name == "capture":
             extra += ["--capture-source", args.capture_source or args.device]
+            if args.capture_endpoint:
+                extra.append("--capture-endpoint")
         elif args.silent:
             extra.append("--silent-device")
+        if args.full_buffers:
+            extra.append("--full-buffers")
         code, data, wall = run_row(args.app, args.device, name, extra, args.minutes, args.seed + i, args.out, args.interval)
         line = row_line(name, code, data)
         print(f"  {line}  (wall {wall:.0f} s)", flush=True)

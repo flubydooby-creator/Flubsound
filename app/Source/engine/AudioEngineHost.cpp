@@ -84,6 +84,13 @@ juce::String outputNameIn (const juce::XmlElement& xml)
     return both.isNotEmpty() ? both : xml.getStringAttribute ("audioOutputDeviceName");
 }
 
+/** The input device a JUCE DEVICESETUP element names. */
+juce::String inputNameIn (const juce::XmlElement& xml)
+{
+    const auto both = xml.getStringAttribute ("audioDeviceName");
+    return both.isNotEmpty() ? both : xml.getStringAttribute ("audioInputDeviceName");
+}
+
 /** Fills the endpoint id and hardware id of the endpoint `choice.deviceName`
     names in `endpoints` (JUCE's duplicate numbering undone); unchanged when
     none matches. */
@@ -223,6 +230,7 @@ AudioEngineHost::~AudioEngineHost()
     cancelPendingUpdate();
     closeDevice();
     stopAllCaptures();
+    laneChecker.stopThread (2000);
 }
 
 // =============================================================================
@@ -244,6 +252,16 @@ juce::String AudioEngineHost::openDevice (const juce::XmlElement* savedState, in
         chosen.hardwareId = savedState->getStringAttribute ("flubOutputHardwareId");
     }
     lastExplicitOutput = chosen.deviceName;
+    // docs/11 E42e: the input is opened only when something reads it.
+    rememberedInput = lastExplicitInput = {};
+    inputPicked = inputDeclined = inputBorrowed = inputOpenedByPolicy = inputSeenOpen = false;
+    if (savedState != nullptr && savedState->hasTagName ("DEVICESETUP"))
+    {
+        lastExplicitInput = inputNameIn (*savedState);
+        rememberedInput = savedState->getStringAttribute ("flubInputDeviceName", lastExplicitInput);
+        inputPicked = savedState->getBoolAttribute ("flubInputPicked");
+        inputDeclined = rememberedInput.isEmpty(); // saved with an output and without any input: "none"
+    }
     selection = {};
     unavailableOutputs.clear();
     recoveryPending = recoveryCheckHealth = suspended = false;
@@ -316,7 +334,24 @@ juce::String AudioEngineHost::openDevice (const juce::XmlElement* savedState, in
     // Explicit selection: never JUCE's selectDefaultDeviceOnFailure, whose
     // default may be the input's loopback partner (the cable setup's system
     // default IS CABLE Input). reselectOutput() picks instead.
-    auto error = deviceManager.initialise (maxInputChannels, maxOutputChannels, savedState, false);
+    // (docs/11 E42e: a saved input that nothing reads stays closed from the
+    // start. The saved type decides whether that is possible.)
+    std::unique_ptr<juce::XmlElement> withoutInput;
+    if (savedState != nullptr && inputNeeded != nullptr && ! inputPicked && inputNameIn (*savedState).isNotEmpty())
+    {
+        const auto& types = deviceManager.getAvailableDeviceTypes();
+        const auto type = std::find_if (types.begin(), types.end(), [name = savedState->getStringAttribute ("deviceType")] (const auto* t)
+                                        { return t->getTypeName() == name; });
+        if (type != types.end() && inputIsSeparate (*type) && ! inputNeeded (rememberedInput))
+        {
+            withoutInput = std::make_unique<juce::XmlElement> (*savedState);
+            withoutInput->setAttribute ("audioInputDeviceName", juce::String());
+            withoutInput->setAttribute ("audioOutputDeviceName", outputNameIn (*savedState));
+            withoutInput->removeAttribute ("audioDeviceName");
+            lastExplicitInput = {};
+        }
+    }
+    auto error = deviceManager.initialise (maxInputChannels, maxOutputChannels, withoutInput != nullptr ? withoutInput.get() : savedState, false);
 
    #if JUCE_LINUX
     if (pipewireFallbackType.isNotEmpty() && (error.isNotEmpty() || deviceManager.getCurrentAudioDevice() == nullptr))
@@ -337,6 +372,7 @@ juce::String AudioEngineHost::openDevice (const juce::XmlElement* savedState, in
     deviceManager.addChangeListener (this);
     noteExplicitOutput();
     reselectOutput();
+    refreshInput();
     // docs/11 E42c: the profile's buffer size, before the engine attaches (one
     // device start fewer). Upgrading: the saved state decides Automatic first.
     decidePendingAutomaticBuffer();
@@ -610,7 +646,7 @@ void AudioEngineHost::configureEngine (double sampleRate, int blockSize, bool fa
     {
         if (slot.capture == nullptr)
             continue;
-        if (slot.restartPending || std::abs (slot.fifo.getProducerSampleRate() - currentSampleRate) > 0.5)
+        if (slot.restartPending || std::abs (slot.lanes.getProducerSampleRate() - currentSampleRate) > 0.5)
         {
             slot.live.store (false, std::memory_order_seq_cst);
             slot.restartPending = true;
@@ -619,7 +655,10 @@ void AudioEngineHost::configureEngine (double sampleRate, int blockSize, bool fa
         }
         else
         {
-            slot.fifo.setConsumerFormat (currentSampleRate, currentBlockSize);
+            {
+                const juce::ScopedLock sl (laneLock);
+                slot.lanes.setConsumerFormat (currentSampleRate, currentBlockSize);
+            }
             prepareCaptureFold (slot);
         }
     }
@@ -717,6 +756,8 @@ void AudioEngineHost::timerCallback()
     // thread applies them at once).
     if (loopbackPair.load (std::memory_order_relaxed) || safety.kind == DeviceSafetyState::Kind::LoopbackPair)
         checkLoopbackPair (guardInputName, guardOutputName);
+
+    rememberOutputSpare();
 
     // A capture restart at a new device rate that failed is retried at 1 Hz.
     if (captureRestartNeeded && juce::Time::getMillisecondCounter() - lastCaptureRestartMs >= 1000)
@@ -923,6 +964,13 @@ void AudioEngineHost::setCaptureFactory (CaptureFactory factory)
     captureFactory = std::move (factory);
 }
 
+void AudioEngineHost::setEndpointCaptureFactory (EndpointCaptureFactory factory)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    endpointCaptureFactory = std::move (factory);
+    endpointCaptureInjected = true;
+}
+
 int AudioEngineHost::startProcessCapture (int strip, uint32_t processId, juce::String& error)
 {
     JUCE_ASSERT_MESSAGE_THREAD
@@ -981,13 +1029,23 @@ bool AudioEngineHost::startCaptureInSlot (CaptureSlot& slot, flub::platform::Pro
     // Request the device rate so the FIFO's nominal ratio is 1 and the
     // resampler only has to absorb clock drift. The slot is not live and its
     // producer is stopped: the FIFO can be (re)allocated.
-    slot.fifo.prepare (slot.channels, currentSampleRate, currentSampleRate, currentBlockSize);
+    // The app's own device is opened again when AppRouting asks for it next.
+    closeEndpoint (slot);
+#if defined(_WIN32)
+    constexpr bool haveEndpointCapture = true;
+#else
+    const bool haveEndpointCapture = endpointCaptureInjected;
+#endif
+    {
+        const juce::ScopedLock sl (laneLock);
+        slot.lanes.prepare (slot.channels, currentSampleRate, currentSampleRate, currentBlockSize, haveEndpointCapture);
+    }
     prepareCaptureFold (slot);
 
-    DriftCompensatedFifo* fifo = &slot.fifo;
+    CaptureLanes* lanes = &slot.lanes;
     const bool ok = capture.start (processId, true, currentSampleRate, slot.channels,
-                                   [fifo] (const float* interleaved, int numFrames, int numChannels)
-                                   { fifo->push (interleaved, numFrames, numChannels); },
+                                   [this, lanes] (const float* interleaved, int numFrames, int numChannels)
+                                   { lanes->pushProcess (interleaved, numFrames, numChannels, nowNs()); },
                                    error);
     if (! ok && error.empty())
         error = "Could not start the capture";
@@ -998,7 +1056,7 @@ void AudioEngineHost::prepareCaptureFold (CaptureSlot& slot)
 {
     // Message thread, slot not read by the audio thread (not live, or the
     // device stopped). Only a surround FIFO can need the fold.
-    const int channels = slot.fifo.getNumChannels();
+    const int channels = slot.lanes.getNumChannels();
     if (channels >= 6)
     {
         slot.foldScratch.setSize (channels, currentBlockSize);
@@ -1012,14 +1070,14 @@ void AudioEngineHost::prepareCaptureFold (CaptureSlot& slot)
     }
 }
 
-void AudioEngineHost::pullCapture (CaptureSlot& slot, int strip, const flub::AudioBlock& block, bool addToBlock) noexcept
+void AudioEngineHost::pullCapture (CaptureSlot& slot, int strip, const flub::AudioBlock& block, bool addToBlock, uint64_t nowNs) noexcept
 {
-    const int fifoChannels = slot.fifo.getNumChannels();
+    const int fifoChannels = slot.lanes.getNumChannels();
     const int n = block.numSamples;
     if (block.numChannels != 2 || fifoChannels < 6 || slot.foldScratch.getNumChannels() != fifoChannels
         || n > slot.foldScratch.getNumSamples())
     {
-        slot.fifo.pull (block.ch.data(), block.numChannels, n, addToBlock);
+        slot.lanes.pull (block.ch.data(), block.numChannels, n, addToBlock, nowNs);
         return;
     }
 
@@ -1030,7 +1088,7 @@ void AudioEngineHost::pullCapture (CaptureSlot& slot, int strip, const flub::Aud
     // ProcessingChain's stereoFoldFor; both folds are the same matrix, so a
     // gain ramp between them is exact) - instead of keeping only FL / FR.
     const flub::AudioBlock scratch = slot.foldScratch.block (fifoChannels, n);
-    slot.fifo.pull (scratch.ch.data(), fifoChannels, n, false);
+    slot.lanes.pull (scratch.ch.data(), fifoChannels, n, false, nowNs);
     slot.detector.process (scratch);
 
     auto& params = active->engine.params (strip);
@@ -1054,6 +1112,115 @@ void AudioEngineHost::pullCapture (CaptureSlot& slot, int strip, const flub::Aud
         l[k] = (addToBlock ? l[k] : 0.0f) + g * fl[k];
         r[k] = (addToBlock ? r[k] : 0.0f) + g * fr[k];
     }
+}
+
+// ---- The app's own output device (SHORT DELAY) ------------------------------------
+void AudioEngineHost::LaneChecker::run()
+{
+    while (! threadShouldExit())
+    {
+        wait (CaptureLanes::kServiceMs);
+        host.serviceCaptures();
+    }
+}
+
+void AudioEngineHost::serviceCaptures()
+{
+    for (auto& slot : captureSlots)
+    {
+        const juce::ScopedLock sl (laneLock);
+        if (slot.checked)
+            slot.lanes.service (nowNs());
+    }
+}
+
+void AudioEngineHost::setClock (uint64_t (*now)())
+{
+    clock.store (now, std::memory_order_release);
+}
+
+uint64_t AudioEngineHost::nowNs() const noexcept
+{
+    auto* const own = clock.load (std::memory_order_acquire);
+    return own != nullptr ? own() : steadyNowNs();
+}
+
+void AudioEngineHost::leaveEndpoint (CaptureSlot& slot)
+{
+    slot.lanes.enableEndpoint (false); // the audio thread goes back to the app's own lane with its next block
+    bool anyChecked = false;
+    {
+        const juce::ScopedLock sl (laneLock);
+        if (std::exchange (slot.checked, false))
+            slot.lanes.service (nowNs()); // takes its offer back: the next stream has another lag
+        for (const auto& s : captureSlots)
+            anyChecked = anyChecked || s.checked;
+    }
+    if (! anyChecked && laneChecker.isThreadRunning())
+        laneChecker.stopThread (2000);
+}
+
+void AudioEngineHost::closeEndpoint (CaptureSlot& slot)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    leaveEndpoint (slot);
+    if (slot.endpointCapture != nullptr)
+    {
+        slot.endpointCapture->stop();
+        slot.endpointCapture.reset();
+    }
+    slot.endpointId = slot.endpointError = {};
+    slot.endpointAttempts = 0;
+}
+
+void AudioEngineHost::setCaptureEndpoint (int captureId, const juce::String& endpointId)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (captureId < 0 || captureId >= kMaxCaptures)
+        return;
+    auto& slot = captureSlots[static_cast<size_t> (captureId)];
+    if (slot.capture == nullptr || slot.restartPending)
+        return;
+    const auto wanted = getShortDelay() && slot.lanes.canUseEndpoint() ? endpointId : juce::String();
+    if (wanted != slot.endpointId)
+        closeEndpoint (slot);
+    if (wanted.isEmpty() || (slot.endpointCapture != nullptr && slot.endpointCapture->isRunning()))
+        return;
+    // New, or it ended by itself (the device went, the audio service restarted).
+    const auto now = juce::Time::getMillisecondCounter();
+    if (slot.endpointAttempts > 0 && (slot.endpointAttempts >= kMaxEndpointAttempts || now - slot.endpointTriedMs < kEndpointRetryMs))
+        return;
+    leaveEndpoint (slot);
+    slot.endpointCapture = nullptr;
+    slot.endpointId = wanted;
+    slot.endpointTriedMs = now;
+    ++slot.endpointAttempts;
+    auto next = endpointCaptureInjected ? (endpointCaptureFactory != nullptr ? endpointCaptureFactory() : nullptr)
+                                        : platform_bridge::createEndpointLoopbackCapture();
+    if (next == nullptr)
+    {
+        slot.endpointAttempts = kMaxEndpointAttempts; // not on this system
+        return;
+    }
+    CaptureLanes* lanes = &slot.lanes;
+    std::string error;
+    if (! next->start (wanted.toStdString(), currentSampleRate, slot.channels,
+                       [this, lanes] (const float* interleaved, int numFrames, int numChannels)
+                       { lanes->pushEndpoint (interleaved, numFrames, numChannels, nowNs()); },
+                       error))
+    {
+        slot.endpointError = juce::String (error);
+        return;
+    }
+    slot.endpointError = {};
+    slot.endpointCapture = std::move (next);
+    slot.lanes.enableEndpoint (true);
+    {
+        const juce::ScopedLock sl (laneLock);
+        slot.checked = true;
+    }
+    if (! laneChecker.isThreadRunning() && clock.load() == nullptr)
+        laneChecker.startThread (juce::Thread::Priority::normal);
 }
 
 void AudioEngineHost::restartCapturesAtDeviceRate()
@@ -1117,7 +1284,8 @@ void AudioEngineHost::releaseSlot (CaptureSlot& slot)
     // 1. The audio thread stops reading the FIFO from its next block on.
     slot.live.store (false, std::memory_order_seq_cst);
 
-    // 2. Stop the producer (joins the capture thread).
+    // 2. Stop the producers (joins the capture threads).
+    closeEndpoint (slot);
     if (slot.capture != nullptr)
     {
         slot.capture->stop();
@@ -1204,9 +1372,11 @@ std::vector<AudioEngineHost::CaptureInfo> AudioEngineHost::getCaptures() const
         info.strip = slot.strip.load (std::memory_order_relaxed);
         info.processId = slot.processId;
         info.running = slot.capture->isRunning() && ! slot.restartPending;
-        info.sampleRate = slot.fifo.getProducerSampleRate();
+        info.sampleRate = slot.lanes.getProducerSampleRate();
         info.restartError = slot.restartError;
-        info.stats = slot.fifo.getStats();
+        info.lanes = slot.lanes.getState();
+        info.stats = info.lanes.stats;
+        info.endpointError = slot.endpointError;
         info.gaps = slot.capture->getGaps();
         result.push_back (info);
     }
@@ -1260,14 +1430,14 @@ void AudioEngineHost::setOutputBufferProbeFactory (OutputBufferProbeFactory fact
     outputProbeFactory = std::move (factory);
 }
 
-void AudioEngineHost::setOutputProbe (std::unique_ptr<flub::platform::OutputBufferProbe> probe, double sampleRate)
+void AudioEngineHost::setOutputProbe (std::unique_ptr<flub::platform::OutputBufferProbe> probe, double sampleRate, double minLossSeconds)
 {
     // No callback runs, except that JUCE's WASAPI loop may be in its last one
     // when the device stops: it holds underrunBusy for one reading at a time.
     while (underrunBusy.exchange (true, std::memory_order_acquire))
         juce::Thread::yield();
     outputProbe.swap (probe);
-    underrunMeter.start (sampleRate);
+    underrunMeter.start (sampleRate, minLossSeconds);
     underrunBusy.store (false, std::memory_order_release);
     underrunsMeasured.store (outputProbe != nullptr, std::memory_order_release);
 }
@@ -1275,7 +1445,7 @@ void AudioEngineHost::setOutputProbe (std::unique_ptr<flub::platform::OutputBuff
 void AudioEngineHost::resetCaptureLevelRanges() noexcept
 {
     for (auto& slot : captureSlots)
-        slot.fifo.resetLevelRange();
+        slot.lanes.resetLevelRange();
 }
 
 bool AudioEngineHost::setStripInputTap (int strip, flub::StreamTap* tap)
@@ -1397,7 +1567,7 @@ void AudioEngineHost::mixSwap (const flub::AudioBlock& mix, int numSamples) noex
 }
 
 void AudioEngineHost::processBlock (const float* const* inputs, int numInputs, float* const* outputs, int numOutputs,
-                                    int numSamples, StripSignalSource* offlineSource) noexcept
+                                    int numSamples, StripSignalSource* offlineSource, uint64_t captureNowNs) noexcept
 {
     beginPendingSwap();
 
@@ -1410,6 +1580,8 @@ void AudioEngineHost::processBlock (const float* const* inputs, int numInputs, f
     for (int pos = 0; pos < numSamples;)
     {
         const int n = std::min ({ numSamples - pos, current.maxBlock, fading != nullptr ? fading->maxBlock : current.maxBlock });
+        // A later part of the block is asked for as if that much later.
+        const uint64_t sliceNs = captureNowNs != 0 ? captureNowNs + static_cast<uint64_t> (1.0e9 * pos / std::max (1.0, currentSampleRate)) : 0;
 
         // ---- 1. Gather strip inputs into the preallocated strip buffers ----
         for (int s = 0; s < current.numStrips; ++s)
@@ -1446,7 +1618,7 @@ void AudioEngineHost::processBlock (const float* const* inputs, int numInputs, f
                     // seq_cst: pairs with releaseSlot() / waitForAudioThreadToPass().
                     if (! slot.live.load (std::memory_order_seq_cst) || slot.strip.load (std::memory_order_relaxed) != s)
                         continue;
-                    pullCapture (slot, s, block, fed);
+                    pullCapture (slot, s, block, fed, sliceNs);
                     fed = true;
                 }
 
@@ -1582,7 +1754,7 @@ void AudioEngineHost::audioDeviceIOCallbackWithContext (const float* const* inpu
                                                         float* const* outputChannelData, int numOutputChannels, int numSamples,
                                                         const juce::AudioIODeviceCallbackContext& context)
 {
-    const uint64_t startNs = steadyNowNs();
+    const uint64_t startNs = nowNs();
     flub::ScopedNoDenormals noDenormals;
 
     // docs/13 S12: how many frames the device still has, before and after
@@ -1643,7 +1815,8 @@ void AudioEngineHost::audioDeviceIOCallbackWithContext (const float* const* inpu
     if (ready && ! blocked && ! (guarded && guardGain <= 0.0f))
     {
         processBlock (inputChannelData, numInputChannels, outputChannelData, numOutputChannels, numSamples,
-                      deviceSignalSource.load (std::memory_order_seq_cst)); // seq_cst: see setDeviceSignalSource
+                      deviceSignalSource.load (std::memory_order_seq_cst), // seq_cst: see setDeviceSignalSource
+                      shortDelay.load (std::memory_order_relaxed) ? startNs : 0);
         if (guarded || guardGain < 1.0f)
             applyGuardToOutput (outputChannelData, numOutputChannels, numSamples, guarded);
         applyOutputTrim (outputChannelData, numOutputChannels, numSamples);
@@ -1691,11 +1864,60 @@ void AudioEngineHost::audioDeviceIOCallbackWithContext (const float* const* inpu
     lastStampFromHost = fromHost;
     const double rate = deviceSampleRate.load (std::memory_order_relaxed);
     const auto periodNs = rate > 0.0 ? static_cast<uint64_t> (1.0e9 * static_cast<double> (numSamples) / rate) : uint64_t { 0 };
-    const uint64_t endNs = steadyNowNs();
+    const uint64_t endNs = nowNs();
     callbackTiming.record (fromHost ? *context.hostTimeNs : startNs, endNs - startNs, periodNs);
     withProbe ([&] (int queued) { underrunMeter.callbackEnds (endNs, queued, numSamples); });
 
+    if (auto* pacer = outputPacer.load (std::memory_order_acquire))
+        servicePacer (*pacer);
+
     callbackCounter.fetch_add (1, std::memory_order_seq_cst);
+}
+
+void AudioEngineHost::servicePacer (OutputPacer& pacer) noexcept
+{
+    // The device input comes with the output's blocks, and JUCE reads it
+    // before a callback is held back: a strip that reads it needs JUCE's own way.
+    pacer.setWhole (! shortDelay.load (std::memory_order_relaxed) || deviceInputFeedsStrip());
+    pacer.noteUnderruns (underrunMeter.counts().underruns);
+
+    const double period = pacer.period();
+    const bool grow = pacer.growthWanted();
+    bool ready = true;
+    const auto forEveryCapture = [this] (auto&& what)
+    {
+        for (auto& slot : captureSlots)
+            if (slot.live.load (std::memory_order_seq_cst)) // as in processBlock
+                what (slot.lanes);
+    };
+    forEveryCapture ([&] (CaptureLanes& lanes)
+                     {
+                         lanes.setExtraDelay (grow ? period : 0.0);
+                         ready = ready && lanes.isSettled();
+                     });
+    if (grow)
+    {
+        // The next callback comes a period early: its input is saved up now.
+        // (A capture that never settles does not hold it up for ever.)
+        if (! ready && ++growthWaitBlocks < static_cast<int> (60.0 * deviceSampleRate.load (std::memory_order_relaxed) / std::max (1.0, period)))
+            return;
+        pacer.grow();
+        forEveryCapture ([&] (CaptureLanes& lanes)
+                         {
+                             lanes.setExtraDelay (0.0);
+                             lanes.shiftDelay (-period);
+                         });
+        callbackTiming.restartIntervals();
+    }
+    else if (pacer.shrinkWanted())
+    {
+        // The next callback comes a period late: the captures keep that much
+        // more and give it back slowly.
+        pacer.shrink();
+        forEveryCapture ([period] (CaptureLanes& lanes) { lanes.shiftDelay (period); });
+        callbackTiming.restartIntervals();
+    }
+    growthWaitBlocks = 0;
 }
 
 bool AudioEngineHost::deviceInputFeedsStrip() const noexcept
@@ -1766,7 +1988,30 @@ void AudioEngineHost::audioDeviceAboutToStart (juce::AudioIODevice* device)
     masterMeter.prepare (sampleRate);
     // docs/13 S12: the stream is open, no callback runs yet.
     underrunsAtStart = underrunMeter.counts();
-    setOutputProbe (outputProbeFactory != nullptr ? outputProbeFactory (*device) : flub::platform::createOutputBufferProbe (*device), sampleRate);
+    // docs/11 E42e: an output that is not kept full, with the blocks it needed before.
+    auto* holding = dynamic_cast<flub::platform::HoldingDevice*> (device);
+    auto* pacer = holding != nullptr ? holding->getPacer() : nullptr;
+    growthWaitBlocks = 0;
+    if (pacer != nullptr)
+        pacer->setWhole (! getShortDelay() || deviceInputFeedsStrip());
+    if (juce::MessageManager::existsAndIsCurrentThread()) // always, for a device that has a pacer
+    {
+        outputSpareKey = pacer != nullptr ? bufferDeviceKey (device->getTypeName(), device->getName()) + "|" + juce::String (blockSize) : juce::String();
+        const auto known = outputSpares.find (outputSpareKey);
+        auto failures = outputFailures.find (outputSpareKey);
+        if (failures != outputFailures.end() && today() - (failures->second >> 8) > kOutputFailureDays)
+        {
+            outputFailures.erase (failures);
+            failures = outputFailures.end();
+            outputChoiceUnreported = true;
+        }
+        if (pacer != nullptr && (known != outputSpares.end() || failures != outputFailures.end()))
+            pacer->beginAt (known != outputSpares.end() ? known->second : pacer->getState().spare,
+                            failures != outputFailures.end() ? static_cast<uint32_t> (failures->second & 0xff) : 0);
+    }
+    outputPacer.store (pacer, std::memory_order_release);
+    setOutputProbe (outputProbeFactory != nullptr ? outputProbeFactory (*device) : flub::platform::createOutputBufferProbe (*device), sampleRate,
+                    pacer != nullptr ? 0.5 * blockSize / std::max (1.0, sampleRate) : 0.0);
     // docs/11 E53: a device started under another name than the pin (JUCE's
     // own fallback) plays silence from its first callback; the timer closes it.
     pinBlocked.store (outputPin.isNotEmpty() && device->getName() != outputPin, std::memory_order_release);
@@ -1805,7 +2050,10 @@ void AudioEngineHost::audioDeviceStopped()
 {
     engineReady.store (false, std::memory_order_release);
     callbackRunning.store (false, std::memory_order_release);
-    setOutputProbe (nullptr, deviceSampleRate.load (std::memory_order_relaxed)); // the stream closes next
+    if (juce::MessageManager::existsAndIsCurrentThread())
+        noteOutputSpare(); // what the last second taught, before the pacer is gone
+    outputPacer.store (nullptr, std::memory_order_release); // the device's own: it outlives its last callback
+    setOutputProbe (nullptr, deviceSampleRate.load (std::memory_order_relaxed), 0.0); // the stream closes next
     // A latency probe does not continue on another device start (its
     // recording would mix two devices): takeLatencyProbe hands it back.
     unpublishLatencyProbes();
@@ -2133,6 +2381,16 @@ std::unique_ptr<juce::XmlElement> AudioEngineHost::createDeviceStateXml() const
         if (chosen.hardwareId.isNotEmpty())
             xml->setAttribute ("flubOutputHardwareId", chosen.hardwareId);
     }
+    // docs/11 E42e: the input that is only closed because nothing reads it.
+    if (xml != nullptr && inputNeeded != nullptr)
+    {
+        if (inputPicked)
+            xml->setAttribute ("flubInputPicked", true);
+        else
+            xml->removeAttribute ("flubInputPicked");
+        if (const auto input = getInputDeviceName(); input.isNotEmpty() && ! inputDeclined)
+            xml->setAttribute ("flubInputDeviceName", input);
+    }
     return xml;
 }
 
@@ -2226,6 +2484,7 @@ void AudioEngineHost::changeListenerCallback (juce::ChangeBroadcaster*)
         return;
     noteExplicitOutput();
     reselectOutput();
+    refreshInput(); // docs/11 E42e: an input nothing reads is closed, one that is read is opened
     decidePendingAutomaticBuffer(); // docs/11 E42c: upgrading, no device at openDevice()
     applyBufferPolicy();            // docs/11 E42c: a new device or rate gets the profile's size
 }
@@ -2240,6 +2499,28 @@ void AudioEngineHost::noteExplicitOutput()
     // JUCE's explicit setup is what the user chose (Settings > Audio, or the
     // saved state): its own fallback and the host's never change it.
     const auto xml = deviceManager.createStateXml();
+    // docs/11 E42e: an input picked in Settings > Audio stays open, also at
+    // the next start; "none" there lets go of it. (Picking an output stores
+    // the input that happens to be open: no pick.)
+    const auto explicitInput = xml != nullptr ? inputNameIn (*xml) : juce::String();
+    if (inputNeeded != nullptr && xml != nullptr)
+    {
+        // It was open, is still there, and somebody else closed it: "none" was picked.
+        auto* type = deviceManager.getCurrentDeviceTypeObject();
+        if (explicitInput.isEmpty() && inputSeenOpen && ! isInputOpen() && deviceManager.getCurrentAudioDevice() != nullptr && type != nullptr
+            && type->getDeviceNames (true).contains (rememberedInput))
+        {
+            inputPicked = false;
+            inputDeclined = true;
+        }
+        else if (explicitInput.isNotEmpty() && explicitInput != lastExplicitInput && (explicitInput != rememberedInput || ! inputOpenedByPolicy))
+        {
+            inputPicked = true;
+            inputDeclined = false;
+            rememberedInput = explicitInput;
+        }
+        lastExplicitInput = explicitInput;
+    }
     const auto explicitOutput = xml != nullptr ? outputNameIn (*xml) : juce::String();
     if (explicitOutput == lastExplicitOutput)
         return;
@@ -2320,6 +2601,8 @@ void AudioEngineHost::reselectOutput()
         if (device == nullptr)
             if (const auto xml = deviceManager.createStateXml())
                 applySavedSetup (*xml, target);
+        if (device == nullptr && inputNeeded != nullptr)
+            target.inputDeviceName = wantsInput() ? (target.inputDeviceName.isNotEmpty() ? target.inputDeviceName : rememberedInput) : juce::String();
         target.outputDeviceName = next.deviceName;
         if (target.inputDeviceName.isNotEmpty() && ! inputs.contains (target.inputDeviceName))
             target.inputDeviceName = inputs[type->getDefaultDeviceIndex (true)]; // "" when there is no input
@@ -2476,19 +2759,28 @@ LatencyInfo AudioEngineHost::getLatencyInfo() const
     for (const auto& slot : captureSlots)
         if (slot.capture != nullptr)
         {
-            // The FIFO's fill target plus its resampler's fixed delay (docs/11 E50).
-            const auto stats = slot.fifo.getStats();
-            info.captureBufferMs = std::max (info.captureBufferMs, static_cast<double> (stats.targetMs + stats.resamplerDelayMs));
+            // The FIFO's wait plus its resampler's fixed delay (docs/11 E50).
+            const auto stats = slot.lanes.getState().stats;
+            info.captureBufferMs = std::max (info.captureBufferMs, static_cast<double> (stats.waitMs + stats.resamplerDelayMs));
         }
 
     info.totalMs = info.deviceInputMs + info.deviceOutputMs + info.engineMs + info.graphQuantumMs;
 
     // docs/13 S15: the paths into the device, each with only its own parts.
-    // WASAPI's shared buffer holds more than the one period JUCE reports
-    // (kWasapiSharedBufferPeriods); the other types report their own buffer.
+    // WASAPI's shared buffer is queued before the one period JUCE reports
+    // (kWasapiSharedBufferPeriods when it is kept full); the other types report their own buffer.
     const auto* device = deviceManager.getCurrentAudioDevice();
     info.osBufferMs = LatencyInfo::estimateOsBufferMs (device != nullptr ? device->getTypeName() : juce::String(), currentBlockSize, currentSampleRate);
     info.osBufferEstimated = info.osBufferMs > 0.0;
+    if (const auto pacer = getOutputPacerState(); pacer.running)
+    {
+        // docs/11 E42e: what the stream really held as the last callback began.
+        info.osBufferMs = std::max (0.0, pacer.delayMs() - info.deviceOutputMs);
+        info.osBufferEstimated = false;
+        info.outputHeldBack = pacer.heldBack();
+        info.outputSpare = pacer.spare;
+        info.outputFull = pacer.full;
+    }
     const auto map = getDeviceInputMap();
     const auto addPath = [&info] (LatencyInfo::Path::Source source, int strip, double sourceMs)
     {
@@ -2502,6 +2794,7 @@ LatencyInfo AudioEngineHost::getLatencyInfo() const
         p.outputMs = info.deviceOutputMs;
         p.graphMs = info.graphQuantumMs;
         p.osBufferMs = info.osBufferMs;
+        p.osBufferMeasured = ! info.osBufferEstimated;
     };
     for (int s = 0; s < info.numStrips; ++s)
         if (map[static_cast<size_t> (s)] >= 0)
@@ -2511,15 +2804,36 @@ LatencyInfo AudioEngineHost::getLatencyInfo() const
         }
     for (int s = 0; s < info.numStrips; ++s)
     {
-        double bufferMs = -1.0;
+        // Several captures on one strip: the slowest.
+        double slowest = -1.0, bufferMs = 0.0, routeMs = 0.0;
+        bool measured = false, direct = false;
         for (const auto& slot : captureSlots)
             if (slot.capture != nullptr && slot.strip.load (std::memory_order_relaxed) == s)
             {
-                const auto stats = slot.fifo.getStats();
-                bufferMs = std::max (bufferMs, static_cast<double> (stats.targetMs + stats.resamplerDelayMs));
+                const auto lanes = slot.lanes.getState();
+                const double wait = static_cast<double> (lanes.stats.waitMs + lanes.stats.resamplerDelayMs);
+                const bool known = ! lanes.onEndpoint && lanes.lagMs >= 0.0f;
+                const double route = lanes.onEndpoint ? 0.0 : known ? static_cast<double> (lanes.lagMs) : slot.capture->getTypicalDelayMs();
+                if (wait + route <= slowest)
+                    continue;
+                slowest = wait + route;
+                bufferMs = wait;
+                routeMs = route;
+                measured = known;
+                direct = lanes.onEndpoint;
             }
-        if (bufferMs >= 0.0)
+        if (slowest >= 0.0)
+        {
+            const int before = info.numPaths;
             addPath (LatencyInfo::Path::Source::AppCapture, s, bufferMs);
+            if (info.numPaths > before)
+            {
+                auto& path = info.paths[static_cast<size_t> (before)];
+                path.routeMs = routeMs;
+                path.routeMeasured = measured;
+                path.routeDirect = direct;
+            }
+        }
     }
     return info;
 }
@@ -2528,7 +2842,7 @@ double LatencyInfo::estimateOsBufferMs (const juce::String& deviceType, int bloc
 {
     if (blockSize <= 0 || ! (sampleRate > 0.0) || (deviceType != "Windows Audio" && deviceType != "Windows Audio (Low Latency Mode)"))
         return 0.0;
-    return 1000.0 * static_cast<double> (blockSize) / sampleRate * (kWasapiSharedBufferPeriods - 1.0);
+    return 1000.0 * static_cast<double> (blockSize) / sampleRate * kWasapiSharedBufferPeriods;
 }
 
 const LatencyInfo::Path* LatencyInfo::longestPath() const noexcept
@@ -2773,6 +3087,196 @@ bool AudioEngineHost::raiseBufferOneStep()
     if (onBufferChoiceChanged != nullptr)
         onBufferChoiceChanged();
     return true;
+}
+
+// =============================================================================
+// Short delay (docs/11 E42e)
+// =============================================================================
+void AudioEngineHost::setShortDelay (bool on)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (shortDelay.exchange (on, std::memory_order_acq_rel) == on)
+        return;
+    if (on)
+    {
+        // As "Automatic buffer size": switched on again, the device's own
+        // starting level is tried anew.
+        outputSpares.erase (outputSpareKey);
+        outputFailures.erase (outputSpareKey);
+        if (auto* pacer = outputPacer.load (std::memory_order_acquire))
+            pacer->startOver();
+    }
+    if (! on)
+        for (auto& slot : captureSlots)
+            if (slot.endpointId.isNotEmpty())
+                closeEndpoint (slot);
+    // The rest follows by itself: the callback asks the pacer for the whole
+    // buffer (or gives it back) block by block, the FIFOs regulate their
+    // level again, and AppRouting's next pass names the endpoints anew.
+}
+
+OutputPacer::State AudioEngineHost::getOutputPacerState() const noexcept
+{
+    const auto* pacer = outputPacer.load (std::memory_order_acquire);
+    return pacer != nullptr ? pacer->getState() : OutputPacer::State {};
+}
+
+bool AudioEngineHost::addOutputSpare()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    auto* pacer = outputPacer.load (std::memory_order_acquire);
+    if (pacer == nullptr || ! getShortDelay() || ! pacer->getState().heldBack())
+        return false;
+    pacer->askForGrowth();
+    return true;
+}
+
+int AudioEngineHost::getHeldInputSamples() const noexcept
+{
+    const auto state = getOutputPacerState();
+    return state.heldBack() ? state.period : 0;
+}
+
+void AudioEngineHost::rememberOutputSpare()
+{
+    noteOutputSpare();
+    if (std::exchange (outputChoiceUnreported, false) && onBufferChoiceChanged != nullptr)
+        onBufferChoiceChanged();
+}
+
+void AudioEngineHost::noteOutputSpare()
+{
+    const auto state = getOutputPacerState();
+    if (! state.running || ! state.begun || state.period <= 0 || outputSpareKey.isEmpty())
+        return;
+    const auto failures = outputFailures.find (outputSpareKey);
+    const auto before = failures != outputFailures.end() ? static_cast<uint32_t> (failures->second & 0xff) : 0u;
+    if ((state.failedLevels & ~before) != 0)
+    {
+        outputFailures[outputSpareKey] = packOutputFailures (before | state.failedLevels, today());
+        outputChoiceUnreported = true;
+    }
+    const auto it = outputSpares.find (outputSpareKey);
+    const int known = it != outputSpares.end() ? it->second
+                                               : OutputPacer::defaultSpare ({ state.sampleRate, state.period, state.period * state.full });
+    if (state.needed == known || (state.growths == 0 && state.shrinks == 0))
+        return;
+    outputSpares[outputSpareKey] = state.needed;
+    juce::Logger::writeToLog ("Output buffer: " + juce::String (state.needed) + " spare block" + (state.needed == 1 ? "" : "s") + " of "
+                              + juce::String (state.period) + " samples kept for \"" + outputSpareKey + "\" ("
+                              + juce::String (state.misses) + " dropouts, " + juce::String (state.nearMisses) + " close calls)");
+    outputChoiceUnreported = true;
+}
+
+// =============================================================================
+// Device input (docs/11 E42e)
+// =============================================================================
+bool AudioEngineHost::inputIsSeparate() const
+{
+    return inputIsSeparate (const_cast<flub::platform::PacedDeviceManager&> (deviceManager).getCurrentDeviceTypeObject());
+}
+
+bool AudioEngineHost::inputIsSeparate (const juce::AudioIODeviceType* type)
+{
+    return type != nullptr && type->hasSeparateInputsAndOutputs() && type->getTypeName() != "JACK"
+        && type->getTypeName() != flub::platform::pipewire::kDeviceTypeName;
+}
+
+bool AudioEngineHost::wantsInput() const
+{
+    if (inputNeeded == nullptr || inputPicked || inputBorrowed || ! inputIsSeparate())
+        return true;
+    return ! inputDeclined && inputNeeded (getInputDeviceName());
+}
+
+juce::String AudioEngineHost::getInputDeviceName() const
+{
+    const auto open = deviceManager.getAudioDeviceSetup().inputDeviceName;
+    return open.isNotEmpty() ? open : rememberedInput;
+}
+
+bool AudioEngineHost::isInputOpen() const
+{
+    return deviceManager.getCurrentAudioDevice() != nullptr && deviceManager.getAudioDeviceSetup().inputDeviceName.isNotEmpty();
+}
+
+void AudioEngineHost::setInputNeeded (std::function<bool (const juce::String&)> needed)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    inputNeeded = std::move (needed);
+}
+
+bool AudioEngineHost::hasInputToBorrow() const
+{
+    auto* type = const_cast<flub::platform::PacedDeviceManager&> (deviceManager).getCurrentDeviceTypeObject();
+    return isInputOpen() || (inputNeeded != nullptr && ! inputDeclined && inputIsSeparate() && ! type->getDeviceNames (true).isEmpty());
+}
+
+bool AudioEngineHost::borrowInput (bool borrow)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (inputBorrowed != borrow)
+    {
+        inputBorrowed = borrow;
+        refreshInput();
+    }
+    return isInputOpen();
+}
+
+void AudioEngineHost::refreshInput (bool asked)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (asked)
+        inputDeclined = false;
+    if (! managingDevice || selecting || applyingBuffer || inputNeeded == nullptr || ! inputIsSeparate()
+        || deviceManager.getCurrentAudioDevice() == nullptr)
+        return;
+    auto setup = deviceManager.getAudioDeviceSetup();
+    const bool open = setup.inputDeviceName.isNotEmpty();
+    if (open)
+        rememberedInput = setup.inputDeviceName;
+    const bool want = wantsInput();
+    inputSeenOpen = open;
+    if (open == want)
+    {
+        inputOpenedByPolicy = open && ! inputPicked;
+        return;
+    }
+    const auto previous = setup;
+    bool alsoChosen = false;
+    if (want)
+    {
+        auto* type = deviceManager.getCurrentDeviceTypeObject();
+        const auto inputs = type->getDeviceNames (true);
+        setup.inputDeviceName = inputs.contains (rememberedInput) ? rememberedInput : inputs[type->getDefaultDeviceIndex (true)];
+        setup.useDefaultInputChannels = true;
+        if (setup.inputDeviceName.isEmpty())
+            return;
+    }
+    else
+    {
+        setup.inputDeviceName = {};
+        // The same output as chosen, with an input that came along when it was
+        // picked: JUCE would open that again after every device change.
+        const auto xml = deviceManager.createStateXml();
+        alsoChosen = xml != nullptr && inputNameIn (*xml).isNotEmpty() && outputNameIn (*xml) == setup.outputDeviceName;
+    }
+    {
+        const juce::ScopedValueSetter<bool> busy (selecting, true);
+        // Else not "chosen": JUCE's explicit setup keeps what the user picked.
+        auto error = deviceManager.setAudioDeviceSetup (setup, alsoChosen);
+        if (alsoChosen)
+            lastExplicitInput = {};
+        if (error.isNotEmpty() || deviceManager.getCurrentAudioDevice() == nullptr)
+        {
+            juce::Logger::writeToLog ("The input device could not be " + juce::String (want ? "opened" : "closed") + ": " + error);
+            deviceManager.setAudioDeviceSetup (previous, false);
+        }
+    }
+    inputSeenOpen = isInputOpen();
+    inputOpenedByPolicy = inputSeenOpen && ! inputPicked;
+    lastBufferAttempt = {};
+    applyBufferPolicy(); // without the input the output's own sizes are open to it
 }
 
 // =============================================================================

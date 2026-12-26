@@ -1602,55 +1602,19 @@ private:
     never destroy or restart the object from inside the FrameCallback (stop()
     from the callback only requests the stop; it cannot join its own thread).
     If the stream dies (e.g. the audio service restarts), the thread exits and
-    isRunning() turns false; start() may then simply be called again. */
-class WinProcessLoopbackCapture final : public ProcessLoopbackCapture
+    isRunning() turns false; start() may then simply be called again.
+
+    WinLoopbackStream is the part every loopback has: the stream, its thread
+    and its loop. What differs is where the audio client comes from. */
+class WinLoopbackStream
 {
 public:
-    ~WinProcessLoopbackCapture() override { stop(); }
+    using FrameCallback = ProcessLoopbackCapture::FrameCallback;
 
-    bool isSupported() const override { return windows_builds::hasProcessLoopback (windowsBuildNumber()); }
+    virtual ~WinLoopbackStream() = default; // the derived class has stopped the thread (it calls activate())
 
-    bool start (uint32_t processId,
-                bool includeProcessTree,
-                double sampleRate,
-                int numChannels,
-                FrameCallback frameCallback,
-                std::string& error) override
+    bool startStream (double sampleRate, int numChannels, FrameCallback frameCallback, std::string& error)
     {
-        if (isRunning())
-        {
-            error = "Capture is already running; call stop() first.";
-            return false;
-        }
-
-        stop(); // reap a thread that ended on its own (device invalidated)
-
-        if (! isSupported())
-        {
-            error = "Per-application capture needs Windows 11 or Windows 10 version 2004 (build 19041) or later (this is build "
-                  + std::to_string (windowsBuildNumber()) + ").";
-            return false;
-        }
-
-        if (processId == 0 || ! frameCallback || ! (sampleRate >= 8000.0 && sampleRate <= 384000.0) || numChannels < 1
-            || numChannels > kMaxChannels)
-        {
-            error = "Invalid capture parameters (process id, callback, 8-384 kHz, 1-8 channels).";
-            return false;
-        }
-
-        {
-            // Fail early with a readable message rather than capturing silence forever.
-            ScopedHandle target (OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId));
-            if (target.handle == nullptr && GetLastError() == ERROR_INVALID_PARAMETER)
-            {
-                error = "Process " + std::to_string (processId) + " does not exist.";
-                return false;
-            }
-        }
-
-        config.processId = static_cast<DWORD> (processId);
-        config.includeTree = includeProcessTree;
         config.sampleRate = static_cast<DWORD> (std::lround (sampleRate));
         config.numChannels = numChannels;
         callback = std::move (frameCallback);
@@ -1664,7 +1628,7 @@ public:
             return false;
         }
 
-        thread.reset (CreateThread (nullptr, 0, &WinProcessLoopbackCapture::threadEntry, this, 0, &threadId));
+        thread.reset (CreateThread (nullptr, 0, &WinLoopbackStream::threadEntry, this, 0, &threadId));
         if (thread.handle == nullptr)
         {
             error = "CreateThread failed (" + std::to_string (GetLastError()) + ").";
@@ -1678,14 +1642,14 @@ public:
         if (which != WAIT_OBJECT_0)
         {
             error = startupError.empty() ? std::string ("Capture thread failed to start.") : startupError;
-            stop();
+            stopStream();
             return false;
         }
 
         return true;
     }
 
-    void stop() override
+    void stopStream()
     {
         if (thread.handle == nullptr)
             return;
@@ -1704,25 +1668,30 @@ public:
         running = false;
     }
 
-    bool isRunning() const override { return running.load (std::memory_order_acquire); }
-    CaptureGaps getGaps() const override { return continuity.counts(); }
+    bool isStreamRunning() const { return running.load (std::memory_order_acquire); }
+    CaptureGaps streamGaps() const { return continuity.counts(); }
 
-private:
+protected:
     static constexpr int kMaxChannels = 8;
-    static constexpr DWORD kActivationTimeoutMs = 5000;
-    static constexpr REFERENCE_TIME kBufferDuration = 50 * 10000; // 50 ms: headroom only - we drain on every event
+
+    /** The stream's audio client, not yet initialised. On the capture thread (MTA). */
+    virtual bool activate (ComPtr<IAudioClient>& client, std::string& error) = 0;
+    /** Whether time without a packet is a loss (CaptureContinuity). */
+    virtual bool countsGaps() const { return true; }
 
     struct Config
     {
-        DWORD processId = 0;
-        bool includeTree = true;
         DWORD sampleRate = 48000;
         int numChannels = 2;
     };
+    Config config;
+
+private:
+    static constexpr REFERENCE_TIME kBufferDuration = 50 * 10000; // 50 ms: headroom only - we drain on every event
 
     static DWORD WINAPI threadEntry (void* self)
     {
-        static_cast<WinProcessLoopbackCapture*> (self)->threadMain();
+        static_cast<WinLoopbackStream*> (self)->threadMain();
         return 0;
     }
 
@@ -1762,46 +1731,8 @@ private:
 
     bool openStream (Stream& stream, std::string& error)
     {
-        // --- activation ------------------------------------------------------
-        AUDIOCLIENT_ACTIVATION_PARAMS activation {};
-        activation.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
-        activation.ProcessLoopbackParams.TargetProcessId = config.processId;
-        activation.ProcessLoopbackParams.ProcessLoopbackMode =
-            config.includeTree ? PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE : PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
-
-        // The blob points at our stack struct: do NOT PropVariantClear() it.
-        PROPVARIANT params;
-        PropVariantInit (&params);
-        params.vt = VT_BLOB;
-        params.blob.cbSize = sizeof (activation);
-        params.blob.pBlobData = reinterpret_cast<BYTE*> (&activation);
-
-        auto* handler = new ActivationCompletionHandler(); // refCount = 1 (ours)
-        if (! handler->isValid())
-        {
-            handler->Release();
-            error = "Cannot create the activation completion handler (CreateEvent / CoCreateFreeThreadedMarshaler failed).";
+        if (! activate (stream.client, error))
             return false;
-        }
-
-        IActivateAudioInterfaceAsyncOperation* operation = nullptr;
-        HRESULT hr =
-            ActivateAudioInterfaceAsync (VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof (IAudioClient), &params, handler, &operation);
-
-        if (SUCCEEDED (hr))
-            hr = handler->waitForClient (kActivationTimeoutMs, stream.client.put());
-
-        // The OS keeps its own references until the callback has run, so
-        // releasing ours here is safe even after a timeout.
-        if (operation != nullptr)
-            operation->Release();
-        handler->Release();
-
-        if (FAILED (hr))
-        {
-            error = "Process-loopback activation failed: " + hresultToString (hr);
-            return false;
-        }
 
         // --- format + initialisation --------------------------------------------
         WAVEFORMATEXTENSIBLE format {};
@@ -1820,10 +1751,10 @@ private:
         const DWORD streamFlags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                                 | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
 
-        hr = stream.client->Initialize (AUDCLNT_SHAREMODE_SHARED, streamFlags, kBufferDuration, 0, &format.Format, nullptr);
+        HRESULT hr = stream.client->Initialize (AUDCLNT_SHAREMODE_SHARED, streamFlags, kBufferDuration, 0, &format.Format, nullptr);
         if (FAILED (hr))
         {
-            error = "IAudioClient::Initialize (process loopback, float32 " + std::to_string (config.sampleRate) + " Hz, "
+            error = "IAudioClient::Initialize (loopback, float32 " + std::to_string (config.sampleRate) + " Hz, "
                   + std::to_string (config.numChannels) + " ch) failed: " + hresultToString (hr);
             return false;
         }
@@ -1840,7 +1771,7 @@ private:
             hr = stream.client->GetService (__uuidof (IAudioCaptureClient), stream.capture.putVoid());
         if (FAILED (hr))
         {
-            error = "Process-loopback capture service unavailable: " + hresultToString (hr);
+            error = "Loopback capture service unavailable: " + hresultToString (hr);
             return false;
         }
 
@@ -1907,9 +1838,10 @@ private:
                 // does not even set it when we were late, so the packet's
                 // time is read too (docs/13 S12, CaptureContinuity.h).
                 const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr;
-                continuity.packet ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0 ? 0 : 100 * recordedAt,
-                                   (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0,
-                                   silent ? nullptr : reinterpret_cast<const float*> (data), static_cast<int> (frames), channels);
+                if (countsGaps())
+                    continuity.packet ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0 ? 0 : 100 * recordedAt,
+                                       (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0,
+                                       silent ? nullptr : reinterpret_cast<const float*> (data), static_cast<int> (frames), channels);
                 if (silent)
                 {
                     // Deliver silence explicitly so downstream timing stays continuous.
@@ -1951,7 +1883,8 @@ private:
         if (! openStream (stream, startupError))
             return;
 
-        continuity.begin (static_cast<double> (config.sampleRate));
+        if (countsGaps())
+            continuity.begin (static_cast<double> (config.sampleRate));
         running = true;
         SetEvent (startedEvent.handle);
 
@@ -1963,13 +1896,187 @@ private:
         running = false;
     }
 
-    Config config;
     FrameCallback callback;
     CaptureContinuity continuity;
     std::string startupError; // written by the thread before it signals/exits
     std::atomic<bool> running { false };
     ScopedHandle thread, stopEvent, startedEvent;
     DWORD threadId = 0;
+};
+
+/** One process (tree), through the process-loopback device (above). */
+class WinProcessLoopbackCapture final : public ProcessLoopbackCapture, private WinLoopbackStream
+{
+public:
+    ~WinProcessLoopbackCapture() override { stopStream(); }
+
+    bool isSupported() const override { return windows_builds::hasProcessLoopback (windowsBuildNumber()); }
+
+    bool start (uint32_t processId,
+                bool includeProcessTree,
+                double sampleRate,
+                int numChannels,
+                ProcessLoopbackCapture::FrameCallback frameCallback,
+                std::string& error) override
+    {
+        if (isRunning())
+        {
+            error = "Capture is already running; call stop() first.";
+            return false;
+        }
+
+        stop(); // reap a thread that ended on its own (device invalidated)
+
+        if (! isSupported())
+        {
+            error = "Per-application capture needs Windows 11 or Windows 10 version 2004 (build 19041) or later (this is build "
+                  + std::to_string (windowsBuildNumber()) + ").";
+            return false;
+        }
+
+        if (processId == 0 || ! frameCallback || ! (sampleRate >= 8000.0 && sampleRate <= 384000.0) || numChannels < 1
+            || numChannels > kMaxChannels)
+        {
+            error = "Invalid capture parameters (process id, callback, 8-384 kHz, 1-8 channels).";
+            return false;
+        }
+
+        {
+            // Fail early with a readable message rather than capturing silence forever.
+            ScopedHandle target (OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId));
+            if (target.handle == nullptr && GetLastError() == ERROR_INVALID_PARAMETER)
+            {
+                error = "Process " + std::to_string (processId) + " does not exist.";
+                return false;
+            }
+        }
+
+        targetProcess = static_cast<DWORD> (processId);
+        includeTree = includeProcessTree;
+        return startStream (sampleRate, numChannels, std::move (frameCallback), error);
+    }
+
+    void stop() override { stopStream(); }
+    bool isRunning() const override { return isStreamRunning(); }
+    CaptureGaps getGaps() const override { return streamGaps(); }
+    double getTypicalDelayMs() const override { return kDelayMs; }
+
+private:
+    static constexpr DWORD kActivationTimeoutMs = 5000;
+    // Measured on Windows 11 against the app's own output, another value at
+    // every start: 32 to 45 ms where the app's output takes 10 ms blocks (the
+    // usual case, this is its middle), 43 to 47 where it takes 2.7 ms blocks
+    // (docs/11 E42e). Nothing Windows reports says which.
+    static constexpr double kDelayMs = 39.0;
+
+    bool activate (ComPtr<IAudioClient>& client, std::string& error) override
+    {
+        AUDIOCLIENT_ACTIVATION_PARAMS activation {};
+        activation.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+        activation.ProcessLoopbackParams.TargetProcessId = targetProcess;
+        activation.ProcessLoopbackParams.ProcessLoopbackMode =
+            includeTree ? PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE : PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
+
+        // The blob points at our stack struct: do NOT PropVariantClear() it.
+        PROPVARIANT params;
+        PropVariantInit (&params);
+        params.vt = VT_BLOB;
+        params.blob.cbSize = sizeof (activation);
+        params.blob.pBlobData = reinterpret_cast<BYTE*> (&activation);
+
+        auto* handler = new ActivationCompletionHandler(); // refCount = 1 (ours)
+        if (! handler->isValid())
+        {
+            handler->Release();
+            error = "Cannot create the activation completion handler (CreateEvent / CoCreateFreeThreadedMarshaler failed).";
+            return false;
+        }
+
+        IActivateAudioInterfaceAsyncOperation* operation = nullptr;
+        HRESULT hr =
+            ActivateAudioInterfaceAsync (VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof (IAudioClient), &params, handler, &operation);
+
+        if (SUCCEEDED (hr))
+            hr = handler->waitForClient (kActivationTimeoutMs, client.put());
+
+        // The OS keeps its own references until the callback has run, so
+        // releasing ours here is safe even after a timeout.
+        if (operation != nullptr)
+            operation->Release();
+        handler->Release();
+
+        if (FAILED (hr))
+        {
+            error = "Process-loopback activation failed: " + hresultToString (hr);
+            return false;
+        }
+        return true;
+    }
+
+    DWORD targetProcess = 0;
+    bool includeTree = true;
+};
+
+/** Everything that plays to one render endpoint (docs/11 E42e). */
+class WinEndpointLoopbackCapture final : public EndpointLoopbackCapture, private WinLoopbackStream
+{
+public:
+    ~WinEndpointLoopbackCapture() override { stopStream(); }
+
+    bool start (const std::string& endpointId, double sampleRate, int numChannels, EndpointLoopbackCapture::FrameCallback frameCallback,
+                std::string& error) override
+    {
+        if (isRunning())
+        {
+            error = "Capture is already running; call stop() first.";
+            return false;
+        }
+        stop();
+        if (endpointId.empty() || ! frameCallback || ! (sampleRate >= 8000.0 && sampleRate <= 384000.0) || numChannels < 1
+            || numChannels > kMaxChannels)
+        {
+            error = "Invalid capture parameters (endpoint, callback, 8-384 kHz, 1-8 channels).";
+            return false;
+        }
+        endpoint = toWide (endpointId);
+        return startStream (sampleRate, numChannels, std::move (frameCallback), error);
+    }
+
+    void stop() override { stopStream(); }
+    bool isRunning() const override { return isStreamRunning(); }
+
+private:
+    // Nothing is delivered while nothing plays: that is no loss.
+    bool countsGaps() const override { return false; }
+
+    bool activate (ComPtr<IAudioClient>& client, std::string& error) override
+    {
+        const auto enumerator = createDeviceEnumerator (error);
+        if (! enumerator)
+            return false;
+        ComPtr<IMMDevice> device;
+        HRESULT hr = enumerator->GetDevice (endpoint.c_str(), device.put());
+        if (SUCCEEDED (hr))
+            hr = device->Activate (__uuidof (IAudioClient), CLSCTX_ALL, nullptr, client.putVoid());
+        WAVEFORMATEX* mix = nullptr;
+        if (SUCCEEDED (hr))
+            hr = client->GetMixFormat (&mix);
+        if (FAILED (hr) || mix == nullptr)
+        {
+            error = "The output device cannot be listened to: " + hresultToString (hr);
+            return false;
+        }
+        const DWORD rate = mix->nSamplesPerSec;
+        CoTaskMemFree (mix);
+        if (rate != config.sampleRate)
+        {
+            error = "The output device runs at " + std::to_string (rate) + " Hz, Flubsound at " + std::to_string (config.sampleRate) + " Hz.";
+            return false;
+        }
+        return true;
+    }
+
+    std::wstring endpoint;
 };
 
 //==============================================================================
@@ -3088,6 +3195,7 @@ std::vector<std::string> AntiCheatServices::running()
 std::unique_ptr<GlobalHotkeys> GlobalHotkeys::create() { return std::make_unique<WinGlobalHotkeys>(); }
 std::unique_ptr<AppAudioRouter> AppAudioRouter::create() { return std::make_unique<WinAppAudioRouter>(); }
 std::unique_ptr<ProcessLoopbackCapture> ProcessLoopbackCapture::create() { return std::make_unique<WinProcessLoopbackCapture>(); }
+std::unique_ptr<EndpointLoopbackCapture> EndpointLoopbackCapture::create() { return std::make_unique<WinEndpointLoopbackCapture>(); }
 std::unique_ptr<AutoStart> AutoStart::create() { return std::make_unique<WinAutoStart>(); }
 std::unique_ptr<ForegroundApp> ForegroundApp::create() { return std::make_unique<WinForegroundApp>(); }
 std::unique_ptr<AudioDeviceWatcher> AudioDeviceWatcher::create() { return std::make_unique<WinAudioDeviceWatcher>(); }

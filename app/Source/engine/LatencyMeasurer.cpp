@@ -46,7 +46,7 @@ juce::String LatencyMeasurer::whyNot (const Request& r) const
         return "No audio device is running. Choose an output and an input above first.";
     if (host.isOutputMutedByGuard())
         return "The output is muted by the feedback-loop guard: choose an output that is not the input's loopback partner.";
-    if (host.getDeviceInputChannels() <= 0)
+    if (host.getDeviceInputChannels() <= 0 && ! host.hasInputToBorrow())
         return "No input is open. Choose the microphone (or the line input your cable goes to) as the input device above.";
     if (r.strip < 0 || r.strip >= host.getNumStrips())
         return "There is no such strip.";
@@ -61,6 +61,8 @@ juce::String LatencyMeasurer::start (const Request& r)
 {
     if (const auto reason = whyNot (r); reason.isNotEmpty())
         return reason;
+    if (host.getDeviceInputChannels() <= 0)
+        return "The input device could not be opened. Choose the microphone (or the line input your cable goes to) as the input device above.";
     if (worker.joinable())
         worker.join();
 
@@ -119,11 +121,21 @@ latency::DeviceContext LatencyMeasurer::snapshot() const
     c.bufferSize = host.getBlockSize();
     c.reportedOutputSamples = host.getReportedOutputLatency();
     c.reportedInputSamples = host.getReportedInputLatency();
+    if (const auto pacer = host.getOutputPacerState(); pacer.running)
+    {
+        // docs/11 E42e: what the output's buffer really holds, and the wait
+        // of an input block while the output is held back.
+        c.reportedOutputSamples = std::max (c.reportedOutputSamples, pacer.period + pacer.queuedFrames);
+        c.reportedInputSamples += host.getHeldInputSamples();
+    }
     auto& engine = host.getMixEngine();
     if (request.strip >= 0 && request.strip < engine.getNumStrips())
         c.stripLatencySamples = engine.getStripLatencySamples (request.strip);
     c.engineSamples = c.stripLatencySamples;
-    c.captureBufferMs = host.getLatencyInfo().captureBufferMs;
+    const auto info = host.getLatencyInfo();
+    for (int i = 0; i < info.numPaths; ++i)
+        if (const auto& path = info.paths[static_cast<size_t> (i)]; path.source == LatencyInfo::Path::Source::AppCapture)
+            c.captureBufferMs = std::max (c.captureBufferMs, path.routeMs + path.sourceMs);
     c.glitchesBefore = status.deviceOpen ? static_cast<int64_t> (status.glitches) : -1;
     return c;
 }

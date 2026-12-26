@@ -397,10 +397,10 @@ struct DeviceContext
     std::string outputDevice, inputDevice, deviceType, stripName;
     double sampleRate = 0.0;
     int bufferSize = 0;
-    int reportedOutputSamples = 0, reportedInputSamples = 0; // juce::AudioIODevice::getOutput / getInputLatencyInSamples
+    int reportedOutputSamples = 0, reportedInputSamples = 0; // juce::AudioIODevice::getOutput / getInputLatencyInSamples, or what the output's buffer holds
     int stripLatencySamples = 0; // the probe strip's output latency in the engine (chain + sync padding + master limiter)
     int engineSamples = 0;       // the engine's (the largest strip's), for the DeviceOnly estimate
-    double captureBufferMs = 0.0; // per-app capture FIFO target + resampler (0 without captures)
+    double captureBufferMs = 0.0; // a captured app's way to the engine: the OS's capture, FIFO, resampler (0 without captures)
     int64_t glitchesBefore = -1, glitchesAfter = -1; // the device's glitch counter (EngineStatus::glitches), -1 unknown
 };
 

@@ -618,7 +618,12 @@ TEST_CASE ("App: E42c a device with one buffer size (the Stealth 600PC Gen 3 don
     const auto text = ui::LatencyPanel::describeBuffer (info, latencyInfo, 0);
     CHECK (text.contains ("Buffer 480 samples (10.0 ms)"));
     CHECK (text.contains ("offers only this size"));
-    CHECK (text.contains ("device out 10.0 ms + engine 5.4 ms + device in 10.0 ms"));
+    CHECK (text.contains ("Now: device out 10.0 ms + engine 5.4 ms. ")); // the input feeds no strip
+    latencyInfo.deviceInputUsed = true;
+    latencyInfo.osBufferMs = 22.0;
+    latencyInfo.osBufferEstimated = true;
+    CHECK (ui::LatencyPanel::describeBuffer (info, latencyInfo, 0)
+               .contains ("Now: device out 32.0 ms (an estimate) + engine 5.4 ms + device in 10.0 ms. "));
 }
 
 TEST_CASE ("App: E42c upgrading: a buffer size picked before Automatic existed keeps it off; a device at its default turns it on")

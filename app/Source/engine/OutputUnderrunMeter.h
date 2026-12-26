@@ -65,10 +65,15 @@ public:
         double lostMs() const noexcept { return 0.001 * static_cast<double> (lostMicros); }
     };
 
-    /** A new stream at `sampleRate`; the counts are kept (they only grow). */
-    void start (double sampleRate) noexcept
+    /** A new stream at `sampleRate`; the counts are kept (they only grow).
+        `minLossSeconds`: what counts as a loss. A stream that is not kept
+        full (OutputPacer.h) is seen empty before every block, so only (2)
+        tells: there half a period, because the readings themselves come as
+        much later as the thread wakes up, and a gap is a whole period. */
+    void start (double sampleRate, double minLossSeconds = kMinLossSeconds) noexcept
     {
         rate = sampleRate > 0.0 ? sampleRate : 48000.0;
+        minLoss = std::max (kMinLossSeconds, minLossSeconds);
         settle = kSettleCallbacks;
         written = 0;
         haveOrigin = judging = haveReference = false;
@@ -81,7 +86,7 @@ public:
         if (queuedFrames < 0)
             return;
         if (haveOrigin && static_cast<double> (nowNs - lastBeginNs) > kSuspendSeconds * 1.0e9)
-            start (rate);
+            start (rate, minLoss);
         lastBeginNs = nowNs;
         if (! haveOrigin)
         {
@@ -110,7 +115,7 @@ public:
             return;
         judging = false;
         const double missing = reference() - judged;
-        if (missing >= kMinLossSeconds * rate)
+        if (missing >= minLoss * rate)
         {
             underruns.fetch_add (1, std::memory_order_relaxed);
             lostMicros.fetch_add (static_cast<uint64_t> (std::llround (1.0e6 * missing / rate)), std::memory_order_relaxed);
@@ -165,7 +170,7 @@ private:
     }
 
     // Audio thread (start() while no callback runs).
-    double rate = 48000.0;
+    double rate = 48000.0, minLoss = kMinLossSeconds;
     int settle = kSettleCallbacks, lastBlock = 0, judgeCallbacks = 0;
     int64_t written = 0;
     bool haveOrigin = false, haveReference = false, judging = false;

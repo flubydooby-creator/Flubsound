@@ -284,6 +284,7 @@ bool parseDeviceSoakCommandLine (const juce::StringArray& args, DeviceSoakOption
     }
     options.allowAudible = args.contains ("--allow-audible");
     options.silentDevice = args.contains ("--silent-device");
+    options.fullBuffers = args.contains ("--full-buffers");
     if (args.contains ("--stall") && ! parseStall (valueOf (args, "--stall"), options.stallAtSeconds, options.stallMs))
     {
         error = "--stall needs a programme time and a length, <seconds>:<ms> (up to 1000 ms), e.g. --stall 60:30";
@@ -293,6 +294,7 @@ bool parseDeviceSoakCommandLine (const juce::StringArray& args, DeviceSoakOption
     // docs/13 S12: the capture soak and its source program (shell/CaptureSoak.h).
     options.audible = args.contains ("--audible");
     options.soakSource = args.contains ("--soak-source");
+    options.captureEndpoint = args.contains ("--capture-endpoint");
     if (args.contains ("--capture-source"))
     {
         options.captureSource = valueOf (args, "--capture-source");
@@ -313,9 +315,15 @@ bool parseDeviceSoakCommandLine (const juce::StringArray& args, DeviceSoakOption
             return false;
         }
     }
-    else if (options.audible)
+    else if (options.audible || options.captureEndpoint)
     {
-        error = "--audible belongs to a capture soak (--capture-source)";
+        error = juce::String (options.audible ? "--audible" : "--capture-endpoint") + " belongs to a capture soak (--capture-source)";
+        return false;
+    }
+    if (options.captureEndpoint && (options.audible || options.fullBuffers))
+    {
+        // Audible on the same output, Flubsound would hear itself.
+        error = "--capture-endpoint goes with neither --audible nor --full-buffers";
         return false;
     }
     if (options.soakSource)
@@ -723,6 +731,40 @@ struct DeviceSoak::Analysis
     }
 };
 
+SoakDelay describeSoakDelay (EngineController& controller)
+{
+    const auto info = controller.getLatencyInfo();
+    const auto pacer = controller.getHost().getOutputPacerState();
+    const bool paced = pacer.running && pacer.full > 0;
+    SoakDelay d;
+    auto* root = new juce::DynamicObject();
+    d.report = juce::var (root);
+    root->setProperty ("shortDelay", controller.getHost().getShortDelay());
+    root->setProperty ("readoutMs", round2 (info.readoutMs()));
+    root->setProperty ("engineMs", round2 (info.engineMs));
+    auto* out = new juce::DynamicObject(); // from the start of a callback to its first frame's turn
+    out->setProperty ("waitMs", round2 (info.deviceOutputMs + info.osBufferMs));
+    out->setProperty ("measured", ! info.osBufferEstimated);
+    out->setProperty ("paced", paced);
+    out->setProperty ("spareBlocks", pacer.spare);
+    out->setProperty ("fullBlocks", pacer.full);
+    out->setProperty ("latestReadyMs", round2 (pacer.latestMs)); // after the device pass it follows
+    out->setProperty ("growths", static_cast<int> (pacer.growths));
+    out->setProperty ("shrinks", static_cast<int> (pacer.shrinks));
+    out->setProperty ("nearMisses", static_cast<int> (pacer.nearMisses));
+    out->setProperty ("misses", static_cast<int> (pacer.misses));
+    root->setProperty ("output", juce::var (out));
+
+    d.summary << "  delay     " << juce::String (info.readoutMs(), 1) << " ms by the app's readout; the output holds "
+              << juce::String (info.deviceOutputMs + info.osBufferMs, 1) << " ms" << (info.osBufferEstimated ? " (an estimate)" : "");
+    if (paced)
+        d.summary << ", " << (pacer.heldBack() ? "held back to " + juce::String (pacer.spare) + " spare of " + juce::String (pacer.full) + " blocks" : juce::String ("kept full"))
+                  << ": " << static_cast<int> (pacer.growths) << " growths, " << static_cast<int> (pacer.shrinks) << " shrinks, " << static_cast<int> (pacer.nearMisses)
+                  << " close calls, latest block ready after " << juce::String (pacer.latestMs, 2) << " ms";
+    d.summary << "\n";
+    return d;
+}
+
 // =============================================================================
 // Set-up helpers
 // =============================================================================
@@ -750,10 +792,11 @@ EngineController::Options DeviceSoak::makeEngineOptions (const DeviceSoakOptions
     o.deviceState = std::move (xml);
     o.outputPin = output;
 
-    const bool silent = options.silentDevice;
-    o.beforeDeviceOpen = [isVirtual, silent] (AudioEngineHost& host)
+    const bool silent = options.silentDevice, shortDelay = ! options.fullBuffers;
+    o.beforeDeviceOpen = [isVirtual, silent, shortDelay] (AudioEngineHost& host)
     {
         host.setDeviceSilent (silent); // --silent-device: before the first callback
+        host.setShortDelay (shortDelay);
         // docs/11 E42c / E53: the soak runs at the buffer it asked for (--buffer,
         // or the device's default) for the whole run. Automatic buffer size is
         // off before the device opens (the temporary settings have no stored
@@ -1679,6 +1722,7 @@ void DeviceSoak::buildReport (const juce::String& reason)
         config->setProperty ("injectPulseAtSeconds", options.injectPulseAtSeconds); // tests; --replay repeats it
     config->setProperty ("allowAudible", options.allowAudible);
     config->setProperty ("silentDevice", options.silentDevice);
+    config->setProperty ("fullBuffers", options.fullBuffers);
     if (options.stallAtSeconds >= 0.0)
         config->setProperty ("stall", juce::Array<juce::var> { options.stallAtSeconds, options.stallMs }); // [seconds, ms]; a replay leaves it out
     config->setProperty ("ui", options.ui);
@@ -1705,6 +1749,8 @@ void DeviceSoak::buildReport (const juce::String& reason)
     dev->setProperty ("audioThread", status.audioThread.describe());
     dev->setProperty ("silent", controller.getHost().isDeviceSilent()); // it was handed zeros only
     root->setProperty ("device", juce::var (dev));
+    const auto delay = describeSoakDelay (controller);
+    root->setProperty ("delay", delay.report);
 
     const int64_t programmeStart = programme != nullptr ? programme->getStartFrame() : -1;
     root->setProperty ("result", aborted ? "aborted" : "completed");
@@ -2045,6 +2091,7 @@ void DeviceSoak::buildReport (const juce::String& reason)
     s << "  output    " << deviceName << "  [" << deviceType << "]" << (controller.getHost().isDeviceSilent() ? "; SILENT: it was handed zeros only" : "") << "\n";
     s << "  format    " << juce::String (sampleRate, 0) << " Hz, " << blockSize << " samples (" << juce::String (periodMs, 2)
       << " ms), engine " << juce::String (latency.engineMs, 1) << " ms; profile " << profileName (options.profile) << " at start\n";
+    s << delay.summary;
     s << "  ran       " << juce::String (secondsAt (frames), 1) << " s of " << juce::String (options.minutes * 60.0, 1) << " s (wall "
       << juce::String ((nowMs() - wallStartMs) * 0.001, 1) << " s): " << (aborted ? reason : juce::String ("completed")) << "\n";
     if (clock == Clock::Virtual)

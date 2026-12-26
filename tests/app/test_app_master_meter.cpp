@@ -485,9 +485,10 @@ TEST_CASE ("App: LoudnessPanel always paints PLR and marks LRA provisional for t
 TEST_CASE ("App: latency per path - Edge on the headset is capture + engine + device out + Windows' buffer, without the device input")
 {
     // The owner's numbers (docs/13 S15): capture FIFO 20.6, engine 5.4,
-    // device out 10.0 (480 samples) and Windows' shared buffer about 12.
-    CHECK_NEAR (LatencyInfo::estimateOsBufferMs ("Windows Audio", 480, 48000.0), 12.0, 1.0e-9);
-    CHECK_NEAR (LatencyInfo::estimateOsBufferMs ("Windows Audio (Low Latency Mode)", 480, 48000.0), 12.0, 1.0e-9);
+    // device out 10.0 (480 samples) and 12.0 of Windows' shared buffer. (A
+    // full one is 22.0: docs/11 E42e measured it.)
+    CHECK_NEAR (LatencyInfo::estimateOsBufferMs ("Windows Audio", 480, 48000.0), 22.0, 1.0e-9);
+    CHECK_NEAR (LatencyInfo::estimateOsBufferMs ("Windows Audio (Low Latency Mode)", 480, 48000.0), 22.0, 1.0e-9);
     CHECK (LatencyInfo::estimateOsBufferMs ("Windows Audio (Exclusive Mode)", 480, 48000.0) == 0.0);
     CHECK (LatencyInfo::estimateOsBufferMs ("ASIO", 480, 48000.0) == 0.0);
     CHECK (LatencyInfo::estimateOsBufferMs ("CoreAudio", 480, 48000.0) == 0.0);
@@ -499,6 +500,7 @@ TEST_CASE ("App: latency per path - Edge on the headset is capture + engine + de
     info.deviceOutputMs = 10.0;
     info.engineMs = 5.4;
     info.osBufferMs = 12.0;
+    info.osBufferEstimated = true;
     info.numStrips = 2;
     info.strips[1].outputMs = 5.4;
     info.numPaths = 1;

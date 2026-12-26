@@ -2500,7 +2500,16 @@ juce::String SettingsDialog::describeCaptureStreams (const std::vector<EngineCon
             line << "stopped  -  ";
         else if (! st.streaming)
             line << "priming  -  ";
-        line << "fill " << juce::String (st.fillMs, 1) << " / " << juce::String (st.targetMs, 1) << " ms, drift " << (ppm > 0 ? "+" : "") << ppm
+        // docs/11 E42e: which way the app's sound comes; a locked FIFO holds its delay, not its fill.
+        const auto& lanes = stream.info.lanes;
+        if (lanes.onEndpoint)
+            line << "from its own output device" << (lanes.lagMs >= 0.0f ? ", " + juce::String (lanes.lagMs, 1) + " ms ahead of Windows' app capture" : juce::String())
+                 << "  -  ";
+        if (st.locked)
+            line << "waits " << juce::String (st.waitMs, 1) << " ms (" << juce::String (st.marginMs, 1) << " spare), drift ";
+        else
+            line << "fill " << juce::String (st.fillMs, 1) << " / " << juce::String (st.targetMs, 1) << " ms, drift ";
+        line << (ppm > 0 ? "+" : "") << ppm
              << " ppm  -  " << count (st.underruns, "underrun", "underruns") << ", " << count (st.overflows, "overflow", "overflows");
         if (stream.info.gaps.measured) // docs/13 S12: lost by Windows, before the buffer
             line << ", " << count (stream.info.gaps.gaps, "gap", "gaps");
@@ -2641,14 +2650,14 @@ int SettingsDialog::inputMapChannelCount (EngineController& controller)
 juce::String SettingsDialog::describeLatencyPaths (const LatencyInfo& info, const juce::StringArray& stripNames)
 {
     const auto num = [] (double v) { return juce::String (v, 1); };
-    const auto parts = [&num] (double engineMs, double outputMs, double graphMs, double osMs)
+    const auto parts = [&] (double engineMs, double outputMs, double graphMs, double osMs)
     {
         juce::String t;
         t << "engine " << num (engineMs) << " + out " << num (outputMs);
         if (graphMs > 0.0)
             t << " + graph " << num (graphMs);
-        if (osMs > 0.0)
-            t << " + Windows ~" << num (osMs);
+        if (osMs >= 0.05)
+            t << " + Windows " << (info.osBufferEstimated ? "~" : "") << num (osMs);
         return t;
     };
     const auto tag = info.estimated ? juce::String (" (estimated)") : juce::String();
@@ -2658,7 +2667,11 @@ juce::String SettingsDialog::describeLatencyPaths (const LatencyInfo& info, cons
         const auto& p = info.paths[static_cast<size_t> (i)];
         const bool capture = p.source == LatencyInfo::Path::Source::AppCapture;
         const auto name = p.strip >= 0 && p.strip < stripNames.size() ? stripNames[p.strip] : "Strip " + juce::String (p.strip + 1);
-        lines.add (name + (capture ? " (app capture) " : " (device input) ") + num (p.totalMs()) + " ms = " + (capture ? "capture " : "in ")
+        juce::String route;
+        if (p.routeMs > 0.0) // docs/11 E42e
+            route << "Windows' app capture " << (p.routeMeasured ? "" : "~") << num (p.routeMs) << " + ";
+        lines.add (name + (! capture ? " (device input) " : p.routeDirect ? " (the app's own output device) " : " (app capture) ")
+                   + num (p.totalMs()) + " ms = " + route + (capture ? "capture " : "in ")
                    + num (p.sourceMs) + " + " + parts (p.engineMs, p.outputMs, p.graphMs, p.osBufferMs) + tag);
     }
     if (lines.isEmpty())

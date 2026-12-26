@@ -59,6 +59,7 @@ set(FLUB_APP_SOURCES
     Source/diagnostics/ProcessStats.cpp
     Source/diagnostics/UpdateCheck.cpp
     Source/engine/AudioEngineHost.cpp
+    Source/engine/CaptureLanes.cpp
     Source/engine/DriftCompensatedFifo.cpp
     Source/engine/EngineController.cpp
     Source/engine/AppRouting.cpp
@@ -72,6 +73,7 @@ set(FLUB_APP_SOURCES
     Source/presets/PresetManager.cpp
     Source/settings/AppSettings.cpp
     Source/platform/OutputBufferProbe.cpp
+    Source/platform/PacedOutputDevice.cpp
     Source/platform/PlatformBridge.cpp
     Source/shell/MainWindow.cpp
     Source/shell/TrayIcon.cpp

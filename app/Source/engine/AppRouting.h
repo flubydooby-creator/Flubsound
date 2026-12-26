@@ -198,6 +198,7 @@ public:
         int movedToChannels = 0;      // docs/13 S09: that device's channels, for an app on a 5.1 / 7.1 strip; 0 = not read
         juce::String moveNote;        // R4.5: why it is still held back (user-presentable), empty otherwise
         bool movePending = false;     // R4.5: moved in this pass; captured once the next pass (250 ms) sees it off the output
+        std::string soloEndpoint;     // docs/11 E42e: the output device it has to itself (soloEndpointOf), empty = none
     };
 
     /** Reads the routes / method from settings; does nothing until start(). */
@@ -275,6 +276,17 @@ public:
     /** The app plays to `endpointId`: one of its active sessions does, or (none
         active) its current one. False for an empty id (output unknown). Pure. */
     static bool playsToEndpoint (const flub::platform::AudioSessionInfo& session, const std::string& endpointId);
+
+    /** docs/11 E42e: the output device that this app has to itself, so that
+        its sound can be read from there (AudioEngineHost::setCaptureEndpoint):
+        it plays to one endpoint only, that is neither Flubsound's output nor
+        the system default (`endpoints`, the default first), and no other
+        process plays there right now. Empty when there is none or the
+        endpoints are not known. What the engine then hears is checked against
+        the app's own capture (CaptureLanes.h); this only names a candidate.
+        Pure. */
+    static std::string soloEndpointOf (uint32_t processId, const std::vector<flub::platform::AudioSessionInfo>& sessions,
+                                       const std::string& outputId, const std::vector<OutputEndpoint>& endpoints);
 
     /** The endpoint Flubsound plays to as the router knows it, from the last
         pass in process-capture mode; an empty id = unknown, the guard is off. */
@@ -503,6 +515,7 @@ private:
     {
         int id = -1;    // AudioEngineHost capture id
         int strip = -1; // strip it feeds (its FIFO is sized for that strip's channels)
+        std::string endpoint; // docs/11 E42e: the soloEndpoint handed to the host last
     };
     std::map<uint32_t, RunningCapture> captures; // pid -> running capture
     struct CaptureFailure

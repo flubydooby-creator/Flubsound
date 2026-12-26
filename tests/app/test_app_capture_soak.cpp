@@ -118,7 +118,20 @@ TEST_CASE ("App: S12 capture soak: the command line - silent unless --audible, a
     REQUIRE (parseDeviceSoakCommandLine ({ "--device-soak", "--device", "X", "--silent-device" }, silent, error));
     CHECK (silent.silentDevice);
 
+    // docs/11 E42e: the short delay is on, as in the app.
+    CHECK (! o.fullBuffers);
+    CHECK (! o.captureEndpoint);
+    DeviceSoakOptions before, shorter;
+    REQUIRE (parseDeviceSoakCommandLine ({ "--device-soak", "--device", "X", "--full-buffers" }, before, error));
+    CHECK (before.fullBuffers);
+    REQUIRE (parseDeviceSoakCommandLine ({ "--device-soak", "--capture-source", "Out A", "--device", "Out A", "--capture-endpoint" }, shorter, error));
+    CHECK (shorter.captureEndpoint);
+    CHECK (shorter.silentDevice);
+
     for (const auto& bad : { juce::StringArray { "--device-soak", "--device", "X", "--audible" },                       // no capture soak
+                             juce::StringArray { "--device-soak", "--device", "X", "--capture-endpoint" },              // no capture soak
+                             juce::StringArray { "--device-soak", "--device", "X", "--capture-source", "A", "--audible", "--capture-endpoint" },
+                             juce::StringArray { "--device-soak", "--device", "X", "--capture-source", "A", "--full-buffers", "--capture-endpoint" },
                              juce::StringArray { "--device-soak", "--device", "X", "--capture-source" },                 // no output
                              juce::StringArray { "--device-soak", "--capture-source", "A" },                             // no --device
                              juce::StringArray { "--device-soak", "--device", "X", "--capture-source", "A", "--audible", "--silent-device" },
@@ -150,6 +163,13 @@ TEST_CASE ("App: S12 capture soak: the command line - silent unless --audible, a
     CHECK (source.statusFile == folder.file ("s.json"));
     CHECK (! source.allowAudible); // so the source refuses the default output as well
     CHECK (source.captureSource.isEmpty());
+    CHECK (source.bufferSize == 0); // another output: its own default
+    // Both on one output: Windows opens no second stream there with another period.
+    o.device = o.captureSource;
+    o.bufferSize = 128;
+    DeviceSoakOptions same;
+    REQUIRE (parseDeviceSoakCommandLine (SoakSourceProcess::makeArguments (o, folder.file ("c.txt"), folder.file ("s.json")), same, error));
+    CHECK (same.bufferSize == 128);
 }
 
 // =============================================================================
@@ -520,6 +540,12 @@ TEST_CASE ("App: S12 capture soak: a clean path reads clean, the device is hande
     const double lowest = static_cast<double> (fifo.getProperty ("lowestMs", -1.0)), highest = static_cast<double> (fifo.getProperty ("highestMs", -1.0));
     CHECK (lowest > 0.0);
     CHECK (highest > lowest);
+    CHECK (fifo.hasProperty ("waitMs"));
+    const auto delay = r.getProperty ("delay", {}); // docs/11 E42e: a type of its own, never held back
+    CHECK (static_cast<bool> (delay.getProperty ("shortDelay", false)));
+    CHECK (static_cast<double> (delay.getProperty ("readoutMs", 0.0)) > 10.0);
+    CHECK (! static_cast<bool> (delay.getProperty ("output", {}).getProperty ("paced", true)));
+    CHECK (! static_cast<bool> (r.getProperty ("lanes", {}).getProperty ("onEndpoint", true)));
     // The engine really played: its output was heard by the detector.
     CHECK (number (r.getProperty ("discontinuities", {}), "engineOutput", "click") == 0);
     CHECK (s.folder.file ("report.txt").existsAsFile());

@@ -5,7 +5,7 @@
 //                [--report <file.json>] [--profile quality|balanced|low]
 //                [--seed <n>] [--interval <ms>] [--automation user|off] [--ui]
 //                [--dump <seconds>[,<seconds>...]] [--allow-audible]
-//                [--silent-device] [--stall <seconds>:<ms>]
+//                [--silent-device] [--stall <seconds>:<ms>] [--full-buffers]
 //   FlubsoundPro --device-soak --capture-source "<output>" ...  (a capture soak: shell/CaptureSoak.h)
 //   FlubsoundPro --device-soak --list [--device "<output>"] [--type "<device type>"]
 //   FlubsoundPro --device-soak --replay <report.json> [--report <file.json>]
@@ -36,6 +36,9 @@
 //   run cannot be heard. The system default output is still refused without
 //   --allow-audible: a soak beside what somebody is listening to is theirs
 //   to start.
+//   --full-buffers (docs/11 E42e): "Keep the delay short" is off, so the
+//   output is kept as full as JUCE keeps it (to compare; on by default, as
+//   in the app). The report's "delay" says what waited where.
 //   --buffer picks the buffer size (min: the smallest the device offers;
 //   default: the device's own), kept for the whole run: Automatic buffer
 //   size (docs/11 E42c) is off in a soak, so a latency-profile action is an engine swap only (on
@@ -140,6 +143,17 @@
 
 namespace flub::app
 {
+class EngineController;
+
+/** docs/11 E42e: what waits where on the way to the output, for a soak's
+    report ("delay") and its summary. */
+struct SoakDelay
+{
+    juce::var report;
+    juce::String summary; // one or two lines, each with its label's indent
+};
+SoakDelay describeSoakDelay (EngineController& controller);
+
 struct DeviceSoakOptions
 {
     juce::String device;         // --device: the output, as the device type lists it
@@ -159,11 +173,13 @@ struct DeviceSoakOptions
     std::vector<double> dumpAt;  // --dump t[,t...]: programme seconds (>= 0) to write the output around (+-0.5 s)
     bool allowAudible = false;   // --allow-audible: the system default output may be soaked too
     bool silentDevice = false;   // --silent-device: the device is handed zeros only (docs/13 S12)
+    bool fullBuffers = false;    // --full-buffers: without the short delay (docs/11 E42e)
     double stallAtSeconds = -1.0; // --stall <seconds>:<ms>: one callback is held back (a capture soak: the capture thread)
     double stallMs = 0.0;
 
     // docs/13 S12, the capture soak (shell/CaptureSoak.h):
     juce::String captureSource; // --capture-source: the output the source program plays on; empty = no capture soak
+    bool captureEndpoint = false; // --capture-endpoint: also from that output itself (docs/11 E42e), while nothing else plays there
     bool audible = false;       // --audible: hand the captured sound to --device (a capture soak is silent otherwise)
     bool soakSource = false;    // --soak-source: this process is that source program
     juce::File controlFile, statusFile; // --control / --status: between it and the soak

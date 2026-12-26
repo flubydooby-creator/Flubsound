@@ -489,6 +489,11 @@ public:
     void setAutomaticBufferSize (bool automatic);
     bool getAutomaticBufferSize() const noexcept { return host->getAutomaticBufferSize(); }
     AudioEngineHost::BufferInfo getBufferInfo() const { return host->getBufferInfo(); }
+    /** Settings > Audio "Keep the delay short" (docs/11 E42e; default on;
+        AudioEngineHost SHORT DELAY). Broadcasts Change::Device and
+        Change::Settings. */
+    void setShortDelay (bool on);
+    bool getShortDelay() const noexcept { return host->getShortDelay(); }
     /** Times the back-off raised the buffer this session. */
     uint64_t getBufferBackoffSteps() const noexcept { return bufferBackoffSteps; }
 

@@ -9,6 +9,8 @@
 //                          fixed height with the dropouts since the device
 //                          started, each figure by its name (docs/13 S12,
 //                          engine/DropoutText.h).
+//   Keep the delay short   switch (EngineController::setShortDelay, default on;
+//                          docs/11 E42e) with one plain sentence under it.
 //   Measure latency        Device only / Through Flubsound (<strip> strip) /
 //                          Both (default); "Measure latency..." asks first
 //                          (turn the volume down, hold the microphone at the
@@ -50,6 +52,7 @@ public:
 
     // Controls and painted text (tests, screenshots).
     juce::ToggleButton& getAutomaticToggle() noexcept { return automaticToggle; }
+    juce::ToggleButton& getShortDelayToggle() noexcept { return shortDelayToggle; }
     juce::ComboBox& getModeBox() noexcept { return modeBox; }
     juce::TextButton& getMeasureButton() noexcept { return measureButton; }
     juce::TextButton& getCancelButton() noexcept { return cancelButton; }
@@ -69,13 +72,14 @@ private:
 
     EngineController& controller;
     juce::ToggleButton automaticToggle { "Automatic buffer size (follows the latency profile)" };
+    juce::ToggleButton shortDelayToggle { "Keep the delay short" };
     juce::ComboBox modeBox;
     juce::TextButton measureButton { "Measure latency..." }, cancelButton { "Cancel" };
     juce::String bufferText, dropoutText, measurementText, stripName;
     bool measurementWarning = false;
     int dropoutHeight (int width) const;
     juce::TextLayout bufferLayout, dropoutLayout, measurementLayout;
-    juce::Rectangle<int> titleArea, introArea, bufferArea, dropoutArea, measurementArea;
+    juce::Rectangle<int> titleArea, introArea, shortDelayArea, bufferArea, dropoutArea, measurementArea;
     juce::ScopedMessageBox confirmBox;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LatencyPanel)

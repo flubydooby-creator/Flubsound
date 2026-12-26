@@ -321,10 +321,22 @@ EngineController::EngineController (Options opts)
     host->onBufferChoiceChanged = [this]
     {
         settings->setBufferFloors (host->getBufferFloors());
+        settings->setOutputSpares (host->getOutputSpares());
+        settings->setOutputFailures (host->getOutputFailures());
         if (! host->isAutomaticBufferSizePending())
             settings->setAutoBufferSize (host->getAutomaticBufferSize());
         notify (Change::Device);
     };
+    // docs/11 E42e: the short delay, and an input device only when something reads it.
+    host->setOutputSpares (settings->getOutputSpares());
+    host->setOutputFailures (settings->getOutputFailures());
+    host->setShortDelay (settings->getShortDelay());
+    host->setInputNeeded ([this] (const juce::String& input)
+                          {
+                              const auto mode = settings->getDeviceInputMode();
+                              return mode == AppSettings::DeviceInputMode::On
+                                     || (mode == AppSettings::DeviceInputMode::Automatic && looksLikeLoopbackDevice (input));
+                          });
     if (settings->hasAutoBufferSize())
         host->setAutomaticBufferSize (settings->getAutoBufferSize());
     else
@@ -341,6 +353,7 @@ EngineController::EngineController (Options opts)
         for (const auto* report : { st.deviceOnly ? &*st.deviceOnly : nullptr, st.through ? &*st.through : nullptr })
             if (report != nullptr)
                 juce::Logger::writeToLog (juce::String::fromUTF8 (latency::summarise (*report).c_str()));
+        host->borrowInput (false); // docs/11 E42e: opened for the measurement only
         if (st.phase == LatencyMeasurer::Phase::Failed)
             juce::Logger::writeToLog ("Latency measurement: " + st.error);
         notify (Change::Device);
@@ -1170,6 +1183,8 @@ bool EngineController::looksLikeLoopbackDevice (const juce::String& inputDeviceN
 
 void EngineController::applyDeviceInputPolicy()
 {
+    // The input is open here when the policy reads it (docs/11 E42e:
+    // AudioEngineHost::setInputNeeded, the constructor's rule).
     const auto mode = settings->getDeviceInputMode();
 
     bool useInput = false;
@@ -1232,6 +1247,7 @@ void EngineController::applyDeviceInputPolicy()
 void EngineController::setDeviceInputMode (AppSettings::DeviceInputMode mode)
 {
     settings->setDeviceInputMode (mode);
+    host->refreshInput (mode != AppSettings::DeviceInputMode::Off); // opens or closes the input device
     applyDeviceInputPolicy();
     notify (Change::Settings);
 }
@@ -1780,10 +1796,20 @@ void EngineController::updateOverloadWatchdog (const EngineStatus& status)
     const auto event = overloadWatchdog.update (sample);
     bool changed = event != OverloadWatchdog::Event::None;
 
+    // docs/11 E42e: an output that is not kept full takes the next step by
+    // itself (an underrun or a close call adds a block at once, without a
+    // restart); a sustained overload asks for one here. The buffer's size is
+    // only raised once every block of it is in use.
+    if (host->getShortDelay() && host->getOutputPacerState().heldBack())
+    {
+        bufferBackoff.restarted();
+        if (event == OverloadWatchdog::Event::OverloadStarted)
+            host->addOutputSpare();
+    }
     // docs/11 E42c: glitches at an automatic buffer raise it one size (the
     // floor is persisted through onBufferChoiceChanged). Not while a latency
     // measurement runs: the device restart would end it.
-    if (bufferBackoff.update (sample.running, overloadWatchdog.getState().glitches, event == OverloadWatchdog::Event::OverloadStarted)
+    else if (bufferBackoff.update (sample.running, overloadWatchdog.getState().glitches, event == OverloadWatchdog::Event::OverloadStarted)
         && ! latencyMeasurer->isBusy())
     {
         const int before = host->getBufferInfo().current;
@@ -2041,6 +2067,17 @@ void EngineController::setAutomaticBufferSize (bool automatic)
     notify (Change::Settings);
 }
 
+void EngineController::setShortDelay (bool on)
+{
+    settings->setShortDelay (on);
+    host->setShortDelay (on);
+    settings->setOutputSpares (host->getOutputSpares());
+    settings->setOutputFailures (host->getOutputFailures());
+    routing->refresh(); // the captured apps' own output devices
+    notify (Change::Device);
+    notify (Change::Settings);
+}
+
 juce::String EngineController::whyCannotMeasureLatency (LatencyMode mode) const
 {
     LatencyMeasurer::Request request;
@@ -2056,7 +2093,15 @@ juce::String EngineController::startLatencyMeasurement (LatencyMode mode)
     request.mode = mode;
     request.strip = selectedStrip;
     request.stripName = getStripName (selectedStrip);
-    const auto error = latencyMeasurer->start (request);
+    auto error = latencyMeasurer->whyNot (request);
+    if (error.isEmpty())
+    {
+        // docs/11 E42e: an input nothing else reads is opened for the measurement.
+        host->borrowInput (true);
+        error = latencyMeasurer->start (request);
+        if (error.isNotEmpty())
+            host->borrowInput (false);
+    }
     if (error.isEmpty())
         juce::Logger::writeToLog ("Latency measurement started (" + juce::String (mode == LatencyMode::DeviceOnly ? "device only"
                                                                                   : mode == LatencyMode::ThroughFlubsound ? "through Flubsound"

@@ -355,8 +355,34 @@ public:
         (CaptureContinuity.h), since this object was created; measured ==
         false where the platform tells nothing. Any thread. */
     virtual CaptureGaps getGaps() const { return {}; }
+    /** docs/11 E42e: about how much later than the app's own output device
+        the OS hands the sound over; 0 = not known. */
+    virtual double getTypicalDelayMs() const { return 0.0; }
 
     static std::unique_ptr<ProcessLoopbackCapture> create();
+};
+
+/** docs/11 E42e: captures everything that plays to one output endpoint (the
+    documented WASAPI loopback of a render device): the second, faster way to
+    an app's sound that engine/CaptureLanes.h uses while that app is the only
+    one there. Listening only: the endpoint is opened in shared mode for
+    reading, nothing plays and nothing of it changes. While nothing plays to
+    the endpoint no frames are delivered. Frames as in ProcessLoopbackCapture. */
+class EndpointLoopbackCapture
+{
+public:
+    using FrameCallback = ProcessLoopbackCapture::FrameCallback;
+
+    virtual ~EndpointLoopbackCapture() = default;
+    /** `endpointId`: AudioSessionInfo::currentEndpointId's kind. Fails when
+        the endpoint does not mix at `sampleRate` (its loopback would then be
+        resampled and never equal the app's own sound). */
+    virtual bool start (const std::string& endpointId, double sampleRate, int numChannels, FrameCallback callback, std::string& error) = 0;
+    virtual void stop() = 0;
+    virtual bool isRunning() const = 0;
+
+    /** nullptr where the platform has none (every OS but Windows). */
+    static std::unique_ptr<EndpointLoopbackCapture> create();
 };
 
 // ---------------------------------------------------------------------------

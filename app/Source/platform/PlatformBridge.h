@@ -26,6 +26,7 @@ bool servicesCompiledIn() noexcept;
 std::unique_ptr<flub::platform::GlobalHotkeys> createGlobalHotkeys();
 std::unique_ptr<flub::platform::AppAudioRouter> createAppAudioRouter();
 std::unique_ptr<flub::platform::ProcessLoopbackCapture> createProcessLoopbackCapture();
+std::unique_ptr<flub::platform::EndpointLoopbackCapture> createEndpointLoopbackCapture();
 /** "Start with the OS" (sign-in) entry; nullptr = treat as unsupported. */
 std::unique_ptr<flub::platform::AutoStart> createAutoStart();
 /** Foreground application (automatic profiles); nullptr = unsupported. */

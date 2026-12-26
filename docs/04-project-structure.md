@@ -278,6 +278,7 @@ Flubsound/
 │   │   ├── test_app_underruns.cpp          docs/13 S12: one stalled callback is one output underrun, the words in the header / Settings / event log, the watchdog, the FIFO's level range
 │   │   ├── test_app_capture_soak.cpp       docs/13 S12: the capture soak's command line, comparer, source player and virtual runs (clean, 5760 frames lost, a source that ends)
 │   │   ├── test_app_latency_measure.cpp    docs/11 E42c / E42d: the buffer per latency profile and the back-off, the controller's persistence, the live measurement through a fake loopback, weak / silent / echo results, the probe on the audio thread, restarts and cancels, the Settings › Audio texts
+│   │   ├── test_app_short_delay.cpp        docs/11 E42e: the captured app's path in simulated time (delay against the readout), growth, the switch, the unused microphone, the texts
 │   │   ├── test_app_neural_cleanup.cpp     docs/03 §16: the Chat strip's neural voice cleanup switch: off by default, Active (+960 samples on Chat only), Low Latency / 512-sample / 44.1 kHz reasons and fixes, the Settings switch and Status line; safety frames from the device start's engine; the model follows the Chat strip on a layout change, persisted
 │   │   ├── test_app_device_types.cpp       R1.2: Settings › Audio's DEVICE TYPE note (ASIO / exclusive mode / PipeWire, stand-in types; the Windows way in for other apps, under the selector, which it never moves, and above the LATENCY panel), ASIO offered exactly with FLUB_ASIO
 │   │   ├── test_app_delta_listen.cpp       docs/13 S08: the header's and the cards' Δ (hold, keys, screen-reader latch, readout line, never stored, carried over to a rebuilt engine)
@@ -377,6 +378,9 @@ Flubsound/
 │   ├── golden/parameter-defaults.json      every parameter default (test_presets_golden.cpp: a changed default needs a schema major and a migration)
 │   ├── golden/factory-presets.json         per factory preset: uuid, contentHash and the golden render (integrated LUFS, 1/3-octave bands)
 │   ├── test_drift_fifo.cpp                 #includes app/Source/engine/DriftCompensatedFifo.cpp: clock drift, stalls, downmix, continuity
+│   ├── test_drift_fifo_locked.cpp          docs/11 E42e: the FIFO's delay lock on two simulated clocks
+│   ├── test_capture_lanes.cpp              docs/11 E42e: the two ways in: found equal, taken without a seam, left when they differ
+│   ├── test_output_pacer.cpp               docs/11 E42e: OutputPacer against a simulated shared-mode device
 │   ├── test_driver_shared.cpp              platform/windows/driver/FlubVirtualAudioShared.h: constants, IOCTL codes, ring index maths, Generation lock, C vs C++ layout
 │   ├── test_driver_shared_c.c              the same header compiled as strict C89 (GCC / Clang only); layout table for test_driver_shared.cpp
 │   ├── test_callback_timing.cpp            CallbackTiming (docs/11 E45): bucket tiling, percentiles, a 3x spike every 500 ms, late intervals, windows, a concurrent reader
@@ -447,10 +451,12 @@ Flubsound/
 │       ├── engine/                         L3 host and L4 services (message thread + audio callback)
 │       │   ├── AudioEngineHost.{h,cpp}     juce::AudioDeviceManager, device callback, MixEngine owner, capture FIFO slots
 │       │   ├── DriftCompensatedFifo.{h,cpp} capture-clock → device-clock bridge: SPSC ring, 48-tap polyphase Kaiser-sinc resampler (docs/11 E50), PI loop
+│       │   ├── CaptureLanes.{h,cpp}        one captured app over two ways: Windows' app capture, and its own output device while both are equal (docs/11 E42e)
 │       │   ├── EngineController.{h,cpp}    the façade the UI talks to: strips, parameters, presets, device, routing, advice
 │       │   ├── AppRouting.{h,cpp}          executable → strip map; endpoint routing or per-process capture (a second constructor injects the router); the doubling guard, route journal and Tournament mode (docs/11 E47 / E55)
 │       │   ├── OverloadWatchdog.h          CPU-overload decision logic (load + glitch counter per 2 Hz poll, hysteresis)
 │       │   ├── OutputUnderrunMeter.h       counts the gaps a shared-mode output really played, from its buffer level and the clock (docs/13 S12)
+│       │   ├── OutputPacer.h               how many blocks wait in a shared-mode output: starts lean, grows by itself (docs/11 E42e)
 │       │   ├── DropoutText.h               the words for output underruns, xruns and microphone glitches, shared by the header, Settings and the event log
 │       │   ├── AutoLoadReducer.h           opt-in overload response: latency-profile step-down ladder (rate limited, never back up)
 │       │   ├── BufferPolicy.h              the device buffer per latency profile (`buffer::choose`) and the glitch back-off (`buffer::Backoff`) (docs/11 E42c)
@@ -472,6 +478,7 @@ Flubsound/
 │       │   ├── PlatformServicesInternal.h  shared private helpers (chord validation, F-key and navigation-key encoding)
 │       │   ├── PlatformServices_common.cpp KeyChord formatting / validation, "unsupported" fallbacks for other OSes
 │       │   ├── OutputBufferProbe.{h,cpp}   frames queued in the open WASAPI shared-mode output stream (docs/13 S12)
+│       │   ├── PacedOutputDevice.{h,cpp}   JUCE's shared Windows Audio types, wrapped: the callback waits until the pacer lets it run (docs/11 E42e)
 │       │   ├── CaptureContinuity.h         frames Windows lost in a per-app capture, from the packets' time stamps (docs/13 S12)
 │       │   ├── PlatformServices_win.cpp    Windows: Win32/COM only (hotkeys, sessions, process loopback, MMCSS, EcoQoS)
 │       │   ├── PlatformServices_mac.mm     macOS: Carbon hotkeys, transport type, time-constraint thread policy

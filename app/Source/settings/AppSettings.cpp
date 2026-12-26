@@ -41,6 +41,9 @@ constexpr const char* preferredOutputHardwareId = "device.preferredOutputHardwar
 constexpr const char* followSystemDefault = "device.followSystemDefault";
 constexpr const char* autoBufferSize = "device.autoBufferSize";
 constexpr const char* bufferFloors = "device.bufferFloors";
+constexpr const char* shortDelay = "device.shortDelay";
+constexpr const char* outputSpares = "device.outputSpares";
+constexpr const char* outputFailures = "device.outputFailures";
 constexpr const char* bufferProfile = "device.bufferProfile";
 constexpr const char* routingMethod = "routing.method";
 constexpr const char* routingMap = "routing.map";
@@ -795,31 +798,47 @@ int AppSettings::getBufferProfile (int fallback) const
 
 void AppSettings::setBufferProfile (int profile) { properties->setValue (Keys::bufferProfile, profile); }
 
-std::map<juce::String, int> AppSettings::getBufferFloors() const
+namespace
 {
-    // One "<device type>|<output device>\t<samples>" per line.
-    std::map<juce::String, int> floors;
-    for (const auto& line : juce::StringArray::fromLines (properties->getValue (Keys::bufferFloors)))
+// One "<device>\t<number>" per line.
+std::map<juce::String, int> readDeviceNumbers (const juce::String& text, int least)
+{
+    std::map<juce::String, int> numbers;
+    for (const auto& line : juce::StringArray::fromLines (text))
     {
         const auto key = line.upToLastOccurrenceOf ("\t", false, false);
         const auto value = line.fromLastOccurrenceOf ("\t", false, false).trim();
-        if (key.isNotEmpty() && line.containsChar ('\t') && value.containsOnly ("0123456789") && value.getIntValue() > 0)
-            floors[key] = value.getIntValue();
+        if (key.isNotEmpty() && line.containsChar ('\t') && value.isNotEmpty() && value.containsOnly ("0123456789") && value.getIntValue() >= least)
+            numbers[key] = value.getIntValue();
     }
-    return floors;
+    return numbers;
 }
 
-void AppSettings::setBufferFloors (const std::map<juce::String, int>& floors)
+void writeDeviceNumbers (juce::PropertySet& properties, const char* name, const std::map<juce::String, int>& numbers, int least)
 {
     juce::StringArray lines;
-    for (const auto& [key, samples] : floors)
-        if (key.isNotEmpty() && samples > 0)
-            lines.add (key.removeCharacters ("\t\r\n") + "\t" + juce::String (samples));
+    for (const auto& [key, number] : numbers)
+        if (key.isNotEmpty() && number >= least)
+            lines.add (key.removeCharacters ("\t\r\n") + "\t" + juce::String (number));
     if (lines.isEmpty())
-        properties->removeValue (Keys::bufferFloors);
+        properties.removeValue (name);
     else
-        properties->setValue (Keys::bufferFloors, lines.joinIntoString ("\n"));
+        properties.setValue (name, lines.joinIntoString ("\n"));
 }
+} // namespace
+
+// "<device type>|<output device>" -> samples
+std::map<juce::String, int> AppSettings::getBufferFloors() const { return readDeviceNumbers (properties->getValue (Keys::bufferFloors), 1); }
+void AppSettings::setBufferFloors (const std::map<juce::String, int>& floors) { writeDeviceNumbers (*properties, Keys::bufferFloors, floors, 1); }
+
+bool AppSettings::getShortDelay() const { return properties->getBoolValue (Keys::shortDelay, true); }
+void AppSettings::setShortDelay (bool on) { properties->setValue (Keys::shortDelay, on); }
+
+// "<device type>|<output device>|<buffer>" -> blocks (0: none was needed)
+std::map<juce::String, int> AppSettings::getOutputSpares() const { return readDeviceNumbers (properties->getValue (Keys::outputSpares), 0); }
+void AppSettings::setOutputSpares (const std::map<juce::String, int>& spares) { writeDeviceNumbers (*properties, Keys::outputSpares, spares, 0); }
+std::map<juce::String, int> AppSettings::getOutputFailures() const { return readDeviceNumbers (properties->getValue (Keys::outputFailures), 1); }
+void AppSettings::setOutputFailures (const std::map<juce::String, int>& failures) { writeDeviceNumbers (*properties, Keys::outputFailures, failures, 1); }
 
 // ---- App routing ----------------------------------------------------------------------------------------
 AppSettings::RoutingMethod AppSettings::getRoutingMethod() const

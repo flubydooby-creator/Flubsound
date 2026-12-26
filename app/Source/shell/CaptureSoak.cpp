@@ -1,6 +1,7 @@
 #include "CaptureSoak.h"
 
 #include "diagnostics/ProcessStats.h"
+#include "engine/AppRouting.h"
 #include "engine/DropoutText.h"
 #include "platform/PlatformBridge.h"
 
@@ -208,6 +209,7 @@ public:
     void stop() override { inner->stop(); }
     bool isRunning() const override { return inner->isRunning(); }
     flub::platform::CaptureGaps getGaps() const override { return inner->getGaps(); }
+    double getTypicalDelayMs() const override { return inner->getTypicalDelayMs(); }
 
     /** --stall (message thread): the capture thread does not run for `ms`, as
         when the PC is too busy to let it. On Windows it is suspended from
@@ -292,6 +294,9 @@ juce::StringArray SoakSourceProcess::makeArguments (const DeviceSoakOptions& o, 
                              "--control", controlFile.getFullPathName(), "--status", statusFile.getFullPathName() };
     if (o.sampleRate > 0.0)
         args.addArray ({ "--rate", juce::String (o.sampleRate, 0) });
+    // On one output both streams need the same period (Windows opens no second one there).
+    if (o.captureSource == o.device && o.bufferSize > 0)
+        args.addArray ({ "--buffer", juce::String (o.bufferSize) });
     if (o.allowAudible)
         args.add ("--allow-audible");
     return args;
@@ -663,6 +668,7 @@ void CaptureSoak::service()
     drain();
     source = parts.source->poll();
 
+    offerEndpoint();
     const double now = nowMs();
     const double waited = 0.001 * (now - phaseStartMs);
     if (source.error.isNotEmpty())
@@ -767,6 +773,34 @@ void CaptureSoak::beginRun()
     runStartMs = phaseStartMs = lastProgressMs = nowMs();
 }
 
+void CaptureSoak::offerEndpoint()
+{
+    // As AppRouting::soloEndpointOf(), but on --device's own output too: it
+    // is handed zeros, so nothing comes back (and this process's own session
+    // is not "another program").
+    if (! options.captureEndpoint || captureId < 0 || nowMs() - lastSoloMs < 2000.0)
+        return;
+    lastSoloMs = nowMs();
+    if (parts.soloEndpoint == nullptr)
+        parts.soloEndpoint = [this] (uint32_t process) -> std::string
+        {
+            if (sessions == nullptr)
+                sessions = platform_bridge::createAppAudioRouter();
+            if (sessions == nullptr || ! sessions->canList())
+                return {};
+            const auto id = sessions->findOutputEndpointId (options.captureSource.toStdString());
+            for (const auto& s : sessions->enumerateSessions())
+                if (s.isActive && s.processId != process && static_cast<int> (s.processId) != ownProcessId() && AppRouting::playsToEndpoint (s, id))
+                    return {};
+            return id;
+        };
+    const auto id = parts.soloEndpoint (source.processId);
+    if (id.empty() && ! endpointGiven.empty())
+        endpointError = "another program played on \"" + options.captureSource + "\"";
+    endpointGiven = id;
+    controller.getHost().setCaptureEndpoint (captureId, id);
+}
+
 void CaptureSoak::sampleStatus (bool force)
 {
     const double now = nowMs();
@@ -780,6 +814,9 @@ void CaptureSoak::sampleStatus (bool force)
         if (info.id == captureId)
         {
             fifo = info.stats;
+            lanes = info.lanes;
+            if (info.endpointError.isNotEmpty())
+                endpointError = info.endpointError;
             gaps = info.gaps;
             captureRunning = info.running;
             if (info.restartError.isNotEmpty() && ! captureErrors.contains (info.restartError))
@@ -949,7 +986,8 @@ void CaptureSoak::buildReport (const juce::String& reason)
     // On one clock the packets keep their place between the callbacks, so what
     // is left says nothing about two: there the level falls by up to a packet
     // more each time one slides past a callback (docs/13 S12).
-    const double saving = sharedClock ? 0.0 : std::max (0.0, lowest - kFifoSpareMs);
+    // Delay-locked (docs/11 E42e) the wait has its own margin.
+    const double saving = sharedClock || fifo.locked ? 0.0 : std::max (0.0, lowest - kFifoSpareMs);
     const double ppmMean = ppmCount > 0 ? ppmSum / static_cast<double> (ppmCount) : 0.0;
     auto* f = obj();
     f->setProperty ("underruns", v64 (underrunsF));
@@ -965,7 +1003,22 @@ void CaptureSoak::buildReport (const juce::String& reason)
     f->setProperty ("correctionMeanPpm", round3 (ppmMean));
     f->setProperty ("correctionMaxPpm", round3 (ppmMax));
     f->setProperty ("couldBeLowerByMs", round3 (saving)); // docs/11 E42b, for this run
+    f->setProperty ("locked", fifo.locked);
+    f->setProperty ("waitMs", round3 (static_cast<double> (fifo.waitMs)));
+    f->setProperty ("marginMs", round3 (static_cast<double> (fifo.marginMs)));
+    f->setProperty ("arrivalJitterMs", round3 (static_cast<double> (fifo.arrivalJitterMs)));
     root->setProperty ("fifo", juce::var (f));
+
+    const auto delay = describeSoakDelay (controller);
+    root->setProperty ("delay", delay.report);
+    auto* l = obj();
+    l->setProperty ("asked", options.captureEndpoint);
+    l->setProperty ("onEndpoint", lanes.onEndpoint);
+    l->setProperty ("processLagMs", round3 (static_cast<double> (lanes.lagMs))); // -1: not measured
+    l->setProperty ("provenEqual", static_cast<int> (lanes.offers));
+    l->setProperty ("endedDifferent", static_cast<int> (lanes.ended));
+    l->setProperty ("error", endpointError);
+    root->setProperty ("lanes", juce::var (l));
 
     // The detector on the three streams
     juce::String eventText;
@@ -1046,11 +1099,19 @@ void CaptureSoak::buildReport (const juce::String& reason)
     s << "            level " << juce::String (lowest, 2) << " ms (least left after a block) to " << juce::String (highest, 2)
       << " ms (most before one); drift correction " << juce::String (ppmMin, 1) << " to " << juce::String (ppmMax, 1) << " ppm, mean " << juce::String (ppmMean, 1)
       << " ppm" << (settled ? "" : " (not settled yet)") << "\n";
+    if (fifo.locked)
+        s << "            a frame waits " << juce::String (fifo.waitMs, 2) << " ms, " << juce::String (fifo.marginMs, 2) << " ms of it for late packets and callbacks (latest packet "
+          << juce::String (fifo.arrivalJitterMs, 2) << " ms off)\n";
     if (settled && saving > 0.0 && ! captureFindings && ! fifoFindings)
         s << "            a target " << juce::String (saving, 2) << " ms lower would still have kept " << juce::String (kFifoSpareMs, 0)
           << " ms in this run (docs/11 E42b)\n";
     else if (sharedClock)
         s << "            on two clocks up to one packet less is left: this run cannot show what a smaller target would keep (docs/11 E42b)\n";
+    s << delay.summary;
+    if (options.captureEndpoint || lanes.lagMs >= 0.0f)
+        s << "  way in    " << (lanes.onEndpoint ? "heard from the source's own output" : "heard from the per-app capture")
+          << (lanes.lagMs >= 0.0f ? ", which is " + juce::String (lanes.lagMs, 2) + " ms later" : juce::String()) << "; proven equal " << static_cast<int> (lanes.offers)
+          << " times, ended as different " << static_cast<int> (lanes.ended) << " times" << (endpointError.isNotEmpty() ? "; " + endpointError : juce::String()) << "\n";
     s << "  detector  captured: " << captured->describe() << "\n            after the FIFO: " << afterFifo->describe() << "\n            engine output: "
       << output->describe() << "\n";
     s << "  device    "

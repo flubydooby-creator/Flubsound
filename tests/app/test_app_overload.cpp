@@ -664,7 +664,9 @@ TEST_CASE ("App: per-app capture FIFO stats reach EngineController::getCaptureSt
     // ... and are what Settings > Processing (and the header tooltip) show.
     const auto text = ui::SettingsDialog::describeCaptureStreams (streams);
     const auto count = [] (uint64_t n) { return juce::String (static_cast<juce::int64> (n)); };
-    CHECK (text.startsWith ("Process 4242 (Music): fill " + juce::String (st.fillMs, 1) + " / " + juce::String (st.targetMs, 1) + " ms, drift "));
+    const auto level = st.locked ? "waits " + juce::String (st.waitMs, 1) + " ms (" + juce::String (st.marginMs, 1) + " spare)" // docs/11 E42e
+                                 : "fill " + juce::String (st.fillMs, 1) + " / " + juce::String (st.targetMs, 1) + " ms";
+    CHECK (text.startsWith ("Process 4242 (Music): " + level + ", drift "));
     CHECK (text.contains (juce::String (juce::roundToInt (st.correctionPpm)) + " ppm"));
     CHECK (text.contains (count (st.underruns) + (st.underruns == 1 ? " underrun," : " underruns,")));
     CHECK (text.contains (count (st.overflows) + (st.overflows == 1 ? " overflow," : " overflows,")));
