@@ -4,7 +4,7 @@
   "presets": {
     "device-bluetooth-headphones": {
       "uuid": "445d1267-bae0-45b8-a6ae-10caee61ab12",
-      "contentHash": "39ab8e8c0611c420",
+      "contentHash": "5bcbb0414ca3a8d2",
       "render": {
         "integratedLufs": -16.508,
         "thirdOctaveDb": {
@@ -43,7 +43,7 @@
     },
     "device-earbuds": {
       "uuid": "e5d06a3a-0837-475c-99b6-29312c160d80",
-      "contentHash": "f85abfef1d3d940e",
+      "contentHash": "bdbe8a04bd708048",
       "render": {
         "integratedLufs": -16.027,
         "thirdOctaveDb": {
@@ -82,7 +82,7 @@
     },
     "device-laptop-speakers": {
       "uuid": "5be46f63-9ab4-49d1-b2a9-ef5b919e102a",
-      "contentHash": "d1640a108a31c17d",
+      "contentHash": "dd0c35c74f3ce13b",
       "render": {
         "integratedLufs": -17.341,
         "thirdOctaveDb": {
@@ -121,7 +121,7 @@
     },
     "gaming-7-1-headphone-surround": {
       "uuid": "aa5af297-6016-4325-a00e-cb961cc9bf60",
-      "contentHash": "c80e975655046b75",
+      "contentHash": "39687f4ad1e42c3b",
       "render": {
         "integratedLufs": -17.168,
         "thirdOctaveDb": {
@@ -160,7 +160,7 @@
     },
     "gaming-battle-royale": {
       "uuid": "5a8768b5-dec9-4ced-8925-c78d0a7112e2",
-      "contentHash": "f014c420044da77c",
+      "contentHash": "27365439201a90ae",
       "render": {
         "integratedLufs": -19.061,
         "thirdOctaveDb": {
@@ -199,7 +199,7 @@
     },
     "gaming-cinematic-adventure": {
       "uuid": "1ddad163-917c-4509-9424-a67bfc49ad68",
-      "contentHash": "f4ac71308c7f1986",
+      "contentHash": "c762f8e2cb25a530",
       "render": {
         "integratedLufs": -15.26,
         "thirdOctaveDb": {
@@ -238,7 +238,7 @@
     },
     "gaming-competitive-fps": {
       "uuid": "22e4bf40-b070-485a-8fd6-c4f6cfddeaad",
-      "contentHash": "0e85d711e2c42087",
+      "contentHash": "30201e4696d410c5",
       "render": {
         "integratedLufs": -18.707,
         "thirdOctaveDb": {
@@ -277,7 +277,7 @@
     },
     "gaming-horror-detail": {
       "uuid": "6551380f-706b-4f4e-b81b-5a4de58563ff",
-      "contentHash": "be8b5318e0c46b63",
+      "contentHash": "ccdcd9c8622c168d",
       "render": {
         "integratedLufs": -16.535,
         "thirdOctaveDb": {
@@ -316,7 +316,7 @@
     },
     "gaming-moba-strategy": {
       "uuid": "50a59066-3817-4ee0-bc76-7a93bf2e0c65",
-      "contentHash": "86e98a8229d71051",
+      "contentHash": "3c86181db434ff0f",
       "render": {
         "integratedLufs": -16.77,
         "thirdOctaveDb": {
@@ -355,7 +355,7 @@
     },
     "gaming-night-mode": {
       "uuid": "c3d1f608-750c-4a10-ab4a-5321c1ce864f",
-      "contentHash": "487b1acb6b5aee97",
+      "contentHash": "1425f966928c905d",
       "render": {
         "integratedLufs": -22.353,
         "thirdOctaveDb": {
@@ -394,7 +394,7 @@
     },
     "gaming-racing": {
       "uuid": "ce96da21-e71d-4b7e-8e3d-eec82ee341ca",
-      "contentHash": "9dce9d4d92ce8016",
+      "contentHash": "5a377c95fb48f280",
       "render": {
         "integratedLufs": -16.376,
         "thirdOctaveDb": {
@@ -433,7 +433,7 @@
     },
     "gaming-tournament-clean": {
       "uuid": "8736a4e7-ab3b-4c35-9fae-ffc23fd4c9d3",
-      "contentHash": "6ad8f6bd12c65d7e",
+      "contentHash": "011eeef9d44899a8",
       "render": {
         "integratedLufs": -17.209,
         "thirdOctaveDb": {
@@ -472,7 +472,7 @@
     },
     "music-acoustic-singer-songwriter": {
       "uuid": "32669692-66d3-44dc-87ef-7bf0eb06d104",
-      "contentHash": "e134c73cfa06fff5",
+      "contentHash": "76640ccaab83044b",
       "render": {
         "integratedLufs": -16.63,
         "thirdOctaveDb": {
@@ -511,7 +511,7 @@
     },
     "music-audiophile-subtle": {
       "uuid": "22e4cfd3-2671-46ce-99de-57ccd87a91d1",
-      "contentHash": "db9c7a8a71ffd3cd",
+      "contentHash": "6e759b42743170c3",
       "render": {
         "integratedLufs": -16.772,
         "thirdOctaveDb": {
@@ -550,7 +550,7 @@
     },
     "music-bass-head": {
       "uuid": "b322a4c0-1654-4087-bb15-7504a4dd417a",
-      "contentHash": "c99599565ae3cfe0",
+      "contentHash": "d1fda387574809ee",
       "render": {
         "integratedLufs": -16.151,
         "thirdOctaveDb": {
@@ -589,7 +589,7 @@
     },
     "music-classical-jazz-dynamic": {
       "uuid": "67ba4f55-c151-4574-81c4-75430fcd35e2",
-      "contentHash": "f3c215ae654248e3",
+      "contentHash": "2e578a7c3e78b999",
       "render": {
         "integratedLufs": -16.334,
         "thirdOctaveDb": {
@@ -628,7 +628,7 @@
     },
     "music-club-loud": {
       "uuid": "fc8cdbfe-8ac2-4518-b5ee-a66b40837a29",
-      "contentHash": "d42a73b6023a54b0",
+      "contentHash": "d498779d48bce712",
       "render": {
         "integratedLufs": -12.76,
         "thirdOctaveDb": {
@@ -667,7 +667,7 @@
     },
     "music-crystal-clarity": {
       "uuid": "e410936b-6992-4677-9337-f22ed0d380a3",
-      "contentHash": "9339a77fccbbaa97",
+      "contentHash": "ce97aa942af46af9",
       "render": {
         "integratedLufs": -17.068,
         "thirdOctaveDb": {
@@ -706,7 +706,7 @@
     },
     "music-electronic-ambient": {
       "uuid": "f6a6ed98-51f2-4073-ac53-5821cb2bd350",
-      "contentHash": "731494f94fc8d1a7",
+      "contentHash": "a2f2c01e34fddbdd",
       "render": {
         "integratedLufs": -16.203,
         "thirdOctaveDb": {
@@ -745,7 +745,7 @@
     },
     "music-flubsound-signature": {
       "uuid": "accb6198-6e2e-4423-975c-7a412447b077",
-      "contentHash": "4b021d4a4f221791",
+      "contentHash": "174cc98796dda8f7",
       "render": {
         "integratedLufs": -16.555,
         "thirdOctaveDb": {
@@ -784,7 +784,7 @@
     },
     "music-late-night-low-volume": {
       "uuid": "a16a8230-019a-4061-b4cc-2ef458a22bc4",
-      "contentHash": "6cf670352869b880",
+      "contentHash": "c0de51076c059cf6",
       "render": {
         "integratedLufs": -23.444,
         "thirdOctaveDb": {
@@ -823,7 +823,7 @@
     },
     "music-lo-fi-chill": {
       "uuid": "36250104-4eaa-49ac-9fee-28addd59f610",
-      "contentHash": "631f927514eec37c",
+      "contentHash": "95e4e7a059e664f2",
       "render": {
         "integratedLufs": -17.926,
         "thirdOctaveDb": {
@@ -862,7 +862,7 @@
     },
     "music-orchestral-film": {
       "uuid": "ee5425f9-b5b0-4d14-9156-4d23d4ff0c21",
-      "contentHash": "8676de484c2d6dcf",
+      "contentHash": "6d54779005750c89",
       "render": {
         "integratedLufs": -16.892,
         "thirdOctaveDb": {
@@ -901,7 +901,7 @@
     },
     "music-podcast-voice": {
       "uuid": "0d5c5cb4-fadf-48a3-8248-3880e74fc1fe",
-      "contentHash": "8a74a2d7b6ba9a10",
+      "contentHash": "8d9ffa8565ff3fa2",
       "render": {
         "integratedLufs": -13.1,
         "thirdOctaveDb": {
@@ -940,7 +940,7 @@
     },
     "music-punchy-pop": {
       "uuid": "f61b9cac-d66c-47f1-9a70-a109bc7a8b8b",
-      "contentHash": "44be944f5f3aeba9",
+      "contentHash": "1076e0304ba3a307",
       "render": {
         "integratedLufs": -15.744,
         "thirdOctaveDb": {
@@ -979,7 +979,7 @@
     },
     "music-rnb-vocal": {
       "uuid": "319c5099-e5ca-4c52-b8a8-ebc2c38296b9",
-      "contentHash": "8c392d41915750b0",
+      "contentHash": "1f0865f0ea183356",
       "render": {
         "integratedLufs": -16.428,
         "thirdOctaveDb": {
@@ -1018,7 +1018,7 @@
     },
     "music-rock-metal": {
       "uuid": "0b41a0b0-8871-4730-9b76-83a15affd302",
-      "contentHash": "2c74ed4ad4a5a006",
+      "contentHash": "7a89198bb1fdc690",
       "render": {
         "integratedLufs": -17.178,
         "thirdOctaveDb": {
@@ -1057,7 +1057,7 @@
     },
     "music-studio-reference": {
       "uuid": "51255a63-f213-4b30-b380-d6ca4bbce50c",
-      "contentHash": "354d972fd4b43544",
+      "contentHash": "d905ff64134e8412",
       "render": {
         "integratedLufs": -17.207,
         "thirdOctaveDb": {
@@ -1096,7 +1096,7 @@
     },
     "music-synthwave": {
       "uuid": "88ca0d59-61e8-484e-b97d-07ead7e52cec",
-      "contentHash": "9f698b8e332d8923",
+      "contentHash": "560214e7dab41351",
       "render": {
         "integratedLufs": -15.719,
         "thirdOctaveDb": {
@@ -1135,7 +1135,7 @@
     },
     "music-voice-chat": {
       "uuid": "f5cdf603-63e7-40ef-9718-9ca544ce2146",
-      "contentHash": "4cdecf96b354628c",
+      "contentHash": "598d8f81a02c9f42",
       "render": {
         "integratedLufs": -15.498,
         "thirdOctaveDb": {
@@ -1174,7 +1174,7 @@
     },
     "music-warm-vinyl": {
       "uuid": "d944c4de-ff8f-4a48-b0e2-9c01db7dedf2",
-      "contentHash": "a8a33170eda1013d",
+      "contentHash": "4fd28ea68d9ec5cf",
       "render": {
         "integratedLufs": -17.565,
         "thirdOctaveDb": {
@@ -1213,7 +1213,7 @@
     },
     "music-wide-stage": {
       "uuid": "4abae476-7a3d-4364-b696-14459184ae88",
-      "contentHash": "d1785ead3aef5fcd",
+      "contentHash": "c426710845231cc3",
       "render": {
         "integratedLufs": -16.897,
         "thirdOctaveDb": {

@@ -231,6 +231,7 @@ EngineController::EngineController (Options opts)
         applyProtectionStrength(); // the new engine's chains start at Off
         applyListeningLevel();     // ... and at a 0 dB listening level
         applyOnboardCap();         // ... and without the headset enhancement cap (docs/11 E16)
+        applyHeadphones();         // ... and not on headphones (docs/13 S13)
         applyHearingGuard();       // ... the hearing guard's settings, the personal profile and
         applyPersonalProfile();    // Smart macros (docs/11 E32 (c), E33, E34) where the new
         applySmartMacros();        // engine did not carry them over
@@ -1372,6 +1373,7 @@ void EngineController::updateDeviceProfile()
         updateOutputIdentity(); // no output: no headset cap (docs/11 E16)
         applyDeviceCorrection();
         applyOnboardCap();
+        applyHeadphones();
         applyHearingGuard(); // docs/11 E32 (c): no output, no sensitivity
         return;
     }
@@ -1429,6 +1431,7 @@ void EngineController::applyDeviceProfile (const juce::String& outputName, doubl
     // The endpoint's headset enhancement answer (docs/11 E16), applied or
     // removed with every output change.
     applyOnboardCap();
+    applyHeadphones(); // docs/13 S13: this output's answer, or none
     applyHearingGuard(); // docs/11 E32 (c): this output's sensitivity
 }
 
@@ -1632,6 +1635,8 @@ void EngineController::updateOutputIdentity()
     // Windows), once per output change, on the message thread.
     outputIdentity = {};
     onboardCapOn = false;
+    outputHeadphones = false;
+    identityDeviceStarts = host->getDeviceStartCount();
     if (currentOutputName.isEmpty())
         return;
     outputIdentity.name = currentOutputName.toStdString();
@@ -1661,7 +1666,16 @@ void EngineController::updateOutputIdentity()
             }
 
     if (const auto entry = settings->findDeviceEndpoint (outputIdentity))
+    {
         onboardCapOn = entry->onboardEnhancement;
+        // docs/13 S13: a word that keeps speakers from playing something
+        // meant for headphones is not taken from a device that only shares
+        // the name: with ids on both sides, the endpoint or the hardware
+        // must be the one it was given for.
+        const auto match = flub::platform::AudioDeviceWatcher::matchIdentity (entry->identity(), outputIdentity);
+        const bool bothKnown = entry->endpointId.isNotEmpty() && ! outputIdentity.id.empty();
+        outputHeadphones = entry->headphones && (match != flub::platform::AudioDeviceWatcher::Match::Name || ! bothKnown);
+    }
 }
 
 void EngineController::applyOnboardCap()
@@ -1682,7 +1696,8 @@ EngineController::OnboardEnhancementInfo EngineController::getOnboardEnhancement
         return info;
     info.endpoint = currentOutputName;
     info.offered = deviceMatch.profile != nullptr && deviceMatch.profile->onboardDsp;
-    info.answered = settings->findDeviceEndpoint (outputIdentity).has_value();
+    const auto stored = settings->findDeviceEndpoint (outputIdentity);
+    info.answered = stored.has_value() && stored->onboardAnswered;
     info.on = onboardCapOn;
     return info;
 }
@@ -1700,12 +1715,79 @@ bool EngineController::setOnboardEnhancement (bool on)
         entry.hardwareId = juce::String (outputIdentity.hardwareId);
     entry.name = currentOutputName;
     entry.onboardEnhancement = on;
+    entry.onboardAnswered = true;
     settings->setDeviceEndpoint (entry);
     onboardCapOn = on;
     applyOnboardCap();
     notify (Change::Device); // the device banner and the macro chips
     notify (Change::Settings);
     return true;
+}
+
+// =============================================================================
+// Studio Monitors: "this output is headphones" (docs/13 S13)
+// =============================================================================
+void EngineController::applyHeadphones()
+{
+    // The host takes the word back at every device start. A start since the
+    // identity was read may be another output (its change message is still
+    // on its way) or the same one (a new buffer size, a backend's own
+    // restart, which sends none): the same name is read again, another name
+    // waits for updateDeviceProfile.
+    if (host->getDeviceStartCount() != identityDeviceStarts && getDeviceManager().getCurrentAudioDevice() != nullptr
+        && getDeviceManager().getAudioDeviceSetup().outputDeviceName == currentOutputName)
+        updateOutputIdentity();
+    host->setHeadphonesConfirmed (outputHeadphones && host->getDeviceStartCount() == identityDeviceStarts);
+}
+
+bool EngineController::setOutputHeadphones (bool headphones)
+{
+    if (currentOutputName.isEmpty())
+        return false;
+    DeviceEndpointEntry entry;
+    entry.onboardAnswered = false; // a new entry: the device banner may still ask its own question
+    if (const auto stored = settings->findDeviceEndpoint (outputIdentity))
+        entry = *stored;
+    if (! outputIdentity.id.empty())
+        entry.endpointId = juce::String (outputIdentity.id);
+    if (! outputIdentity.hardwareId.empty())
+        entry.hardwareId = juce::String (outputIdentity.hardwareId);
+    entry.name = currentOutputName;
+    entry.headphones = headphones;
+    settings->setDeviceEndpoint (entry);
+    outputHeadphones = headphones;
+    applyHeadphones();
+    notify (Change::Device); // the Stereo & Space card's note and the Boost panel's chip
+    notify (Change::Settings);
+    return true;
+}
+
+flub::StudioMonitorsState EngineController::getStudioMonitorsState (int strip)
+{
+    using State = flub::StudioMonitorsState;
+    const auto& store = getParams (strip);
+    if (store.get (SpatialMonitors) < 0.5f)
+        return State::Off;
+    if (static_cast<State> (getChain (strip).meters().studioMonitorsState.load (std::memory_order_relaxed)) == State::HeldByVirtualiser)
+        return State::HeldByVirtualiser;
+    if (store.get (Mode) >= 0.5f)
+        return State::NotInGaming;
+    if (! outputHeadphones)
+        return State::NotHeadphones;
+    return store.get (SpatialOn) >= 0.5f ? State::Playing : State::Off;
+}
+
+juce::String EngineController::describeStudioMonitors (flub::StudioMonitorsState state)
+{
+    switch (state)
+    {
+        case flub::StudioMonitorsState::Playing: return "Studio Monitors plays; Crossfeed is off meanwhile.";
+        case flub::StudioMonitorsState::NotHeadphones: return "Studio Monitors waits: mark this output as headphones (Settings > Audio)";
+        case flub::StudioMonitorsState::HeldByVirtualiser: return "Studio Monitors waits: the virtualiser already places speakers";
+        case flub::StudioMonitorsState::NotInGaming: return "Studio Monitors waits: it plays in Music mode only";
+        case flub::StudioMonitorsState::Off: break;
+    }
+    return {};
 }
 
 void EngineController::trackPreferredOutput (bool rescan)
@@ -2144,6 +2226,7 @@ void EngineController::timerCallback()
     applyProtectionStrength(); // an engine built since (onEngineConfigured is asynchronous)
     applyListeningLevel();
     applyOnboardCap();
+    applyHeadphones();      // docs/13 S13: a device or an engine started since
     applyHearingGuard();    // docs/11 E32 (c)
     applyPersonalProfile(); // docs/11 E33
     applySmartMacros();     // docs/11 E34

@@ -2140,7 +2140,7 @@ This is a monotonic low shelf on S only, with no resonance and no delay. At cros
 
 #### 7.3.6 Mono-sum invariance: proof
 
-Claim: for every parameter setting, every automation trajectory and every safety state, `L' + R' = L + R`, up to float rounding. This holds whenever the Bs2b / Meier crossfeed is off (crossfeed 0, or the Mono-safe type). That crossfeed is a real L/R crossfeed with an interaural delay, and `L' + R' = (N + X)(L3 + R3)` (§7.3.4).
+Claim: for every parameter setting, every automation trajectory and every safety state, `L' + R' = L + R`, up to float rounding. This holds whenever the Bs2b / Meier crossfeed is off (crossfeed 0, or the Mono-safe type) and Studio Monitors is not playing (§7.10: it equalises M). That crossfeed is a real L/R crossfeed with an interaural delay, and `L' + R' = (N + X)(L3 + R3)` (§7.3.4).
 
 1. In exact arithmetic, `L' + R' = (M + S4) + (M − S4) = 2M = L + R`. This holds whatever S4 is, because S4 cancels.
 2. Nothing in the module writes to M:
@@ -2201,6 +2201,8 @@ A NaN or ±inf input is therefore contained within 32–64 samples, and flushing
 | Crossfeed Type | `spatial.crossfeedType` | Bs2b / Meier / Mono-safe | Bs2b | choice | crossfeed model (§7.3.4): Bs2b 700 Hz, 4.5 dB; Meier 650 Hz, 9.5 dB; Mono-safe: no delay, mono sum exact. A change cross-fades (§7.5). Layout version 6; absent in a preset = Bs2b |
 | Mono Safety | `spatial.monoSafety` | off/on | on | toggle | enables the correlation loop (§7.3.7) |
 | Min Correlation | `spatial.minCorrelation` | −1 … 1 | 0 | — | target output correlation for the safety |
+| Studio Monitors | `spatial.monitors` | off/on | off | toggle | the finished stereo as two speakers in a control room, headphones only (§7.10); crossfeed is 0 while it plays. Layout version 9; absent in a preset = off |
+| Monitor Room | `spatial.monitorsRoom` | 0 … 1 | 0.5 | % | level of the room's reflections and tail (§7.10); 0 = dry speakers. Layout version 9 |
 
 Module-level sanitising: NaN keeps the previous value; everything else, ±inf included, clamps. An unchanged parameter set returns early.
 
@@ -2294,6 +2296,43 @@ The chain writes these overrides into the effective values, so `effectiveValue()
 - **The space network is fixed:** no size, decay or modulation controls. Like any additive decorrelator, it gives frequency-dependent level differences between the ears on steady tones, up to 20·log10((1 + |A|)/(1 − |A|)) for an ambience level |A| re M: at space 1, 4.9 dB over 1–4 kHz (the presence dip) but up to 9.2 dB at 300–700 Hz and above 5 kHz. A zero-latency limiter on the ambience's in-phase ("correlated") part was prototyped and not shipped. Broadband, it removed the ILD of a pure 1.5 kHz tone (4.1 → 1.6 dB) but none of a 220 Hz harmonic tone's (5.7 dB per partial before and after), because each partial sees a different phase of the ambience. Bounding it per partial needs a resolution finer than the harmonic spacing (an STFT, so latency) or a lower |A|.
 - **The Bs2b / Meier crossfeed changes the mono sum and lifts centred bass.** See §7.3.4: +2.7 dB (Bs2b) / +2.0 dB (Meier) at low frequencies on centred content at crossfeed 1, +1.3 dB at 0.3, and a gentle comb in the fold-down above the head-shadow corner. The factory presets that store crossfeed (Classical & Jazz 0.3, Earbuds 0.25, Audiophile Subtle and Bluetooth Headphones 0.15) became up to 1.3 dB fuller below 250 Hz on centred programme, and up to +1.06 LU louder integrated. The Mono-safe type (`spatial.crossfeedType`) is the former behaviour; re-voicing these presets onto it or onto Meier is left to the listening panel ([11 E14](11-enhancement-report.md#e14)).
 - **The loop can overshoot once** on a sudden change, because of the 300 ms measurement lag. The implementer observed a dip to about 1.19 before settling at 1.33 on content with input correlation 0.3. It does not hunt.
+
+### 7.10 Studio Monitors (docs/13 S13)
+
+Sources: [`StudioMonitors.h`](../core/include/flub/dsp/StudioMonitors.h), [`StudioMonitors.cpp`](../core/src/dsp/StudioMonitors.cpp); tests `tests/test_studio_monitors.cpp`. Not heard yet: every number here is measured on test signals.
+
+The strip's finished stereo, played as two loudspeakers at ±30° in a treated control room, for headphones only. It is the spatializer's last stage: width, focus, space and the mono safety work on the mix ahead of it, as a mastering desk does ahead of its speakers. Off (the default, and in every factory preset) it costs one branch per block and changes no sample. No measured data is used.
+
+```
+ M = (L + R) / 2 ─► centre correction ─► M'      S = (L − R) / 2      speakers: M' + S, M' − S
+ speaker ─► near ear, 0 ms ────────────┐
+         ─► far ear, 0.26 ms, shadow ──┤
+         ─► HP 350, LP 5000 Hz ─► 6 reflections, 4 – 15 ms, each to both ears ─► × Room ─┤─► × make-up (Room)
+         ─► HP 220, LP 4000 Hz ─► 2 all-passes ─► 16-line FDN ─► two ears ─► × Room ─────┘
+```
+
+- **Speakers.** The virtualiser's spherical head (§8.3): Woodworth delay, Brown-Duda shadow, radius 8.75 cm, with Enhanced's near-ear delay reference, so the near ear is not delayed and the module adds **no latency**. ITD 0.267 ms; ILD 2.1 / 4.9 / 8.6 / 11.6 / 12.4 / 13.3 dB at 250 Hz … 8 kHz per octave. Enhanced's pinna and direction cues are left out: both speakers sit at one angle, so they would be a fixed tone control on everything.
+- **Centre correction.** Two speakers hollow a centred voice: each ear hears the far speaker 0.26 ms late, and the deepest third octave between 1 and 2 kHz falls to −7.3 dB. Inverting that would make the direct sound right and everything else wrong, so the target is a **compromise**: the power mean of what the pair does to a centre and what one real speaker in the middle would do (nothing), with the bass back at about the input's. On M only: low shelf 600 Hz −2.8 dB, bells 1410 Hz +7.2 dB, 2740 Hz −1.9 dB, 5270 Hz +2.0 dB; the first bell gives back 3 dB as Room goes to 100 %, because the room fills the hollow too. The dip is then −2.2 dB at Room 0.
+- **Early reflections.** Six per speaker (desk, front wall, ceiling, both side walls, rear), 4.4 – 15.3 ms after the direct sound as measured, each from its own direction through the same head, slightly different left and right. −12.0 … −18.5 dB under the direct sound (1 – 8 kHz) at Room 100 %; the limit is −10 dB.
+- **Tail.** A 16-line Hadamard feedback delay network with an all-pass inside every line. RT60 0.31 / 0.33 / 0.33 / 0.30 / 0.29 / 0.26 / 0.22 s at 125 Hz … 8 kHz. No ring: the tail's largest autocorrelation outside its first millisecond is 0.11 (decaying noise 0.05), its highest line 11.4 dB over the third-octave mean (noise 9.4), and its echo density reaches that of noise by 60 ms. The ears are decorrelated above 600 Hz only, as in a real diffuse field: late IACC 0.91 at 125 Hz, 0.37 at 500 Hz, 0.11 at 8 kHz. The room's input is high-passed, so it changes no band below 100 Hz by more than 0.06 dB.
+- **Level.** A make-up gain, a fixed function of Room. On − off: pink noise −0.24 … +0.05 LU at every Room; three music-like programmes 0.00 / +0.01 / +0.17 LU at 50 % (+0.06 / +0.10 / +0.25 at 0 %, −0.06 / −0.20 / +0.12 at 100 %). Through a preset on a loud master (−8.7 … −10.4 LUFS) it can read louder, up to +0.39 LU, because the limiter has less to do.
+- **Tone against off** (largest third-octave deviation, 31.5 Hz – 16 kHz): a centred source −2.15 / −1.22 / +1.73 dB at Room 0 / 50 / 100 % (at 1.25 – 1.6 kHz); a wide one −2.56 / −2.76 / −3.54 dB at 32 Hz, because the bass of uncorrelated sides adds less than a centre's and the shelf does not see it.
+- **Mono sum.** Nothing cancels: a centre keeps −2.2 … +1.1 dB per third octave, a hard-panned source is nowhere under −2.2 dB.
+- **Switching.** 30 ms smoothstep crossfade against the dry block; Room glides in 50 ms, per 32-sample stream-time tick, so the output does not depend on the host's block size. A chain prepared again (a device start) begins without the speakers. The room's input fades in with the switch: a programme cut in at full level would ring as a click.
+- **Cost.** 69 – 84 ns per sample at 48 kHz stereo on a busy PC (0.33 – 0.40 % of a core), 1.3 – 1.6 % at 192 kHz; off, the whole chain times as before (648.0 against 648.2 ns).
+
+**Rules in the chain** (`ProcessingChain::applyParameters`; `MeterBus::studioMonitorsState` publishes which one holds):
+
+| Asked for, and … | Then |
+|---|---|
+| the host has not confirmed headphones (`setHeadphonesConfirmed`, false by default) | held off, sample for sample as switched off |
+| the virtualiser renders this strip, or a game its own HRTF | held off: one speaker model at a time |
+| the strip is in Gaming mode | held off, as crossfeed is there |
+| otherwise | plays; crossfeed is 0 while it does |
+
+**The governor reads around it.** At protection Normal and Strict the drive span compares the maximizer's output with the saturator's input, and a room tail in between reads as distortion: the governor fell to its floor (scale 1.000 → 0.300 at Boost 50 %). While the stage is heard the drive span starts at the compressor, the saturator's own THD+N joins it, and the tonal meter reads ahead of the speakers. With that the scale is the same with and without (1.000 at Boost 50 %, 0.526 at 100 %, Signature, Room 100 %). The automatic preamp's model counts the centre correction, the speaker pair and the make-up, within 0.1 dB of the chain.
+
+**Limits.** A generic head has no measured ears and no head tracking: voices and other centred parts may still feel close to or inside the head. The headset correction's curve is left alone: an imported ParametricEQ text does not say which target it was made for (the Correction page says so); the renderer itself adds neither room bass nor ear gain. The plug-in cannot know its output, so the setting has no effect there.
 
 ---
 

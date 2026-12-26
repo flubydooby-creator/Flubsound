@@ -250,6 +250,7 @@ bool renderPassImpl (const io::AudioFileData& input, const std::vector<float>& v
     auto chain = std::make_unique<ProcessingChain> (*store);
     chain->setProtectionStrength (protection);
     chain->setSmartMacros (smartMacros);
+    chain->setHeadphonesConfirmed (true); // no output device here: spatial.monitors renders as on headphones (docs/13 S13)
     for (int id : heldOff)
         chain->setAuditionBypass (id, true); // renderPassHolding (docs/13 S10)
     if (neuralVoiceCleanup)

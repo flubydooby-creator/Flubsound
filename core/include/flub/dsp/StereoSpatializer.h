@@ -56,11 +56,18 @@
 //   autoMonoSafety: running L/R correlation (300 ms); if it drops below
 //               minCorrelation the effective width is pulled back towards 1
 //               (widths above 1 only: a narrowed image is never widened).
+//   monitors  : Studio Monitors (docs/13 S13, StudioMonitors.h), last: the
+//               finished mix as two loudspeakers in a control room, for
+//               headphones. Not together with a crossfeed (both model the
+//               path from a speaker to the far ear): it forces crossfeed 0.
+//               The correlation meter and the mono safety read the mix ahead
+//               of it. Off (default) it costs nothing and nothing changes.
 // Stereo only: blocks with numChannels != 2 pass through untouched.
 // Zero latency.
 #pragma once
 
 #include "Processor.h"
+#include "StudioMonitors.h"
 #include "Svf.h"
 #include "WidthGuard.h"
 #include "flub/common/SmoothedValue.h"
@@ -90,6 +97,8 @@ struct SpatializerParams
     CrossfeedType crossfeedType = CrossfeedType::Bs2b;
     bool autoMonoSafety = true;
     float minCorrelation = 0.0f;   // -1 .. 1
+    bool monitors = false;         // Studio Monitors; crossfeed counts as 0 while on
+    float monitorsRoom = 0.5f;     // 0 .. 1
 
     bool operator== (const SpatializerParams&) const = default;
 };
@@ -108,6 +117,8 @@ public:
     /** Output L/R correlation (-1..1) and the width actually applied. */
     float getCorrelation() const noexcept { return correlation.load (std::memory_order_relaxed); }
     float getEffectiveWidth() const noexcept { return effectiveWidth.load (std::memory_order_relaxed); }
+    /** Studio Monitors on, or still fading out (audio thread). */
+    bool monitorsRunning() const noexcept { return monitors.isRunning(); }
 
 private:
     // ---- implementation-defined below this line ----
@@ -149,6 +160,7 @@ private:
 
     ProcessSpec spec;
     SpatializerParams params;
+    StudioMonitors monitors;
     std::atomic<float> correlation { 1.0f }, effectiveWidth { 1.0f };
     bool prepared = false;
     double sr = 48000.0;

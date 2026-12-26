@@ -202,6 +202,9 @@ public:
         side plays -1.3 dB (trim). The correction changes the level at your
         ear by -7.8 dB (estimated)."; empty without an enabled curve. */
     static juce::String describeCorrectionCompare (const EngineController::DeviceCorrectionInfo& info);
+    /** docs/13 S13: with Studio Monitors playing over an enabled curve, that
+        the curve is left alone (a ParametricEQ.txt names no target); else empty. */
+    static juce::String describeCorrectionWithMonitors (const EngineController::DeviceCorrectionInfo& info, bool monitorsPlaying);
 
     /** The Processing page's listening-level line (docs/11 E32): the system
         volume read (or why it cannot be), the reference volume and the level

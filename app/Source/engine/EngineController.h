@@ -570,6 +570,23 @@ public:
     bool setOnboardEnhancement (bool on);
     /** The cap every strip's chain was handed (the current endpoint's answer). */
     bool isOnboardCapApplied() const noexcept { return onboardCapOn; }
+    // ---- Studio Monitors (docs/13 S13) ---------------------------------------------------
+    /** "This output is headphones": the user's word for the current output
+        endpoint, stored with its identity as the enhancement answer is.
+        Until it is given, and on every output it was not given for, no
+        strip plays Studio Monitors (ProcessingChain::setHeadphonesConfirmed).
+        Setting it returns false (nothing stored) while no output is open;
+        broadcasts Change::Device and Change::Settings. */
+    bool isOutputHeadphones() const noexcept { return outputHeadphones; }
+    bool setOutputHeadphones (bool headphones);
+    /** What Studio Monitors does on a strip now, for the UI: from the
+        settings as they stand (a strip frozen by the idle freeze runs no
+        block and publishes nothing), the chain's own reading for the
+        virtualiser. */
+    flub::StudioMonitorsState getStudioMonitorsState (int strip);
+    /** One sentence on it ("Studio Monitors waits: ..."); empty when off. */
+    static juce::String describeStudioMonitors (flub::StudioMonitorsState state);
+
     /** The current output endpoint's identity (the platform's endpoint id and
         hardware id where known, else the name alone). */
     const flub::platform::OutputEndpointIdentity& getOutputIdentity() const noexcept { return outputIdentity; }
@@ -1017,6 +1034,7 @@ private:
     void storeDeviceCorrectionEntry (DeviceCorrectionEntry entry);
     void updateOutputIdentity();
     void applyOnboardCap();
+    void applyHeadphones(); // docs/13 S13
     void applyLatencyProfile (flub::param::LatencyProfileValue profile);
     void applyProtectionStrength();
     void applyListeningLevel();
@@ -1088,6 +1106,8 @@ private:
     bool correctionCompare = false;
     flub::platform::OutputEndpointIdentity outputIdentity; // docs/11 E16: what keys the per-endpoint settings
     bool onboardCapOn = false;                             // the cap handed to every chain
+    bool outputHeadphones = false;                         // docs/13 S13: the user's word for outputIdentity
+    uint32_t identityDeviceStarts = 0;                     // the host's device start count when outputIdentity was read
     std::unique_ptr<flub::platform::AudioDeviceWatcher> endpointLister; // lists the outputs' identities (never started)
 
     // Listening level (docs/11 E32): the last read, and the background poll.

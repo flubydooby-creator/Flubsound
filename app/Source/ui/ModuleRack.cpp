@@ -145,6 +145,7 @@ void ModuleRack::updateFromEngine()
         s.smoothnessCutDb = std::isfinite (smoothCut) ? juce::jmin (0.0f, smoothCut) : 0.0f;
         s.maxStyle = style;
         s.tubeByWarmth = tube;
+        s.studioMonitors = controller.getStudioMonitorsState (strip);
         if (card->getDeltaButton().isListening())
         {
             const auto delta = controller.getDeltaReadout (deltaStrip);

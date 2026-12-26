@@ -37,6 +37,7 @@
 #include "flub/dsp/Saturator.h"
 #include "flub/dsp/SpectralNoiseGate.h"
 #include "flub/dsp/StereoSpatializer.h"
+#include "flub/dsp/StudioMonitors.h"
 #include "flub/dsp/TransientShaper.h"
 #include "flub/dsp/TruePeakLimiter.h"
 #include "flub/engine/MixEngine.h"
@@ -75,6 +76,7 @@ static_assert (hasNonblockingProcess<ParametricEq>);
 static_assert (hasNonblockingProcess<Saturator>);
 static_assert (hasNonblockingProcess<SpectralNoiseGate>);
 static_assert (hasNonblockingProcess<StereoSpatializer>);
+static_assert (hasNonblockingProcess<StudioMonitors>);
 static_assert (hasNonblockingProcess<TruePeakLimiter>);
 static_assert (hasNonblockingProcess<AsyncModelProcessor>);
 static_assert (hasNonblockingProcess<ProcessingChain>);
@@ -100,6 +102,7 @@ static_assert (hasNonblockingReset<ParametricEq>);
 static_assert (hasNonblockingReset<Saturator>);
 static_assert (hasNonblockingReset<SpectralNoiseGate>);
 static_assert (hasNonblockingReset<StereoSpatializer>);
+static_assert (hasNonblockingReset<StudioMonitors>);
 static_assert (hasNonblockingReset<TruePeakLimiter>);
 static_assert (hasNonblockingReset<TransientShaper>);
 static_assert (hasNonblockingReset<AsyncModelProcessor>);
@@ -159,6 +162,7 @@ static_assert (std::is_same_v<decltype (&BassEngine::resetLinearReference), void
 static_assert (hasNonblockingSetParams<Saturator, SaturatorParams>);
 static_assert (hasNonblockingSetParams<SpectralNoiseGate, NoiseGateParams>);
 static_assert (hasNonblockingSetParams<StereoSpatializer, SpatializerParams>);
+static_assert (hasNonblockingSetParams<StudioMonitors, StudioMonitorsParams>);
 static_assert (hasNonblockingSetParams<TruePeakLimiter, LimiterParams>);
 static_assert (std::is_same_v<decltype (&DynamicEq::setBand), void (DynamicEq::*) (int, const DynEqBandParams&) noexcept FLUB_NONBLOCKING>);
 static_assert (std::is_same_v<decltype (&ParametricEq::setBand), void (ParametricEq::*) (int, const EqBandParams&) noexcept FLUB_NONBLOCKING>);
@@ -484,6 +488,9 @@ static_assert (std::is_same_v<decltype (&ProbeSession::process),
 // The on-board enhancement cap (docs/11 E16): one atomic, any thread; the
 // glide runs inside process(); tests/test_onboard_cap.cpp drives it.
 static_assert (std::is_same_v<decltype (&ProcessingChain::setOnboardEnhancementCap), void (ProcessingChain::*) (bool) noexcept FLUB_NONBLOCKING>);
+// "This output is headphones" (docs/13 S13): one atomic, any thread;
+// tests/test_studio_monitors.cpp drives it.
+static_assert (std::is_same_v<decltype (&ProcessingChain::setHeadphonesConfirmed), void (ProcessingChain::*) (bool) noexcept FLUB_NONBLOCKING>);
 // The safe speaker profile's bass cap (docs/11 E51): one atomic, any thread;
 // process() applies it; tests/test_safe_speaker_cap.cpp drives it.
 static_assert (std::is_same_v<decltype (&ProcessingChain::setSafeSpeakerBassCapDb), void (ProcessingChain::*) (float) noexcept FLUB_NONBLOCKING>);

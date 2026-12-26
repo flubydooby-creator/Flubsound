@@ -376,6 +376,9 @@ void BoostPanel::refreshStages (const MeterSnapshot& snapshot)
     auto next = describeActiveStages ([&chain] (int id) { return chain.effectiveValue (id); }, snapshot, controller.getStripChannels (strip));
     if (isVirtualiserIdle != nullptr && isVirtualiserIdle())
         next.push_back ({ "Virtualizer idle: stereo", VirtualiserNotice::describe(), true });
+    if (const auto state = controller.getStudioMonitorsState (strip);
+        state != flub::StudioMonitorsState::Off && state != flub::StudioMonitorsState::Playing) // docs/13 S13
+        next.push_back ({ "Studio Monitors waits", EngineController::describeStudioMonitors (state), true });
     const bool same = next.size() == stages.size()
                       && std::equal (next.begin(), next.end(), stages.begin(), [] (const ActiveStage& a, const ActiveStage& b) { return a.text == b.text; });
     stages = std::move (next);
@@ -553,6 +556,8 @@ std::vector<BoostPanel::ActiveStage> BoostPanel::describeActiveStages (const std
             add ("Space " + percent (v), "Space: early reflections");
         if (const float v = e (SpatialCrossfeed); v >= 0.01f)
             add ("Crossfeed " + percent (v), "Headphone crossfeed");
+        if (e (SpatialMonitors) >= 0.5f)
+            add ("Studio Monitors", "Two virtual speakers in a room, for headphones (Room " + percent (e (SpatialMonitorsRoom)) + ")");
     }
     if (on (VirtualizerOn) && stripChannels > 2 && s.inputFold == 0)
         add ("Virtualizer", "Headphone virtualiser: binaural render of the surround input");

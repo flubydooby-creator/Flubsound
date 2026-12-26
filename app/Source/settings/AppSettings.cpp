@@ -1069,6 +1069,8 @@ std::vector<DeviceEndpointEntry> AppSettings::getDeviceEndpoints() const
             entry.hardwareId = e->getStringAttribute ("hardwareId");
             entry.name = e->getStringAttribute ("name");
             entry.onboardEnhancement = e->getBoolAttribute ("onboardEnhancement", false);
+            entry.onboardAnswered = e->getBoolAttribute ("onboardAnswered", true);
+            entry.headphones = e->getBoolAttribute ("headphones", false);
             if (entry.endpointId.isNotEmpty() || entry.name.isNotEmpty())
                 entries.push_back (entry);
         }
@@ -1114,6 +1116,8 @@ void AppSettings::setDeviceEndpoint (const DeviceEndpointEntry& entry)
         child->setAttribute ("hardwareId", e.hardwareId);
         child->setAttribute ("name", e.name);
         child->setAttribute ("onboardEnhancement", e.onboardEnhancement);
+        child->setAttribute ("onboardAnswered", e.onboardAnswered);
+        child->setAttribute ("headphones", e.headphones);
     }
     properties->setValue (Keys::deviceEndpoints, &xml);
 }

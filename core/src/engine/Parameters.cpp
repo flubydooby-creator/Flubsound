@@ -293,6 +293,18 @@ std::vector<Info> buildLayout()
     set (VirtRenderer, v8 (choice ("virt.renderer", "Renderer", "Virtualizer", { "Classic", "Enhanced" }, 0)));
     set (VirtFrontBack, v8 (make ("virt.frontBack", "Front/Back Contrast", "Virtualizer", Unit::Percent, 0.0f, 1.0f, 0.5f)));
 
+    // ---- Studio Monitors (layout version 9, docs/13 S13) -----------------------------------------
+    // Off by default and in every factory preset, so every preset and state
+    // saved before it sounds as it did (bit-exact). The chain runs it only in
+    // Music, without the virtualiser and on an output its host has confirmed
+    // as headphones (ProcessingChain::setHeadphonesConfirmed).
+    auto v9 = [] (Info i) {
+        i.sinceVersion = 9;
+        return i;
+    };
+    set (SpatialMonitors, v9 (toggle ("spatial.monitors", "Studio Monitors", "Stereo", false)));
+    set (SpatialMonitorsRoom, v9 (make ("spatial.monitorsRoom", "Monitor Room", "Stereo", Unit::Percent, 0.0f, 1.0f, 0.5f)));
+
     // ---- Parametric EQ bands (ISO octave centres, all bells at 0 dB) ------------------------
     static const float eqFreqs[kEqBands] = { 32.0f, 64.0f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f };
     for (int b = 0; b < kEqBands; ++b)

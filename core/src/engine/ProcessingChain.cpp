@@ -114,7 +114,7 @@ constexpr int kHeadroomScalarIds[] = { EqOn, EqOutputGainDb, DynEqOn, BassOn, Ba
                                        ClarityPresence, ClarityPresenceFreq, ClarityAir, SaturationOn, SatMix, SatOutputDb,
                                        AutoPreampOn, AutoPreampAllowanceDb, WarmthTone,
                                        // The level-dependent terms (docs/11 E11, p3b5)
-                                       ClarityPresenceMode, SpatialOn, SpatialCrossfeed, SpatialCrossfeedType, Mode,
+                                       ClarityPresenceMode, SpatialOn, SpatialCrossfeed, SpatialCrossfeedType, SpatialMonitors, SpatialMonitorsRoom, Mode,
                                        CompressorOn, CompThresholdDb, CompRatio, CompKneeDb, CompMakeupDb, CompAutoMakeup, CompSidechainHp,
                                        CompMix, CompUpThresholdDb, CompUpRatio, CompUpMaxGainDb, CompUpFloorDb, CompAttackMs, CompReleaseMs,
                                        BassProtectDb, BassHarmonics, BassHarmonicsCutoff, BassReplaceFundamental,
@@ -752,6 +752,11 @@ void ProcessingChain::prepare (const ChainConfig& cfg)
     // input, delayed by the slots in between.
     smoothness.setReferenceDelay (slots[SDynEq].latencySamples() + slots[SBass].latencySamples() + slots[SClarity].latencySamples()
                                   + slots[SSat].latencySamples());
+    // Studio Monitors starts from off (docs/13 S13): this may be another
+    // output, which must not hear even the fade of the last one's speakers.
+    auto spatialStart = spatial.getParams();
+    spatialStart.monitors = false;
+    spatial.setParams (spatialStart);
     slots[SSpatial].prepare (spatial, stereo, 20.0f, on (e, SpatialOn));
     slots[SComp].prepare (compressor, stereo, 20.0f, on (e, CompressorOn));
     slots[SMax].prepare (maximizer, stereo, 20.0f, on (e, MaximizerOn));
@@ -870,6 +875,7 @@ void ProcessingChain::prepare (const ChainConfig& cfg)
             driveLatency += slots[static_cast<size_t> (s)].latencySamples();
         bassSpanDelay.prepare (1, slots[SBass].latencySamples());
         driveSpanDelay.prepare (1, driveLatency);
+        monitorSpanDelay.prepare (1, slots[SComp].latencySamples() + slots[SMax].latencySamples()); // docs/13 S13
         driveSpanAllPass.prepare (sr, LoudnessMaximizer::kGlueLowMidHz, LoudnessMaximizer::kGlueMidHighHz);
         bassSpan.prepare (sr);
         driveSpan.prepare (sr);
@@ -942,6 +948,7 @@ void ProcessingChain::adoptGovernorState (const ProcessingChain& previous) noexc
     governor.setStrength (previous.getProtectionStrength()); // before its first block: not yet on the audio thread
     setOnboardEnhancementCap (previous.getOnboardEnhancementCap()); // docs/11 E16, taken at once on the first block
     setSafeSpeakerBassCapDb (previous.getSafeSpeakerBassCapDb());   // docs/11 E51
+    setHeadphonesConfirmed (previous.getHeadphonesConfirmed());     // docs/13 S13
     personal.setProfileNow (previous.getPersonalProfile());         // docs/11 E33, at this chain's rate
     // docs/11 E34: Smart macros and their multipliers, held until this
     // chain's own tap has a valid state.
@@ -1042,6 +1049,27 @@ bool ProcessingChain::needsReprepare() const noexcept
     return false;
 }
 
+void ProcessingChain::restartSpans() noexcept FLUB_NONBLOCKING
+{
+    bassSpanDelay.reset();
+    driveSpanDelay.reset();
+    monitorSpanDelay.reset();
+    driveSpanAllPass.reset();
+    bass.resetLinearReference();
+    bassSpan.reset();
+    driveSpan.reset();
+    feedForward.reset();
+    plrMeter.reset();
+    inputPlrMeter.reset();
+    preMaxPeak = 0.0f;
+    preMaxEnergy = {};
+    preMaxSamples = 0;
+    bassShareSmoothedPow = 0.0;
+    lastHarmonicsResidualDb = kMinusInfDb;
+    tonalMeter.reset();
+    spanRunning = true;
+}
+
 void ProcessingChain::applyParameters() noexcept
 {
     // ---- Governor (docs/11 E06): the scale multiplies every governed macro
@@ -1090,22 +1118,7 @@ void ProcessingChain::applyParameters() noexcept
     }
     else if (! spanRunning)
     {
-        bassSpanDelay.reset();
-        driveSpanDelay.reset();
-        driveSpanAllPass.reset();
-        bass.resetLinearReference();
-        bassSpan.reset();
-        driveSpan.reset();
-        feedForward.reset();
-        plrMeter.reset();
-        inputPlrMeter.reset();
-        preMaxPeak = 0.0f;
-        preMaxEnergy = {};
-        preMaxSamples = 0;
-        bassShareSmoothedPow = 0.0;
-        lastHarmonicsResidualDb = kMinusInfDb;
-        tonalMeter.reset();
-        spanRunning = true;
+        restartSpans();
     }
     // The tonal-balance rule (docs/11 E07): its scale on what the macros add
     // to presence and air (never on base values: the preset's or the user's
@@ -1306,6 +1319,24 @@ void ProcessingChain::applyParameters() noexcept
         e[SpatialCrossfeed] = 0.0f;
         e[SpatialFocus] = 0.0f;
     }
+    // Studio Monitors (docs/13 S13): one speaker model at a time, in Music,
+    // and never on an output that is not known to be headphones.
+    monitorsState = StudioMonitorsState::Off;
+    if (on (e, SpatialMonitors))
+    {
+        if (binaural || ownHrtf)
+            monitorsState = StudioMonitorsState::HeldByVirtualiser;
+        else if (mode == ModeValue::Gaming)
+            monitorsState = StudioMonitorsState::NotInGaming;
+        else if (! headphonesConfirmed.load (std::memory_order_relaxed))
+            monitorsState = StudioMonitorsState::NotHeadphones;
+        else if (active (SpatialOn))
+            monitorsState = StudioMonitorsState::Playing;
+        if (monitorsState == StudioMonitorsState::Playing || monitorsState == StudioMonitorsState::Off)
+            e[SpatialCrossfeed] = 0.0f; // the speakers bring their own path to the far ear
+        else
+            e[SpatialMonitors] = 0.0f;
+    }
     SpatializerParams wp;
     wp.width = e[SpatialWidth];
     wp.widthLowCutHz = e[SpatialWidthLowCut];
@@ -1317,8 +1348,19 @@ void ProcessingChain::applyParameters() noexcept
     wp.crossfeedType = static_cast<CrossfeedType> (std::clamp (idx (e, SpatialCrossfeedType), 0, static_cast<int> (CrossfeedTypeValue::MonoSafe)));
     wp.autoMonoSafety = on (e, SpatialMonoSafety);
     wp.minCorrelation = e[SpatialMinCorrelation];
+    wp.monitors = on (e, SpatialMonitors);
+    wp.monitorsRoom = e[SpatialMonitorsRoom];
     spatial.setParams (wp);
     slots[SSpatial].setActive (active (SpatialOn));
+    // The governor's measures read around the monitors while they are heard
+    // (protectionTap); they start again when that changes.
+    const bool heard = spatial.monitorsRunning() && (active (SpatialOn) || ! slots[SSpatial].isFullyBypassed());
+    if (heard != monitorsHeard)
+    {
+        monitorsHeard = heard;
+        if (spanRunning)
+            restartSpans();
+    }
 
     // ---- Virtualiser ----
     VirtualizerParams vp;
@@ -1684,6 +1726,8 @@ double ProcessingChain::StaticBoostModel::responseDb (double freqHz) const noexc
         const std::complex<double> h = 1.0 - xfeedNearCut * lp + xfeedFar * std::polar (1.0, -2.0 * kPi * f * xfeedDelaySeconds) * lp;
         power *= std::norm (h);
     }
+    if (monitors)
+        power *= StudioMonitors::speakerPairPower (f);
     return 10.0 * std::log10 (std::max (power, 1.0e-30));
 }
 
@@ -1944,6 +1988,14 @@ void ProcessingChain::buildStaticBoostModel (const float* e, double sampleRate, 
         m.xfeedFar = r * n0;
         m.xfeedTan = std::tan (kPi * (meier ? kXfeedMeierHz : kXfeedBs2bHz) / sr);
         m.xfeedDelaySeconds = kXfeedItdSeconds;
+    }
+    if (on (e, SpatialOn) && on (e, SpatialMonitors))
+    {
+        // Studio Monitors on a centred source (docs/13 S13; StudioMonitors.h).
+        for (const SvfCoeffs& c : StudioMonitors::centreCorrection (e[SpatialMonitorsRoom], sr))
+            add (c);
+        m.gainDb += StudioMonitors::makeupDb (e[SpatialMonitorsRoom]);
+        m.monitors = true;
     }
     if (on (e, CompressorOn))
     {
@@ -2295,10 +2347,15 @@ void ProcessingChain::protectionTap (const AudioBlock& st, int slot, bool contam
             if (! contaminated)
                 bassSpan.process (bassSpanInput.data(), spanOutput.data(), n);
             return;
+        case SSpatial: // only while Studio Monitors is heard (docs/13 S13)
+            if (! contaminated)
+                tonalMeter.processOutput (st);
+            return;
         case SSat:
+        case SComp: // the drive span's input behind Studio Monitors, while it is heard
         {
             mid (driveSpanInput);
-            delayed (driveSpanInput, driveSpanDelay);
+            delayed (driveSpanInput, slot == SSat ? driveSpanDelay : monitorSpanDelay);
             // The maximizer's band stage (glue, LF-first limiter) puts its
             // splitter's all-pass in the path, at unity band gains too: the
             // reference passes the same all-pass in the share the stage is
@@ -2334,7 +2391,8 @@ void ProcessingChain::protectionTap (const AudioBlock& st, int slot, bool contam
         mid (spanOutput);
         driveSpan.process (driveSpanInput.data(), spanOutput.data(), n);
         plrMeter.process (st);
-        tonalMeter.processOutput (st);
+        if (! monitorsHeard)
+            tonalMeter.processOutput (st);
     }
     if (governor.samplesToNextTick() == n)
     {
@@ -2362,6 +2420,10 @@ SafetyGovernor::Readings ProcessingChain::governorReadings (float limiterGrDb, f
     r.distortionDb = distortionDb;
     if (driveSpan.hasReading())
         r.driveResidualDb = driveSpan.getWeightedDb();
+    // Behind Studio Monitors the span starts at the compressor (docs/13 S13):
+    // the saturator's THD+N, measured around itself, joins it.
+    if (monitorsHeard && ! slots[SSat].isFullyBypassed())
+        r.driveResidualDb = DistortionMonitor::combineDb (r.driveResidualDb, saturator.getDistortionDb());
     // The bass engine's audible residual is split by the share its harmonics
     // generator's own meter gives the harmonics (measured exactly around the
     // generator): that share is the harmonics scale's; the rest - the
@@ -2581,6 +2643,11 @@ void ProcessingChain::processSegment (const AudioBlock& io, bool contaminated) n
                             maximizer.setUpstreamLiftDb (preMaxBackground.get() - bedInBackground.get());
                     }
             }
+            // The governor's drive span starts here while Studio Monitors is
+            // heard (docs/13 S13), ahead of the per-ear stage its output is
+            // read without.
+            if (spanRunning && monitorsHeard && (s == SSpatial || s == SComp))
+                protectionTap (st, s, contaminated);
             // The per-ear stage (docs/11 E33) ahead of the compressor slot,
             // the Startle Guard and the maximizer: their stereo-linked gains
             // keep the difference between the ears that it sets.
@@ -2601,7 +2668,7 @@ void ProcessingChain::processSegment (const AudioBlock& io, bool contaminated) n
             // untouched while it idles.
             if (s == SEq)
                 warmthTilt.process (st);
-            if (spanRunning && (s == SDynEq || s == SBass || s == SClarity || s == SSat || s == SMax))
+            if (spanRunning && (s == SDynEq || s == SBass || s == SClarity || (s == SSat && ! monitorsHeard) || s == SMax))
                 protectionTap (st, s, contaminated); // the governor's spans and pre-maximizer peak (docs/11 E06), tonal reference (E07)
             // The Smoothness stage's reference (docs/11 E07): the dynamic
             // EQ's input, while the stage runs.
@@ -2837,6 +2904,7 @@ void ProcessingChain::publishMeters (const AudioBlock& out, int) noexcept
     m.loudnessSeconds.store (static_cast<float> (outLoudness.getMeasuredSeconds()), rl); // docs/13 S15
     m.correlation.store (outLevel.getCorrelation(), rl);
     m.effectiveWidth.store (spatial.getEffectiveWidth(), rl);
+    m.studioMonitorsState.store (static_cast<int> (monitorsState), rl); // docs/13 S13
     // A fully bypassed slot is not processed, so its module's readings would
     // hold their last value: publish "no action" instead (the same gate as
     // the governor and distortion inputs).

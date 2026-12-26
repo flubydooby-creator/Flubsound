@@ -539,6 +539,7 @@ bool soakChain (const std::vector<float>& baseValues, const SoakSettings& s, Soa
     store->setActiveBank (Bank::A);
     auto chain = std::make_unique<ProcessingChain> (*store);
     chain->setProtectionStrength (s.protection);
+    chain->setHeadphonesConfirmed (true); // as OfflineRenderer (docs/13 S13)
     chain->prepare ({ fs, blockSize, 2 });
 
     AudioBuffer io (2, blockSize);

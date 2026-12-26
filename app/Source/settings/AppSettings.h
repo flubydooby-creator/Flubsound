@@ -140,6 +140,8 @@ struct DeviceEndpointEntry
     juce::String hardwareId; // platform::OutputEndpointIdentity::hardwareId; empty when unknown
     juce::String name;       // the output device name it was last stored under
     bool onboardEnhancement = false; // "Headset enhancement is ON": the on-board DSP cap (EngineController)
+    bool onboardAnswered = true;     // the user said on or off for it (entries from before docs/13 S13 are only that answer)
+    bool headphones = false;         // "This output is headphones" (docs/13 S13): Studio Monitors may play on it
 
     flub::platform::OutputEndpointIdentity identity() const
     {

@@ -157,6 +157,18 @@ public:
         };
         addAndMakeVisible (enhancementToggle);
 
+        // docs/13 S13: the lock of Studio Monitors, per output endpoint.
+        Style::set (headphonesToggle, "switch");
+        headphonesToggle.setTooltip ("Switch on for headphones or a headset only. Studio Monitors (Stereo & Space) imitates two speakers in a "
+                                     "room, so it plays only on outputs marked here and stops when the output changes to another. If this "
+                                     "output also drives speakers (one jack for both), switch it off before you use them. Stored for this output device.");
+        headphonesToggle.onClick = [this]
+        {
+            controller.setOutputHeadphones (headphonesToggle.getToggleState());
+            refresh();
+        };
+        addAndMakeVisible (headphonesToggle);
+
         // docs/11 E51: follow the system default output instead of the chosen one.
         Style::set (followDefaultToggle, "switch");
         followDefaultToggle.setTooltip ("Play on whatever output the system uses as its default, and switch when it changes (never onto "
@@ -198,6 +210,8 @@ public:
         const auto onboard = controller.getOnboardEnhancement();
         enhancementToggle.setEnabled (onboard.endpoint.isNotEmpty());
         enhancementToggle.setToggleState (onboard.on, juce::dontSendNotification);
+        headphonesToggle.setEnabled (onboard.endpoint.isNotEmpty());
+        headphonesToggle.setToggleState (controller.isOutputHeadphones(), juce::dontSendNotification);
         followDefaultToggle.setToggleState (controller.getFollowSystemDefaultOutput(), juce::dontSendNotification);
         const auto note = describeDeviceTypeNote (controller.getDeviceManager().getCurrentAudioDeviceType());
         if (text != deviceText || guard != guardText || pairs != shownPairs || note != typeNote)
@@ -275,9 +289,10 @@ public:
 
         deviceLayout = layoutDeviceText (deviceText, w - 2 * kBoxPadX);
         const int textH = static_cast<int> (std::ceil (deviceLayout.getHeight()));
-        const int boxHeight = kBoxPadY + 16 + 4 + textH + 6 + kToggleH + kBoxPadY + 2;
+        const int boxHeight = kBoxPadY + 16 + 4 + textH + 6 + 2 * kToggleH + 2 + kBoxPadY + 2;
         deviceArea = { kInset, introArea.getBottom() + 8, w, boxHeight };
         enhancementToggle.setBounds (kInset + kBoxPadX, deviceArea.getY() + kBoxPadY + 20 + textH + 6, w - 2 * kBoxPadX, kToggleH);
+        headphonesToggle.setBounds (enhancementToggle.getBounds().translated (0, kToggleH + 2));
 
         // Guard box: caption, wrapped text, [Allow this pair], one row per allowed pair.
         {
@@ -459,6 +474,7 @@ private:
     int noteHeight = 0; // 0 = no note for this device type
     juce::TextButton allowButton { "Allow this pair" };
     juce::ToggleButton enhancementToggle { "Headset enhancement (Superhuman Hearing / on-board EQ) is ON" };
+    juce::ToggleButton headphonesToggle { "This output is headphones (lets Studio Monitors play)" };
     juce::ToggleButton followDefaultToggle { "Follow the system default output" };
     std::vector<AppSettings::LoopbackPair> shownPairs;
     std::vector<PairRow> pairRows;
@@ -524,6 +540,8 @@ public:
                     + describeDeviceCorrection (info);
         if (const auto compare = describeCorrectionCompare (info); compare.isNotEmpty())
             text << "\n" << compare;
+        if (const auto monitors = describeCorrectionWithMonitors (info, playsStudioMonitors()); monitors.isNotEmpty())
+            text << "\n" << monitors;
         if (text != statusText)
         {
             statusText = text;
@@ -630,6 +648,14 @@ private:
           "before the safety limiter, with an automatic preamp so that it cannot clip, and it is remembered for this output only: "
           "presets, A/B and automatic profiles never change it. Flubsound ships no measurement data; use a file whose licence allows it.";
 
+    bool playsStudioMonitors() const
+    {
+        for (int s = 0; s < controller.getNumStrips(); ++s)
+            if (controller.getStudioMonitorsState (s) == flub::StudioMonitorsState::Playing)
+                return true;
+        return false;
+    }
+
     void chooseFile()
     {
         chooser = std::make_unique<juce::FileChooser> ("Import a ParametricEQ.txt", juce::File(), "*.txt");
@@ -642,7 +668,7 @@ private:
                               });
     }
 
-    static constexpr int kStatusLines = 5; // output, curve and its preamp, the Compare trim (2 lines at the narrowest)
+    static constexpr int kStatusLines = 7; // output, curve and its preamp, the Compare trim, Studio Monitors (2 lines each at the narrowest)
     inline static const juce::BorderSize<int> kPointerPadding { 6, 8, 6, 8 };
 
     EngineController& controller;
@@ -2805,6 +2831,14 @@ juce::String SettingsDialog::describeCorrectionCompare (const EngineController::
     s << "Compare is level-matched at your ear: the uncorrected side plays " << Theme::formatSignedDb (info.compareTrimDb)
       << " dB (trim). The correction changes the level at your ear by " << Theme::formatSignedDb (info.earLevelDb) << " dB (estimated).";
     return s;
+}
+
+juce::String SettingsDialog::describeCorrectionWithMonitors (const EngineController::DeviceCorrectionInfo& info, bool monitorsPlaying)
+{
+    if (! monitorsPlaying || ! info.hasCurve || ! info.enabled)
+        return {};
+    return "Studio Monitors is playing: this curve stays as it is. Its file does not say which target it was made for, so Flubsound "
+           "cannot take that target's room bass out; if the bass feels heavy, it may be counted twice.";
 }
 
 juce::String SettingsDialog::describeCrashReports (const juce::File& logFolder)

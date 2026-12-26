@@ -792,6 +792,7 @@ void AudioEngineHost::handleAsyncUpdate()
             deviceInputLatency = pendingInputLatency;
             deviceOutputLatency = pendingOutputLatency;
             listening.interrupt(); // as in audioDeviceAboutToStart
+            setHeadphonesConfirmed (false); // docs/13 S13; before a new engine takes the word over
             configureEngine (pendingSampleRate, pendingBlockSize, true);
             // The callback runs silent until engineReady (release) publishes
             // the guard's gain set here.
@@ -2028,6 +2029,7 @@ void AudioEngineHost::audioDeviceAboutToStart (juce::AudioIODevice* device)
         deviceInputLatency = device->getInputLatencyInSamples();
         deviceOutputLatency = device->getOutputLatencyInSamples();
         listening.interrupt(); // docs/13 S14: a blind test's loops belong to the device start they were made in
+        setHeadphonesConfirmed (false); // docs/13 S13: whatever this output is, nobody has said so yet (before a new engine takes the word over)
         configureEngine (sampleRate, blockSize, true);
         applyDeviceStartSafety (device);
         engineReady.store (true, std::memory_order_release);
@@ -2696,6 +2698,14 @@ void AudioEngineHost::serviceDeviceRecovery()
     recoveryCheckHealth = true;
     recoveryCallbackMark = callbackCounter.load (std::memory_order_acquire);
     recoveryDueMs = juce::Time::getMillisecondCounter() + static_cast<juce::uint32> (std::max (0, delay));
+}
+
+void AudioEngineHost::setHeadphonesConfirmed (bool confirmed) noexcept
+{
+    auto& engine = latest->engine;
+    for (int s = 0; s < engine.getNumStrips(); ++s)
+        if (auto& chain = engine.chain (s); chain.getHeadphonesConfirmed() != confirmed)
+            chain.setHeadphonesConfirmed (confirmed);
 }
 
 void AudioEngineHost::applySafeSpeakerProfile (bool on)

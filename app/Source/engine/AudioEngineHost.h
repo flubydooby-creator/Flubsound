@@ -863,6 +863,14 @@ public:
     const flub::MasterMeter& getMasterMeter() const noexcept { return masterMeter; }
     void resetMasterMeter() noexcept { masterMeter.requestReset(); }
 
+    /** "The output is headphones" (docs/13 S13) for every strip's chain
+        (ProcessingChain::setHeadphonesConfirmed). Every device start takes
+        it back before the device's first callback, so nothing meant for
+        headphones reaches an output nobody has confirmed, however short;
+        the controller gives it again once it has read which output that is.
+        Message thread. */
+    void setHeadphonesConfirmed (bool confirmed) noexcept;
+
     /** Device starts (audioDeviceAboutToStart) and device errors
         (audioDeviceError) since the host was created. Any thread. */
     uint32_t getDeviceStartCount() const noexcept { return deviceStarts.load (std::memory_order_acquire); }

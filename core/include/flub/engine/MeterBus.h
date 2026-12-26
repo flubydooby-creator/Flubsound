@@ -104,12 +104,25 @@ struct MeterBus
     // setOnboardEnhancementCap): true while it caps Footsteps / Detail and
     // holds the virtualiser off, including its glide in and out.
     std::atomic<bool> onboardCapActive { false };
+    // Studio Monitors (docs/13 S13): a StudioMonitorsState.
+    std::atomic<int> studioMonitorsState { 0 };
 
     // Surround folds (docs/11 E28a): the virtualiser's level-match make-up
     // (dB, 0 while it does not run) and the deepest fold-headroom gain of
     // the block (dB <= 0: the virtualiser's or the BS.775 fold's, whichever
     // ran; 0 on a stereo strip or below 0 dBFS).
     std::atomic<float> virtMakeupDb { 0.0f }, foldHeadroomDb { 0.0f };
+};
+
+/** What the chain does with spatial.monitors (docs/13 S13): off, playing, or
+    asked for but held off, and why. */
+enum class StudioMonitorsState : int
+{
+    Off = 0,          // the switch, or the Stereo & Space module, is off
+    Playing,
+    NotHeadphones,    // the host has not confirmed the output as headphones
+    HeldByVirtualiser, // the headphone virtualiser (or the game's own HRTF) is already placing speakers
+    NotInGaming       // Gaming mode: the room would blur the cues, as crossfeed does
 };
 
 /** One sample of the post tap's stereo stream: mid (L + R) / 2 and side (L - R) / 2. */
