@@ -2,6 +2,7 @@
 
 #include "Theme.h"
 #include "Widgets.h"
+#include "engine/DropoutText.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +39,7 @@ void drawSectionTitle (juce::Graphics& g, juce::Rectangle<int> area, const juce:
 
 const char* const kIntro = "The buffer is the device's share of the delay. Measuring plays short test sweeps on the output and records the "
                            "input at the same time, so the round trip is measured, not estimated.";
+const char* const kShortDelay = "Flubsound keeps only as much sound waiting as this PC needs, and adds a little by itself after a dropout.";
 } // namespace
 
 LatencyPanel::LatencyPanel (EngineController& c)
@@ -55,6 +57,22 @@ LatencyPanel::LatencyPanel (EngineController& c)
         refresh();
     };
     addAndMakeVisible (automaticToggle);
+
+    Style::set (shortDelayToggle, "switch");
+    shortDelayToggle.setTitle ("Keep the delay short");
+    shortDelayToggle.setDescription (kShortDelay);
+    shortDelayToggle.setTooltip ("On: Windows' output buffer is not kept full, the buffers of captured apps hold less, and an app that has a "
+                                 "silent output device to itself is read from that device instead of Windows' slower app capture (each app "
+                                 "needs a silent output of its own for that). After a dropout or a close call Flubsound keeps one more block "
+                                 "and remembers it for this device; if the PC stalls for longer than that again, there is another dropout "
+                                 "and one block more. Off: every buffer is full again after about 20 seconds. Works with \"Windows Audio\" "
+                                 "and \"Windows Audio (Low Latency Mode)\"; other types keep their own buffering.");
+    shortDelayToggle.onClick = [this]
+    {
+        controller.setShortDelay (shortDelayToggle.getToggleState());
+        refresh();
+    };
+    addAndMakeVisible (shortDelayToggle);
 
     modeBox.addItem ("Device only", 1);
     modeBox.addItem ("Through Flubsound", 2);
@@ -95,6 +113,7 @@ void LatencyPanel::refresh()
     automaticToggle.setToggleState (controller.getAutomaticBufferSize(), juce::dontSendNotification);
     const auto info = controller.getBufferInfo();
     automaticToggle.setEnabled (! info.deviceOpen || info.managed);
+    shortDelayToggle.setToggleState (controller.getShortDelay(), juce::dontSendNotification);
 
     const auto strip = controller.getStripName (controller.getSelectedStrip());
     if (strip != stripName)
@@ -112,6 +131,15 @@ void LatencyPanel::refresh()
     modeBox.setEnabled (! busy);
 
     const auto bufferLine = describeBuffer (info, controller.getLatencyInfo(), controller.getBufferBackoffSteps());
+    if (const auto dropped = dropouts::describeForSettings (controller.getStatus()); dropped != dropoutText)
+    {
+        // Its height is reserved for the longest text (dropoutHeight): nothing moves.
+        dropoutText = dropped;
+        setDescription (dropoutText); // for a screen reader: the line itself is only painted
+        if (dropoutArea.getWidth() > 0)
+            dropoutLayout = layoutText (dropoutText, dropoutArea.getWidth(), kTextSize, Palette::text.withAlpha (0.85f));
+        repaint (dropoutArea);
+    }
     const auto text = describeMeasurement (state, whyNot);
     const bool warning = state.phase == LatencyMeasurer::Phase::Failed
                          || (state.phase == LatencyMeasurer::Phase::Idle && whyNot.isNotEmpty())
@@ -176,9 +204,26 @@ juce::String LatencyPanel::describeBuffer (const AudioEngineHost::BufferInfo& in
     if (backoffSteps > 0)
         s << " Raised " << static_cast<juce::int64> (backoffSteps) << (backoffSteps == 1 ? " time" : " times") << " this session after dropouts.";
     if (reported.valid)
-        s << "\nReported (an estimate): device out " << juce::String (reported.deviceOutputMs, 1) << " ms + engine "
-          << juce::String (reported.engineMs, 1) << " ms + device in " << juce::String (reported.deviceInputMs, 1)
-          << " ms. Converters, USB / wireless links and the driver's own buffering are not in these figures: measure them below.";
+    {
+        s << "\nNow: ";
+        const double outMs = reported.deviceOutputMs + reported.osBufferMs;
+        if (reported.outputHeldBack)
+        {
+            const double periodMs = rate > 0.0 ? 1000.0 * info.current / rate : 0.0;
+            s << "sound waits " << juce::String (outMs, 1) << " ms in the output (read while it runs; a full buffer is about "
+              << juce::String (LatencyInfo::kWasapiSharedBufferPeriods * periodMs + periodMs, 0) << " ms)";
+            if (reported.outputSpare > 0)
+                s << ", " << reported.outputSpare << " spare block" << (reported.outputSpare == 1 ? "" : "s") << " of it for this PC";
+        }
+        else
+        {
+            s << "device out " << juce::String (outMs, 1) << " ms" << (reported.osBufferEstimated ? " (an estimate)" : "");
+        }
+        s << " + engine " << juce::String (reported.engineMs, 1) << " ms";
+        if (reported.deviceInputUsed)
+            s << " + device in " << juce::String (reported.deviceInputMs, 1) << " ms";
+        s << ". The header's tooltip lists every part of each app's path. Converters and USB / wireless links are in no figure: measure them below.";
+    }
     return s;
 }
 
@@ -227,9 +272,12 @@ juce::String LatencyPanel::confirmationText (const juce::String& output, const j
 void LatencyPanel::askToStart()
 {
     const auto setup = controller.getDeviceManager().getAudioDeviceSetup();
+    auto input = controller.getHost().getInputDeviceName(); // open, or opened for the measurement (docs/11 E42e)
+    if (input.isEmpty())
+        input = "the default input";
     const auto mode = getMode();
     const double seconds = LatencyMeasurer::durationSeconds (mode, controller.getBufferInfo().sampleRate);
-    const auto message = confirmationText (setup.outputDeviceName, setup.inputDeviceName, mode, seconds);
+    const auto message = confirmationText (setup.outputDeviceName, input, mode, seconds);
     juce::Component::SafePointer<LatencyPanel> safe (this);
     confirmBox = juce::AlertWindow::showScopedAsync (juce::MessageBoxOptions()
                                                          .withIconType (juce::MessageBoxIconType::QuestionIcon)
@@ -270,13 +318,19 @@ juce::TextLayout LatencyPanel::layoutText (const juce::String& text, int width, 
     return layout;
 }
 
+int LatencyPanel::dropoutHeight (int width) const
+{
+    return static_cast<int> (std::ceil (layoutText (dropouts::longestForSettings(), width, kTextSize, Palette::text).getHeight()));
+}
+
 int LatencyPanel::getHeightForWidth (int width) const
 {
     const int w = juce::jmax (80, width - 24);
     const int intro = static_cast<int> (std::ceil (layoutText (kIntro, w, 11.5f, Palette::faint).getHeight()));
     const int bufferH = static_cast<int> (std::ceil (layoutText (bufferText, w, kTextSize, Palette::text).getHeight()));
     const int measuredH = static_cast<int> (std::ceil (layoutText (measurementText, w, kTextSize, Palette::text).getHeight()));
-    return 22 + 8 + intro + kGap + kToggleH + 4 + bufferH + 10 + kRowH + kGap + measuredH + 12;
+    const int shortH = static_cast<int> (std::ceil (layoutText (kShortDelay, w, 11.5f, Palette::faint).getHeight()));
+    return 22 + 8 + intro + kGap + kToggleH + kToggleH + shortH + 6 + bufferH + 4 + dropoutHeight (w) + 10 + kRowH + kGap + measuredH + 12;
 }
 
 void LatencyPanel::resized()
@@ -289,9 +343,14 @@ void LatencyPanel::resized()
     introArea = r.removeFromTop (introH).reduced (12, 0);
     r.removeFromTop (kGap);
     automaticToggle.setBounds (r.removeFromTop (kToggleH).reduced (12, 0).withWidth (juce::jmin (w, 520)));
-    r.removeFromTop (4);
+    shortDelayToggle.setBounds (r.removeFromTop (kToggleH).reduced (12, 0).withWidth (juce::jmin (w, 520)));
+    shortDelayArea = r.removeFromTop (static_cast<int> (std::ceil (layoutText (kShortDelay, w, 11.5f, Palette::faint).getHeight()))).reduced (12, 0);
+    r.removeFromTop (6);
     bufferLayout = layoutText (bufferText, w, kTextSize, Palette::text.withAlpha (0.85f));
     bufferArea = r.removeFromTop (static_cast<int> (std::ceil (bufferLayout.getHeight()))).reduced (12, 0);
+    r.removeFromTop (4);
+    dropoutArea = r.removeFromTop (dropoutHeight (w)).reduced (12, 0);
+    dropoutLayout = layoutText (dropoutText, w, kTextSize, Palette::text.withAlpha (0.85f));
     r.removeFromTop (10);
     auto row = r.removeFromTop (kRowH).reduced (12, 2);
     modeBox.setBounds (row.removeFromLeft (juce::jmin (360, juce::jmax (160, row.getWidth() - 260))));
@@ -308,7 +367,9 @@ void LatencyPanel::paint (juce::Graphics& g)
 {
     drawSectionTitle (g, titleArea.withTrimmedLeft (10), "Latency");
     layoutText (kIntro, introArea.getWidth(), 11.5f, Palette::faint.brighter (0.2f)).draw (g, introArea.toFloat());
+    layoutText (kShortDelay, shortDelayArea.getWidth(), 11.5f, Palette::faint.brighter (0.2f)).draw (g, shortDelayArea.toFloat());
     bufferLayout.draw (g, bufferArea.toFloat());
+    dropoutLayout.draw (g, dropoutArea.toFloat());
     measurementLayout.draw (g, measurementArea.toFloat());
 }
 } // namespace flub::app::ui

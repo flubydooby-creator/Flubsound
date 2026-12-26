@@ -405,6 +405,32 @@ bool AppRouting::playsToEndpoint (const flub::platform::AudioSessionInfo& sessio
     return session.currentEndpointId == endpointId;
 }
 
+std::string AppRouting::soloEndpointOf (uint32_t processId, const std::vector<flub::platform::AudioSessionInfo>& sessions,
+                                        const std::string& outputId, const std::vector<OutputEndpoint>& endpoints)
+{
+    if (outputId.empty() || endpoints.empty())
+        return {};
+    std::set<std::string> own;
+    for (const auto& s : sessions)
+        if (s.processId == processId)
+        {
+            if (! s.activeEndpointIds.empty())
+                own.insert (s.activeEndpointIds.begin(), s.activeEndpointIds.end());
+            else
+                own.insert (s.currentEndpointId);
+        }
+    if (own.size() != 1 || own.begin()->empty())
+        return {};
+    const auto& only = *own.begin();
+    if (only == outputId || only == endpoints.front().id
+        || std::none_of (endpoints.begin(), endpoints.end(), [&only] (const OutputEndpoint& e) { return e.id == only; }))
+        return {};
+    for (const auto& s : sessions)
+        if (s.processId != processId && s.isActive && playsToEndpoint (s, only))
+            return {};
+    return only;
+}
+
 // =============================================================================
 // Moving the original away (docs/11 E47, R4.5)
 // =============================================================================
@@ -1134,6 +1160,12 @@ void AppRouting::run()
                 nextPassMs = kVerifyMoveDelayMs; // moved or put back: where do the apps play now?
             auto putBackLines = watchPutBacks (c, sessions, states);
 
+            // docs/11 E42e: which captured apps have an output device to themselves.
+            if (canMoveAway)
+                for (auto& a : states)
+                    if (a.strip >= 0 && ! a.playsToOutput && ! a.movePending)
+                        a.soloEndpoint = soloEndpointOf (a.processId, sessions, output.id, endpoints);
+
             bool anyDoubled = false;
             for (const auto& a : states)
                 anyDoubled = anyDoubled || (a.playsToOutput && a.strip >= 0);
@@ -1653,7 +1685,7 @@ void AppRouting::applyCaptures (std::vector<AppState>& states)
                     const int id = host.startProcessCapture (a.strip, a.processId, error);
                     if (id >= 0)
                     {
-                        captures[a.processId] = { id, a.strip };
+                        captures[a.processId] = { id, a.strip, {} };
                         if (failure != captureFailures.end())
                             captureFailures.erase (failure);
                     }
@@ -1671,6 +1703,16 @@ void AppRouting::applyCaptures (std::vector<AppState>& states)
                     // Gave up: keep showing why the app is mapped but silent.
                     a.error = failure->second.error;
                 }
+            }
+
+            // docs/11 E42e: read it from its own output device where it has
+            // one. Opened while it plays (a paused app keeps what it has), and
+            // asked for in every pass: the host opens it again after a restart.
+            if (const auto running = captures.find (a.processId); running != captures.end())
+            {
+                if (a.isActive || a.soloEndpoint.empty())
+                    running->second.endpoint = a.soloEndpoint;
+                host.setCaptureEndpoint (running->second.id, juce::String (running->second.endpoint));
             }
         }
         else

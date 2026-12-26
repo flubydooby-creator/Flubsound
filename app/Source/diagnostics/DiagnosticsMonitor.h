@@ -1,7 +1,8 @@
 // Flubsound Pro - engine events for the diagnostic log (docs/11 E54).
 //
 // The audio thread already counts what goes wrong in atomics: device xruns
-// and overrunning callbacks (EngineStatus::glitches), the master safety clamp
+// and overrunning callbacks (EngineStatus::glitches), the output's real
+// underruns where they are measured (docs/13 S12), the master safety clamp
 // and the input sanitiser's NaN / Inf drops (MeterBus, per strip), and the
 // overload watchdog's episodes. DiagnosticsMonitor reads them on the message
 // thread twice a second (nothing is added to the audio thread) and writes
@@ -34,7 +35,9 @@ struct EngineSnapshot
     double sampleRate = 0.0;
     int bufferSize = 0;
     juce::String deviceError;
-    int glitches = 0; // EngineStatus::glitches (xruns + overrunning callbacks)
+    int glitches = 0; // EngineStatus::glitches (xruns + overrunning callbacks), without the microphone's
+    int microphoneGlitches = 0; // docs/13 S12: EngineStatus::xruns where that is what it counts
+    uint64_t outputUnderruns = 0, outputLostMicros = 0; // EngineStatus::outputUnderruns, this session
     bool overloaded = false;
     uint64_t overloadEpisodes = 0;
 
@@ -66,7 +69,7 @@ public:
 private:
     struct Pending
     {
-        uint64_t glitches = 0;
+        uint64_t glitches = 0, microphoneGlitches = 0, outputUnderruns = 0, outputLostMicros = 0;
         std::vector<EngineSnapshot::Strip> strips; // deltas
         bool any() const noexcept;
     };

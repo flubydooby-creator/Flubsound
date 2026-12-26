@@ -391,7 +391,8 @@ public:
         getStatus(); tests feed statuses directly. The window of
         status.callbackTiming since the previous poll gives the peak (p99.9)
         load, and its overBudget / late counts the glitches no counter
-        reports. Broadcasts Change::Device when an overload starts or ends and
+        reports; a measured output (EngineStatus::outputUnderruns, docs/13
+        S12) counts its real underruns instead of late callbacks. Broadcasts Change::Device when an overload starts or ends and
         when it stepped the profile down. */
     void updateOverloadWatchdog (const EngineStatus& status);
 
@@ -452,6 +453,11 @@ public:
     void setAutomaticBufferSize (bool automatic);
     bool getAutomaticBufferSize() const noexcept { return host->getAutomaticBufferSize(); }
     AudioEngineHost::BufferInfo getBufferInfo() const { return host->getBufferInfo(); }
+    /** Settings > Audio "Keep the delay short" (docs/11 E42e; default on;
+        AudioEngineHost SHORT DELAY). Broadcasts Change::Device and
+        Change::Settings. */
+    void setShortDelay (bool on);
+    bool getShortDelay() const noexcept { return host->getShortDelay(); }
     /** Times the back-off raised the buffer this session. */
     uint64_t getBufferBackoffSteps() const noexcept { return bufferBackoffSteps; }
 

@@ -298,7 +298,7 @@ std::string describe (const PassReport& report)
                   report.withEngineMs);
     s += ". The part the device does not report is assumed to split evenly between playback and recording.";
     if (c.captureBufferMs > 0.05)
-        s += fmt (" Apps captured per process add their capture buffer, %.1f ms (reported, not measured).", c.captureBufferMs);
+        s += fmt (" Apps captured per process add their way into Flubsound, %.1f ms (not part of this measurement).", c.captureBufferMs);
     for (const auto& w : report.warnings)
         s += "\n" + w;
     return s;

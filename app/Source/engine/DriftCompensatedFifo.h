@@ -61,6 +61,50 @@
 // kernel's history is kept apart from the ring, so the ring's fill target
 // (and with it the drift loop's set-point) is unchanged.
 //
+// DELAY-LOCKED (docs/11 E42e): regulating the level the callback happens to
+// find has a flaw when packets and blocks are the same size: whether a packet
+// arrives just before or just after a callback moves the level by a whole
+// packet, so the loop walks the two past each other for minutes (the delay
+// wandered between 20.6 and 32.2 ms, with dropouts in 22 of 56 simulated
+// hours). With the packets' arrival times and the callbacks' times
+// (steady-clock nanoseconds given to push() and pull()) the FIFO regulates
+// the delay itself:
+//   * the arrivals run through a second-order loop (kClockHz), which knows
+//     when each packet was due and how fast the producer's clock is;
+//   * the regulated quantity is the frames produced up to the callback's own
+//     time, less those consumed: smooth, whatever the order of events;
+//   * its target is one block + one packet + a margin: kMarginMs (and
+//     kShortPacketMargin of what a packet is shorter than a block: with more
+//     packets an hour more of them are late), more after a callback that left
+//     less than kNearMissMs (at most kMaxGrownMs, given back at
+//     kGiveBackMsPerHour);
+//   * the correction then only carries the two clocks' difference (a few ppm)
+//     and any deliberate move of the delay (setExtraDelay), at most
+//     kMaxSlew (1000 ppm, 1.7 cents).
+// What the output did not take while it played a gap stays in here as a STEP
+// of the delay. One is taken back at kMaxSlew, unheard; but a PC that stalls
+// again and again adds steps faster than that (67 ms became 682 in two and a
+// half minutes of 45 ms stalls every 2 s). So once the steps add up to more
+// than kMaxStepMs (or kMaxStepBlocks) all of them are skipped at once
+// (skipAhead: the old place fades into the new one over 5 ms), which is what
+// the overflow limit did before. A surplus that no gap made (startAligned) is
+// never cut.
+//
+// Running dry has two causes, told apart by the packets that come next
+// (allowPauses): they bring all the sound of the time they were missing
+// (LATE: an underrun, and the margin grows by 2 ms), or they do not (the
+// source's stream ended and another began, or the capture lost packets: a
+// PAUSE; a wider margin would not have helped). A long pause shows at once. A
+// short one is harder: with every new stream of a player Windows goes on
+// making packets, but 8 to 10 ms later than before (measured), which at first
+// looks like a late packet. So the packets are watched for kWatchSeconds:
+// late ones are followed by some on time, after a new stream none is (the
+// rhythm has moved by more than kMovedMs). A near miss is judged like that too.
+// Until the arrivals have been followed for kLockSeconds, and whenever no
+// times are given (other platforms, tests), the level loop below runs as
+// before; the change between the two moves nothing (the difference becomes
+// extra delay and is taken back at kMaxSlew).
+//
 // Large nominal ratios (e.g. 96 kHz capture into a 48 kHz device) work, but
 // the kernel's cutoff sits at the producer's Nyquist frequency, so a
 // downward ratio is not band-limited to the consumer's; the host therefore requests
@@ -87,7 +131,8 @@ class DriftCompensatedFifo
 public:
     struct Stats
     {
-        uint64_t underruns = 0;         // blocks rendered as silence for lack of data
+        uint64_t underruns = 0;         // blocks rendered as silence for lack of data (allowPauses: one that
+                                        // proves to be a pause within half a second moves to `pauses`)
         uint64_t overflows = 0;         // times the oldest data was dropped (fill too high)
         uint64_t droppedFrames = 0;     // producer frames discarded (overflow + ring full)
         uint64_t framesPushed = 0;      // total producer frames received
@@ -97,6 +142,19 @@ public:
         float correctionPpm = 0.0f;     // PI controller output (+ = consuming faster)
         float resamplerDelayMs = 0.0f;  // the resampler's fixed delay (fixedDelayFrames at the producer rate)
         bool streaming = false;         // false while priming / after an underrun
+        // docs/13 S12: the real level, unsmoothed, since resetLevelRange()
+        // (or prepare()): the least left in the ring after a block was taken
+        // out - the margin before an underrun, 0 at one - and the most in it
+        // before one was. Both 0 until a block has streamed.
+        float lowestMs = 0.0f, highestMs = 0.0f;
+        // docs/11 E42e (DELAY-LOCKED)
+        bool locked = false;            // the delay is regulated, not the level
+        float waitMs = 0.0f;            // how long a frame waits in here on average (the packet it came in is not in it)
+        float marginMs = 0.0f;          // locked: what is left for late packets and callbacks
+        float arrivalJitterMs = 0.0f;   // the largest recent distance of a packet from when it was due
+        float producerPpm = 0.0f;       // the producer's clock against this PC's steady clock
+        uint64_t pauses = 0;            // times the producer's stream broke off and went on (allowPauses)
+        uint64_t skips = 0;             // times steps of the delay were skipped (kMaxStepMs); in overflows too
     };
 
     /** docs/11 E50 Phase A: the fractional-delay kernel. Row p of the table
@@ -158,7 +216,9 @@ public:
         channel count: mono is duplicated, surround -> stereo is downmixed
         (ITU-R BS.775), otherwise channels are copied and the rest zeroed.
         Returns the number of frames accepted. */
-    int push (const float* interleaved, int numFrames, int numSourceChannels) noexcept;
+    int push (const float* interleaved, int numFrames, int numSourceChannels) noexcept { return push (interleaved, numFrames, numSourceChannels, 0); }
+    /** ... with the packet's arrival time (steady clock, ns; 0 = not known): see DELAY-LOCKED. */
+    int push (const float* interleaved, int numFrames, int numSourceChannels, uint64_t arrivalNs) noexcept FLUB_NONBLOCKING;
 
     // ---- Consumer thread -------------------------------------------------------
     /** Renders exactly numFrames (<= consumerMaxBlockSize) planar frames into
@@ -166,12 +226,53 @@ public:
         otherwise overwrites. Extra destination channels are left untouched when
         adding and zeroed otherwise. Returns false if the block was (partly)
         silence because the FIFO is priming or ran dry. */
-    bool pull (float* const* dest, int numDestChannels, int numFrames, bool addToDest) noexcept;
+    bool pull (float* const* dest, int numDestChannels, int numFrames, bool addToDest) noexcept { return pull (dest, numDestChannels, numFrames, addToDest, 0); }
+    /** ... with the time the callback began (the clock of push()'s arrival times; 0 = not known). */
+    bool pull (float* const* dest, int numDestChannels, int numFrames, bool addToDest, uint64_t nowNs) noexcept FLUB_NONBLOCKING;
+
+    /** Extra delay on top of the target, in producer frames: reached by
+        reading slightly slower or faster (at most kMaxSlew). Consumer thread. */
+    void setExtraDelay (double frames) noexcept FLUB_NONBLOCKING { extraWanted = std::max (0.0, frames); }
+    /** The level itself is about to change by `frames` (a callback more or
+        less from the device's side): what is regulated follows at once, and
+        returns to the wanted delay at kMaxSlew. Consumer thread. */
+    void shiftDelay (double frames) noexcept FLUB_NONBLOCKING { offsetNow += frames; }
+    /** The delay asked for is reached (or nothing streams). Consumer thread. */
+    bool isSettled() const noexcept FLUB_NONBLOCKING;
+    bool isStreaming() const noexcept FLUB_NONBLOCKING { return streamingState; }
 
     /** Consumer thread: discard buffered data and re-prime. */
     void restart() noexcept;
 
+    // Consumer thread; for CaptureLanes.h, which changes from one FIFO to
+    // another that holds the same sound.
+    /** Nothing is read; at most the newest `frames` are kept. */
+    void hold (int frames) noexcept FLUB_NONBLOCKING;
+    /** Streams on from the very sample `leader` is at: the frame with index i
+        there has index i - difference here (counted from prepare()). Phase and
+        learned rate are the leader's, and what this holds beyond its own
+        target is extra delay, taken back at kMaxSlew. False (nothing changed):
+        the frames are not here, or the delay cannot be locked yet. */
+    bool startAligned (const DriftCompensatedFifo& leader, int64_t difference, uint64_t nowNs) noexcept FLUB_NONBLOCKING;
+
     Stats getStats() const noexcept;
+    /** The producer may stop for a while and go on (an endpoint nothing plays
+        to delivers nothing; a player begins a new stream with every track):
+        running dry then is a pause, not an underrun, and does not widen the
+        margin. After a long one (kPauseMs + 3 packets) the audio starts
+        without a fade. Before streaming. */
+    void allowPauses (bool allowed) noexcept { pausesAllowed = allowed; }
+
+    static constexpr double kMarginMs = 4.0, kNearMissMs = 1.5, kMaxGrownMs = 10.0, kGiveBackMsPerHour = 1.0;
+    static constexpr double kShortPacketMargin = 0.4;
+    static constexpr double kMaxStepMs = 24.0, kMaxStepBlocks = 2.4; // more than two whole blocks
+    static constexpr double kPauseMs = 40.0;
+    static constexpr double kMaxSlew = 0.001; // frames per frame
+    static constexpr double kClockHz = 0.02, kLockSeconds = 2.0;
+
+    /** Starts a new window for Stats::lowestMs / highestMs with the next
+        block. Any thread. */
+    void resetLevelRange() noexcept { levelRangeReset.store (true, std::memory_order_relaxed); }
 
 private:
     static constexpr int kChunkFrames = 1024; // producer conversion chunk
@@ -189,6 +290,43 @@ private:
     double computeTargetFrames() const noexcept;
     void renderFadeToSilence (float* const* dest, int numDestChannels, int numFrames, bool addToDest) noexcept;
     void startStreaming (double fillFrames) noexcept;
+    void noteLevels (double before, double after) noexcept;
+    double toMs (double frames) const noexcept { return 1000.0 * frames / producerRate; }
+
+    // ---- DELAY-LOCKED -----------------------------------------------------------
+    /** What the producer knows about its packets, handed over as one piece. */
+    struct ArrivalClock
+    {
+        double predictedNs = 0.0; // when the last packet was due
+        double arrivalNs = 0.0;   // ... and when it came
+        double nsPerFrame = 0.0;
+        int64_t frames = 0;       // frames in the ring's history up to that packet
+        double seconds = 0.0;     // followed for this long without a break
+        double jitterNs = 0.0;
+    };
+    void noteArrival (uint64_t arrivalNs, int numFrames) noexcept; // producer
+    bool readClock (ArrivalClock& clock) const noexcept;           // consumer: false while it is being written
+    double lockedTargetFrames() const noexcept;
+    double marginFrames() const noexcept; // of it: for late packets and callbacks
+    void takeVerdict (double packet) noexcept; // after running dry, once primed again: a pause, or a watch
+    void followArrivals() noexcept;            // each packet as it is seen: the rhythm, and the end of a watch
+    /** Something was too late (`dry`), or nearly; `wanted` frames of margin
+        beyond kMarginMs would have done. Late packets, or a pause? */
+    void watchRhythm (bool dry, double wanted) noexcept;
+    void endWatch (double rhythm) noexcept;
+    void leaveWatch() noexcept; // undecided: what ran dry stays an underrun
+    /** The frames produced by `nowNs` and not consumed; false while not locked. */
+    bool continuousLevel (uint64_t nowNs, double& frames) noexcept;
+    double regulateLocked (double level, int numFrames) noexcept; // -> the correction
+    double slewOffset (int numFrames) noexcept;                   // -> its part of the correction
+    void addStep (double frames) noexcept;
+    /** The next block begins `frames` further on; where it would have gone on
+        fades out into it (spliceFrames, in step 5 of pull()). False, nothing
+        done: too short a way to fade over. */
+    bool skipAhead (size_t frames, int numFrames) noexcept;
+    void loadWindow() noexcept; // the resampler's window from the next Kernel::kTaps frames of the ring
+    template <typename Sink>
+    void interpolate (const float* in, int numFrames, uint64_t step, Sink&& sink) noexcept;
 
     // Shared
     SpscRing<float> ring;
@@ -222,5 +360,50 @@ private:
     std::atomic<uint64_t> underruns { 0 }, overflows { 0 }, overflowDrops { 0 };
     std::atomic<float> fillMsStat { 0.0f }, targetMsStat { 0.0f }, correctionPpmStat { 0.0f };
     std::atomic<bool> streamingStat { false };
+    std::atomic<bool> levelRangeReset { true };
+    std::atomic<float> lowestMsStat { 0.0f }, highestMsStat { 0.0f };
+
+    // DELAY-LOCKED. Producer side:
+    ArrivalClock arrivals;
+    int64_t acceptedFrames = 0;
+    double lastArrivalNs = 0.0;
+    int farPackets = 0;
+    static constexpr double kFarPacketNs = 5.0e6;
+    // ... handed over (a sequence lock: one writer, the reader keeps its last copy when it meets a write)
+    std::atomic<uint32_t> clockSequence { 0 };
+    std::atomic<double> clockPredicted { 0.0 }, clockNsPerFrame { 0.0 }, clockSeconds { 0.0 }, clockJitter { 0.0 }, clockLastArrival { 0.0 };
+    std::atomic<int64_t> clockFrames { 0 };
+    // Consumer side:
+    ArrivalClock seenClock;
+    bool lockedState = false, pausesAllowed = false, dryAwaitingVerdict = false, resumeWithoutFade = false;
+    int64_t consumedFrames = 0;
+    double lockedError = 0.0, lockedIntegral = 0.0, lockedSeconds = 0.0; // smoothed error (s), learned correction, since locked
+    double extraWanted = 0.0, offsetNow = 0.0, grownFrames = 0.0;       // frames
+    double stepSeconds = 0.0;                                           // how long the level has been a step away
+    double steppedFrames = 0.0;                                         // the part of offsetNow that steps made
+    static constexpr double kStepSeconds = 0.003, kStepHoldSeconds = 0.1;
+    struct Arrival { double ns = 0.0; int64_t frames = 0; };
+    std::array<Arrival, 32> recentArrivals {}; // the last packets seen
+    size_t numRecent = 0, nextRecent = 0;
+    bool watching = false;
+    Arrival watchFrom;                              // times below count from here, less what the frames since then last
+    double rhythmBefore = 0.0;                      // the earliest packet before (ns) ...
+    double rhythmInWatch = 0.0, rhythmSince = 0.0;  // ... in the watch, and since the last event
+    double watchBeganNs = 0.0, lastEventNs = 0.0;
+    uint64_t watchedDry = 0;                        // times it ran dry in the watch
+    double watchedGrowth = 0.0;                     // the margin these asked for
+    static constexpr double kWatchSeconds = 0.5, kMovedMs = 2.0;
+    double dryArrivalNs = 0.0;  // the last arrival when the ring ran dry
+    int64_t dryFrames = 0;      // ... the frames that had come by then
+    double afterDryNs = 0.0;    // ... the first arrival after it (0: none yet)
+    double dryWanted = 0.0;     // ... and the margin that is due then if packets were late
+    double maxStepFrames() const noexcept;
+    uint64_t lastStep = kPhaseUnit; // of the block before
+    std::vector<float> spliceTail;  // planar, fadeLength per channel
+    int spliceFrames = 0;           // of it, in the block being rendered
+    static constexpr uint64_t kPhaseUnit = 1ull << 32;
+    std::atomic<bool> lockedStat { false };
+    std::atomic<float> waitMsStat { 0.0f }, marginMsStat { 0.0f };
+    std::atomic<uint64_t> pausesStat { 0 }, skipsStat { 0 }, undecidedStat { 0 }; // (the last: watchedDry)
 };
 } // namespace flub::app

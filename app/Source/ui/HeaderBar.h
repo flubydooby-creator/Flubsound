@@ -151,7 +151,8 @@ public:
     {
         juce::String caption;  // "CPU", "OVERLOAD" or "DEVICE" (hidden when compact)
         juce::String value;    // "42%", "42% pk 97%" (docs/11 E45: the p99.9 callback of the
-                               // last poll), "42% pk 97% . 3 xr" (middle dot; device xruns), "offline"
+                               // last poll), "42% pk 97% . 3 xr" (middle dot; output underruns, or
+                               // the device's own xruns: engine/DropoutText.h), "offline"
         juce::String compactValue; // value without the peak: the compact header, or a value too wide
         bool warn = false;     // amber: load above 70 %, or a peak at 90 % or more
         bool overload = false; // hot: sustained overload (OverloadWatchdog)
@@ -161,17 +162,24 @@ public:
     static CpuReadout formatCpuReadout (const EngineStatus& status, const OverloadWatchdog::State& overload,
                                         const DeviceSafetyState& safety = {});
 
-    /** The top line: "--" (!valid), "~12.3 ms" (estimated) or "12.3 ms". */
+    /** The top line: "--" (!valid), "~12.3 ms" (estimated) or "12.3 ms", the
+        longest path into the device (LatencyInfo::readoutMs, docs/13 S15). */
     static juce::String formatLatencyReadout (const LatencyInfo& info);
-    /** The latency part of the tooltip: the total's parts, whether it is an
-        estimate, and one line per strip with its own latency and the padding
-        another strip's profile adds (stripNames[i] names strip i). */
+    /** The latency part of the tooltip: one line per path into the device
+        with its parts (describeLatencyPath; docs/13 S15), an open device
+        input no strip uses, whether it is an estimate, and one line per
+        strip with its own latency and the padding another strip's profile
+        adds (stripNames[i] names strip i). */
     static juce::String describeLatency (const LatencyInfo& info, const juce::StringArray& stripNames);
+    /** "Music from app capture: capture buffer 20.6 + engine 5.4 + device
+        out 10.0 + Windows' buffer ~12.0 = 48.0 ms" (docs/13 S15). */
+    static juce::String describeLatencyPath (const LatencyInfo::Path& path, const juce::String& stripName);
     /** The device warning's tooltip line; empty for Kind::None. */
     static juce::String describeDeviceSafety (const DeviceSafetyState& safety);
 
     /** The CPU part of the readout's tooltip: load, the peak callback
-        (docs/11 E45), device xruns, and the overload warning with the recommended action or the session count;
+        (docs/11 E45), the output's underruns or the device's xruns and the microphone's glitches by name
+        (docs/13 S12), and the overload warning with the recommended action or the session count;
         then what the automatic overload response changed, if anything
         (EngineController::describeLoadReduction). */
     static juce::String describeCpu (const EngineStatus& status, const OverloadWatchdog::State& overload,

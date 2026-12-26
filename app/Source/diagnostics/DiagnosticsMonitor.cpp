@@ -1,6 +1,9 @@
 #include "DiagnosticsMonitor.h"
 
+#include "engine/DropoutText.h"
 #include "engine/EngineController.h"
+
+#include <cmath>
 
 namespace flub::app::diagnostics
 {
@@ -30,7 +33,10 @@ EngineSnapshot takeSnapshot (EngineController& controller)
     const auto status = controller.getStatus();
     s.deviceOpen = status.deviceOpen;
     s.deviceType = status.deviceTypeName;
-    s.glitches = status.glitches;
+    s.microphoneGlitches = status.xrunsAreMicrophone ? juce::jmax (0, status.xruns) : 0;
+    s.glitches = juce::jmax (0, status.glitches - s.microphoneGlitches);
+    s.outputUnderruns = status.outputUnderruns.total;
+    s.outputLostMicros = static_cast<uint64_t> (std::llround (1000.0 * status.outputUnderruns.totalLostMs));
     if (auto* device = controller.getDeviceManager().getCurrentAudioDevice(); device != nullptr && status.deviceOpen)
     {
         const auto setup = controller.getDeviceManager().getAudioDeviceSetup();
@@ -74,7 +80,7 @@ juce::String describeDevice (const EngineSnapshot& s)
 //==============================================================================
 bool EventLogBuilder::Pending::any() const noexcept
 {
-    if (glitches > 0)
+    if (glitches > 0 || microphoneGlitches > 0 || outputUnderruns > 0)
         return true;
     for (const auto& s : strips)
         if (s.safetyClips > 0 || s.corruptSamples > 0 || s.droppedBlocks > 0)
@@ -89,8 +95,12 @@ juce::String EventLogBuilder::counterLine (juce::uint32 nowMs) const
     const auto since = counterLineWritten && nowMs - lastCounterLineMs <= 2 * interval ? lastCounterLineMs : pendingSinceMs;
     const auto seconds = juce::jmax (1, juce::roundToInt ((nowMs - since) / 1000.0));
     juce::StringArray parts;
+    if (pending.outputUnderruns > 0)
+        parts.add (dropouts::describeOutputUnderruns (pending.outputUnderruns, 0.001 * static_cast<double> (pending.outputLostMicros)));
     if (pending.glitches > 0)
         parts.add (plural (pending.glitches, "glitch (xrun or late callback)", "glitches (xruns or late callbacks)"));
+    if (pending.microphoneGlitches > 0)
+        parts.add (plural (pending.microphoneGlitches, "microphone glitch", "microphone glitches"));
     for (const auto& s : pending.strips)
     {
         juce::StringArray strip;
@@ -128,6 +138,10 @@ juce::StringArray EventLogBuilder::update (const EngineSnapshot& now, juce::uint
     if (! pending.any())
         pendingSinceMs = nowMs;
     pending.glitches += grown (static_cast<uint64_t> (juce::jmax (0, previous.glitches)), static_cast<uint64_t> (juce::jmax (0, now.glitches)));
+    pending.microphoneGlitches += grown (static_cast<uint64_t> (juce::jmax (0, previous.microphoneGlitches)),
+                                         static_cast<uint64_t> (juce::jmax (0, now.microphoneGlitches)));
+    pending.outputUnderruns += grown (previous.outputUnderruns, now.outputUnderruns);
+    pending.outputLostMicros += grown (previous.outputLostMicros, now.outputLostMicros);
     if (now.strips.size() == previous.strips.size())
     {
         for (size_t i = 0; i < now.strips.size(); ++i)
@@ -174,7 +188,7 @@ juce::StringArray EventLogBuilder::flush (juce::uint32 nowMs)
     if (! pending.any())
         return {};
     juce::StringArray lines { counterLine (nowMs) };
-    pending.glitches = 0;
+    pending.glitches = pending.microphoneGlitches = pending.outputUnderruns = pending.outputLostMicros = 0;
     for (auto& s : pending.strips)
         s.safetyClips = s.corruptSamples = s.droppedBlocks = 0;
     lastCounterLineMs = nowMs;

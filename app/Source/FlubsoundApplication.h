@@ -38,11 +38,15 @@
 // output (pinned) under automation for m minutes and writes a report. Like
 // the screenshot mode: temporary settings, no tray, hotkeys, routing, remote
 // control, log or crash handler, several instances allowed; --ui also shows
-// the main window.
+// the main window. --capture-source "<output>" makes it a capture soak
+// (docs/13 S12, shell/CaptureSoak.h): this program again, without a window,
+// is the app that is captured (--soak-source).
 #pragma once
 
+#include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#include <functional>
 #include <memory>
 
 namespace flub::app
@@ -54,6 +58,9 @@ class HotkeyManager;
 class RemoteControl;
 class ScreenshotDriver;
 class DeviceSoak;
+class CaptureSoak;
+class SoakSourcePlayer;
+struct DeviceSoakOptions;
 namespace ui
 {
 class Osd;
@@ -92,6 +99,8 @@ private:
     void initialiseInteractive();
     bool initialiseScreenshot();
     void initialiseDeviceSoak();
+    void startCaptureSoak (const DeviceSoakOptions& options, const std::function<void (int, const juce::String&)>& finishNow);
+    void startSoakSource (DeviceSoakOptions options, const std::function<void (int, const juce::String&)>& finishNow);
     void forwardControlRequest();
     void closeButtonPressed();
     /** The hotkey notice (ui::MainComponent::announceHotkeyFailures), and a
@@ -109,8 +118,11 @@ private:
     std::unique_ptr<diagnostics::update::UpdateChecker> updateCheck; // docs/11 E54: opt-in, notify-only
     std::unique_ptr<ScreenshotDriver> screenshot;
     bool screenshotMode = false;
-    std::unique_ptr<DeviceSoak> deviceSoak; // docs/11 E53
+    std::unique_ptr<DeviceSoak> deviceSoak;   // docs/11 E53
+    std::unique_ptr<CaptureSoak> captureSoak; // docs/13 S12
+    std::unique_ptr<juce::AudioDeviceManager> soakSourceTypes; // --soak-source: the device types
+    std::unique_ptr<SoakSourcePlayer> soakSource;              // --soak-source: the captured program
     bool soakMode = false;
-    juce::File soakFolder;                  // the soak's temporary settings
+    juce::File soakFolder;                    // the soak's temporary settings (and a capture soak's two files)
 };
 } // namespace flub::app

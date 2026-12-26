@@ -5,6 +5,7 @@
 #include "diagnostics/UpdateCheck.h"
 #include "engine/EngineController.h"
 #include "platform/PlatformBridge.h"
+#include "shell/CaptureSoak.h"
 #include "shell/DeviceSoak.h"
 #include "shell/HotkeyManager.h"
 #include "shell/MainWindow.h"
@@ -306,8 +307,13 @@ void FlubsoundApplication::initialiseDeviceSoak()
     // A windowed program may start with no standard output at all (it is
     // not given one): attach to the console of the process that started it
     // then. Output that leads somewhere (an inherited console, a file, the
-    // pipe of tools/scripts/device-soak.py) stays as it is.
-    diagnostics::attachToParentConsole();
+    // pipe of tools/scripts/device-soak.py) stays as it is. (The capture
+    // soak's source program says what it has to say in its status file.)
+    if (! getCommandLineParameterArray().contains ("--soak-source"))
+        diagnostics::attachToParentConsole();
+    // As the app itself does: without a window, Windows would otherwise slow
+    // the process and its timers down (EcoQoS), which is not the path soaked.
+    platform_bridge::disablePowerThrottling();
     const auto finishNow = [this] (int code, const juce::String& message)
     {
         printLine (code >= 2, message);
@@ -321,6 +327,8 @@ void FlubsoundApplication::initialiseDeviceSoak()
         return finishNow (2, "Flubsound: " + (error.isNotEmpty() ? error : juce::String ("invalid --device-soak arguments")));
     if (options.list)
         return finishNow (0, DeviceSoak::listDevices (options));
+    if (options.soakSource)
+        return startSoakSource (options, finishNow);
 
     auto clock = DeviceSoak::Clock::Device;
     std::vector<SoakAction> script;
@@ -344,18 +352,32 @@ void FlubsoundApplication::initialiseDeviceSoak()
     {
         return finishNow (3, "Flubsound: device soak: " + error);
     }
+    const bool isCaptureSoak = options.captureSource.isNotEmpty();
+    if (isCaptureSoak)
+    {
+        // The source's output is held to the same rules (it is heard there).
+        auto source = options;
+        source.device = options.captureSource;
+        source.smallestBuffer = source.silentDevice = false;
+        if (! DeviceSoak::resolveDevice (source, error))
+            return finishNow (3, "Flubsound: capture soak: the source's output: " + error);
+    }
     if (options.report == juce::File())
-        options.report = juce::File::getCurrentWorkingDirectory().getChildFile ("device-soak-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S")
+        options.report = juce::File::getCurrentWorkingDirectory().getChildFile ((isCaptureSoak ? "capture-soak-" : "device-soak-") + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S")
                                                                                 + ".json");
 
     // Temporary settings in a folder of their own (never the user's file).
     // The folder is not created: nothing is written there (doNotSave, no
     // routing journal, no personal profile) and nothing of another run is
     // read, so a crashed or killed soak leaves nothing behind. Shutdown
-    // deletes it should anything have created it after all.
+    // deletes it should anything have created it after all. (A capture soak
+    // creates it for the two small files it shares with its source program.)
     soakFolder = juce::File::getSpecialLocation (juce::File::tempDirectory)
                      .getNonexistentChildFile ("FlubsoundPro-device-soak-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()), {}, false);
     controller = std::make_unique<EngineController> (DeviceSoak::makeEngineOptions (options, clock, soakFolder.getChildFile ("settings.xml")));
+
+    if (isCaptureSoak)
+        return startCaptureSoak (options, finishNow);
 
     if (options.ui)
     {
@@ -378,10 +400,58 @@ void FlubsoundApplication::initialiseDeviceSoak()
     printLine (false, "Flubsound: device soak on \"" + options.device + "\" [" + options.type + "], " + juce::String (options.minutes, 2)
                           + " min, report " + options.report.getFullPathName());
     if (clock == DeviceSoak::Clock::Device)
-        printLine (false, "Flubsound: the soak plays a game scene and music up to full scale on that output; it is meant for an output "
-                          "nobody listens to");
+        printLine (false, options.silentDevice
+                              ? juce::String ("Flubsound: that output is handed silence only; the engine runs and is checked as always")
+                              : juce::String ("Flubsound: the soak plays a game scene and music up to full scale on that output; it is meant for an output "
+                                              "nobody listens to"));
     if (! deviceSoak->start (error))
         return finishNow (3, "Flubsound: device soak: " + error);
+}
+
+void FlubsoundApplication::startCaptureSoak (const DeviceSoakOptions& options, const std::function<void (int, const juce::String&)>& finishNow)
+{
+    CaptureSoak::Parts parts;
+    parts.source = std::make_unique<SoakSourceProcess> (options, soakFolder);
+    captureSoak = std::make_unique<CaptureSoak> (*controller, options, CaptureSoak::Clock::Device, std::move (parts),
+                                                 [this] (int code, const juce::String& summary)
+                                                 {
+                                                     printLine (false, summary);
+                                                     setApplicationReturnValue (code);
+                                                     quit();
+                                                 });
+    printLine (false, "Flubsound: capture soak: a program without a window plays music at -6 dB on \"" + options.captureSource
+                          + "\"; Flubsound captures it and plays the result on \"" + options.device + "\""
+                          + (options.silentDevice ? " (handed silence only)" : "") + ", " + juce::String (options.minutes, 2) + " min, report "
+                          + options.report.getFullPathName());
+    juce::String error;
+    if (! captureSoak->start (error))
+        finishNow (3, "Flubsound: capture soak: " + error);
+}
+
+void FlubsoundApplication::startSoakSource (DeviceSoakOptions options, const std::function<void (int, const juce::String&)>& finishNow)
+{
+    // The other end of a capture soak: no engine, no settings, no window.
+    juce::String error;
+    soakSourceTypes = std::make_unique<juce::AudioDeviceManager>(); // for its list of device types; opens nothing itself
+    juce::AudioIODeviceType* type = nullptr;
+    if (DeviceSoak::resolveDevice (options, error, soakSourceTypes.get()))
+        for (auto* t : soakSourceTypes->getAvailableDeviceTypes())
+            if (t->getTypeName() == options.type)
+                type = t;
+    soakSource = std::make_unique<SoakSourcePlayer> (options, [this] (int code, const juce::String& message)
+                                                     {
+                                                         if (message.isNotEmpty())
+                                                             printLine (true, "Flubsound: soak source: " + message);
+                                                         setApplicationReturnValue (code);
+                                                         quit();
+                                                     });
+    if (type == nullptr)
+    {
+        soakSource->refuse (error);
+        return finishNow (3, "Flubsound: soak source: " + error);
+    }
+    if (! soakSource->start (*type, error))
+        finishNow (3, "Flubsound: soak source: " + error);
 }
 
 void FlubsoundApplication::shutdown()
@@ -391,6 +461,11 @@ void FlubsoundApplication::shutdown()
     if (deviceSoak != nullptr && deviceSoak->isStarted() && ! deviceSoak->isFinished())
         deviceSoak->stop ("aborted: the app was closed");
     deviceSoak.reset();
+    if (captureSoak != nullptr && captureSoak->isStarted())
+        captureSoak->stop ("aborted: the app was closed");
+    captureSoak.reset(); // ends its source program
+    soakSource.reset();
+    soakSourceTypes.reset();
     screenshot.reset();
     updateCheck.reset(); // cancels a running request
     remoteControl.reset(); // stops the socket before what it drives goes

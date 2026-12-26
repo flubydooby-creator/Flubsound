@@ -9,6 +9,7 @@
 #include "diagnostics/DiagnosticLog.h"
 #include "diagnostics/DiagnosticsBundle.h"
 #include "diagnostics/UpdateCheck.h"
+#include "engine/DropoutText.h"
 #include "platform/PlatformBridge.h"
 #include "presets/PresetManager.h"
 
@@ -925,12 +926,15 @@ public:
         const auto status = controller.getStatus();
         juce::String t;
         t << (status.deviceOpen ? status.deviceName + "  (" + status.deviceTypeName + ")" : juce::String ("No audio device open (offline)")) << "\n";
-        t << juce::String (li.sampleRate / 1000.0, 1) << " kHz, " << li.blockSize << " samples per block\n";
-        t << "Device in " << juce::String (li.deviceInputMs, 1) << " ms  +  engine " << juce::String (li.engineMs, 1) << " ms  +  device out "
-          << juce::String (li.deviceOutputMs, 1) << " ms";
-        if (li.captureBufferMs > 0.0)
-            t << "  +  app capture " << juce::String (li.captureBufferMs, 1) << " ms";
-        t << "  =  " << juce::String (li.totalMs + li.captureBufferMs, 1) << " ms (reported)\n";
+        t << juce::String (li.sampleRate / 1000.0, 1) << " kHz, " << li.blockSize << " samples per block";
+        if (! li.deviceInputUsed && li.deviceInputMs > 0.0)
+            t << "; the device input (" << juce::String (li.deviceInputMs, 1) << " ms) feeds no strip";
+        t << "\n";
+        // docs/13 S15: one line per path into the device, with only its own parts.
+        juce::StringArray stripNames;
+        for (int i = 0; i < controller.getNumStrips(); ++i)
+            stripNames.add (controller.getStripName (i));
+        t << describeLatencyPaths (li, stripNames) << "\n";
         t << describeCpuLine (status, controller.getOverloadState());
         // docs/11 E42d: the latest measurement this session (Settings > Audio).
         const auto& measured = controller.getLatencyMeasurement();
@@ -948,8 +952,9 @@ public:
             captures = "No per-app capture streams. Endpoint routing and device inputs do not use one.";
         if (t != latencyText || captures != captureText)
         {
-            // The capture block wraps its text; the latency block grows by the measured line.
-            const bool relayout = captures != captureText || t.contains ("\nMeasured") != latencyText.contains ("\nMeasured");
+            // The capture block wraps its text; the latency block grows by the
+            // measured line and by a path (docs/13 S15: one line each).
+            const bool relayout = captures != captureText || juce::StringArray::fromLines (t).size() != juce::StringArray::fromLines (latencyText).size();
             latencyText = t;
             captureText = captures;
             if (relayout)
@@ -976,7 +981,7 @@ public:
         g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
         g.setColour (Palette::text.withAlpha (0.85f));
         g.setFont (Theme::font (12.0f));
-        g.drawFittedText (latencyText, latencyArea.reduced (12, 8), juce::Justification::topLeft, 5, 1.0f);
+        g.drawFittedText (latencyText, latencyArea.reduced (12, 8), juce::Justification::topLeft, juce::StringArray::fromLines (latencyText).size(), 1.0f);
 
         // Per-app capture streams: DriftCompensatedFifo statistics (R1.5).
         drawSectionTitle (g, captureTitle, "Per-app capture streams");
@@ -1003,7 +1008,7 @@ public:
         contourTextArea = { contourView.getX(), contourView.getBottom() + 3, r.getWidth() - kCaptionWidth, 2 * kTextLine + 2 };
         const int formBottom = displayForm.layout (r.withTop (contourTextArea.getBottom() + 14));
         latencyTitle = { r.getX(), formBottom + 14, r.getWidth(), 22 };
-        latencyArea = { r.getX(), latencyTitle.getBottom() + 6, r.getWidth(), (latencyText.contains ("\nMeasured") ? 5 : 4) * kTextLine + 16 };
+        latencyArea = { r.getX(), latencyTitle.getBottom() + 6, r.getWidth(), juce::jmax (4, juce::StringArray::fromLines (latencyText).size()) * kTextLine + 16 };
         captureTitle = { r.getX(), latencyArea.getBottom() + 14, r.getWidth(), 22 };
         juce::AttributedString text;
         text.setWordWrap (juce::AttributedString::byWord);
@@ -2408,8 +2413,19 @@ juce::String SettingsDialog::describeCaptureStreams (const std::vector<EngineCon
             line << "stopped  -  ";
         else if (! st.streaming)
             line << "priming  -  ";
-        line << "fill " << juce::String (st.fillMs, 1) << " / " << juce::String (st.targetMs, 1) << " ms, drift " << (ppm > 0 ? "+" : "") << ppm
+        // docs/11 E42e: which way the app's sound comes; a locked FIFO holds its delay, not its fill.
+        const auto& lanes = stream.info.lanes;
+        if (lanes.onEndpoint)
+            line << "from its own output device" << (lanes.lagMs >= 0.0f ? ", " + juce::String (lanes.lagMs, 1) + " ms ahead of Windows' app capture" : juce::String())
+                 << "  -  ";
+        if (st.locked)
+            line << "waits " << juce::String (st.waitMs, 1) << " ms (" << juce::String (st.marginMs, 1) << " spare), drift ";
+        else
+            line << "fill " << juce::String (st.fillMs, 1) << " / " << juce::String (st.targetMs, 1) << " ms, drift ";
+        line << (ppm > 0 ? "+" : "") << ppm
              << " ppm  -  " << count (st.underruns, "underrun", "underruns") << ", " << count (st.overflows, "overflow", "overflows");
+        if (stream.info.gaps.measured) // docs/13 S12: lost by Windows, before the buffer
+            line << ", " << count (stream.info.gaps.gaps, "gap", "gaps");
         if (st.droppedFrames > 0)
             line << ", " << count (st.droppedFrames, "frame", "frames") << " dropped";
         lines.add (line);
@@ -2423,8 +2439,10 @@ juce::String SettingsDialog::describeCpuLine (const EngineStatus& status, const 
         return "CPU  -  no audio device open";
     juce::String t;
     t << "CPU " << juce::roundToInt (status.cpuLoad * 100.0) << " %";
-    if (status.xruns >= 0)
-        t << "  -  " << status.xruns << (status.xruns == 1 ? " xrun" : " xruns");
+    if (status.outputUnderruns.measured)
+        t << "  -  " << dropouts::describeOutputUnderruns (status.outputUnderruns.count, status.outputUnderruns.lostMs);
+    else if (dropouts::isCounted (status))
+        t << "  -  " << dropouts::counted (dropouts::count (status), "xrun", "xruns");
     t << "  -  ";
     if (overload.overloaded)
         t << "OVERLOAD now (peak " << juce::roundToInt (overload.peakLoad * 100.0) << " %)";
@@ -2530,6 +2548,39 @@ int SettingsDialog::inputMapChannelCount (EngineController& controller)
         if (const int active = device->getActiveInputChannels().countNumberOfSetBits(); active > 0)
             return active;
     return 16;
+}
+
+juce::String SettingsDialog::describeLatencyPaths (const LatencyInfo& info, const juce::StringArray& stripNames)
+{
+    const auto num = [] (double v) { return juce::String (v, 1); };
+    const auto parts = [&] (double engineMs, double outputMs, double graphMs, double osMs)
+    {
+        juce::String t;
+        t << "engine " << num (engineMs) << " + out " << num (outputMs);
+        if (graphMs > 0.0)
+            t << " + graph " << num (graphMs);
+        if (osMs >= 0.05)
+            t << " + Windows " << (info.osBufferEstimated ? "~" : "") << num (osMs);
+        return t;
+    };
+    const auto tag = info.estimated ? juce::String (" (estimated)") : juce::String();
+    juce::StringArray lines;
+    for (int i = 0; i < info.numPaths && i < static_cast<int> (info.paths.size()); ++i)
+    {
+        const auto& p = info.paths[static_cast<size_t> (i)];
+        const bool capture = p.source == LatencyInfo::Path::Source::AppCapture;
+        const auto name = p.strip >= 0 && p.strip < stripNames.size() ? stripNames[p.strip] : "Strip " + juce::String (p.strip + 1);
+        juce::String route;
+        if (p.routeMs > 0.0) // docs/11 E42e
+            route << "Windows' app capture " << (p.routeMeasured ? "" : "~") << num (p.routeMs) << " + ";
+        lines.add (name + (! capture ? " (device input) " : p.routeDirect ? " (the app's own output device) " : " (app capture) ")
+                   + num (p.totalMs()) + " ms = " + route + (capture ? "capture " : "in ")
+                   + num (p.sourceMs) + " + " + parts (p.engineMs, p.outputMs, p.graphMs, p.osBufferMs) + tag);
+    }
+    if (lines.isEmpty())
+        lines.add ("No source feeds a strip: " + num (info.readoutMs()) + " ms = "
+                   + parts (info.engineMs, info.deviceOutputMs, info.graphQuantumMs, info.osBufferMs) + tag);
+    return lines.joinIntoString ("\n");
 }
 
 juce::String SettingsDialog::describeInputMap (EngineController& controller)

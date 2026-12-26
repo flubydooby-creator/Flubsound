@@ -504,4 +504,8 @@ bool SystemTuning::disablePowerThrottling() { return true; }
 void* SystemTuning::promoteAudioThread() { return nullptr; }
 void SystemTuning::revertAudioThread (void*) {}
 #endif
+
+#if ! defined(_WIN32)
+std::unique_ptr<EndpointLoopbackCapture> EndpointLoopbackCapture::create() { return nullptr; }
+#endif
 } // namespace flub::platform

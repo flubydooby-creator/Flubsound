@@ -2,7 +2,9 @@
 
 #include "FlubLookAndFeel.h"
 #include "Theme.h"
+#include "engine/DropoutText.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace flub::app::ui
@@ -471,9 +473,9 @@ HeaderBar::CpuReadout HeaderBar::formatCpuReadout (const EngineStatus& status, c
         r.value << " pk " << juce::roundToInt (overload.lastPeakLoad * 100.0) << "%";
         r.warn = r.warn || overload.lastPeakLoad >= 0.9;
     }
-    if (status.xruns >= 0) // only devices that report xruns themselves
+    if (dropouts::isCounted (status)) // measured at the output, or the device's own count (docs/13 S12)
     {
-        const auto xr = kDot + juce::String (status.xruns) + " xr";
+        const auto xr = kDot + juce::String (static_cast<juce::int64> (dropouts::count (status))) + " xr";
         r.value << xr;
         r.compactValue << xr;
     }
@@ -491,8 +493,12 @@ juce::String HeaderBar::describeCpu (const EngineStatus& status, const OverloadW
     if (overload.lastPeakLoad >= 0.0)
         t << "; peak " << juce::roundToInt (overload.lastPeakLoad * 100.0)
           << " % (the slowest 0.1 % of the callbacks in the last half second)";
-    if (status.xruns >= 0)
-        t << "; " << status.xruns << (status.xruns == 1 ? " xrun" : " xruns") << " reported by the device since it started";
+    if (status.outputUnderruns.measured)
+        t << "; " << dropouts::describeOutputUnderruns (status.outputUnderruns.count, status.outputUnderruns.lostMs) << " since the device started";
+    else if (dropouts::isCounted (status))
+        t << "; " << dropouts::counted (dropouts::count (status), "xrun", "xruns") << " reported by the device since it started";
+    if (const auto mic = dropouts::describeMicrophone (status); mic.isNotEmpty())
+        t << "; " << mic << " (gaps in the input, not in what you hear)";
     if (overload.overloaded)
     {
         t << "\nOverload: the audio callback is running out of time (sustained load or peak callbacks of 90 % or more, or repeated dropouts; peak "
@@ -512,7 +518,37 @@ juce::String HeaderBar::formatLatencyReadout (const LatencyInfo& info)
 {
     if (! info.valid)
         return "--";
-    return (info.estimated ? "~" : "") + juce::String (info.totalMs + info.captureBufferMs, 1) + " ms";
+    // docs/13 S15: the longest path. Whole milliseconds while Windows' app
+    // capture is in it with its typical delay (docs/11 E42e: another one, up
+    // to 5 ms off, at every start).
+    const auto* path = info.longestPath();
+    const bool typical = path != nullptr && path->routeMs > 0.0 && ! path->routeMeasured;
+    return (info.estimated ? "~" : "") + (typical ? juce::String (juce::roundToInt (info.readoutMs())) : juce::String (info.readoutMs(), 1)) + " ms";
+}
+
+juce::String HeaderBar::describeLatencyPath (const LatencyInfo::Path& path, const juce::String& stripName)
+{
+    const auto ms = [] (double v) { return juce::String (v, 1); };
+    juce::String t;
+    t << stripName;
+    if (path.source == LatencyInfo::Path::Source::AppCapture)
+    {
+        // docs/11 E42e: how the app's sound gets here, then how long it waits.
+        t << (path.routeDirect ? " from the app's own output device: " : " from app capture: ");
+        if (path.routeMs > 0.0)
+            t << "Windows' app capture " << (path.routeMeasured ? "" : "~") << ms (path.routeMs) << " + ";
+        t << "capture buffer ";
+    }
+    else
+    {
+        t << " from the device input: device in ";
+    }
+    t << ms (path.sourceMs) << " + engine " << ms (path.engineMs) << " + device out " << ms (path.outputMs);
+    if (path.graphMs > 0.0)
+        t << " + audio graph " << ms (path.graphMs);
+    if (path.osBufferMs >= 0.05)
+        t << " + Windows' buffer " << (path.osBufferMeasured ? "" : "~") << ms (path.osBufferMs);
+    return t << " = " << ms (path.totalMs()) << " ms";
 }
 
 juce::String HeaderBar::describeLatency (const LatencyInfo& info, const juce::StringArray& stripNames)
@@ -521,16 +557,41 @@ juce::String HeaderBar::describeLatency (const LatencyInfo& info, const juce::St
     if (! info.valid)
         return "Latency: no audible path (no device running, or its output is held at silence)";
 
+    // docs/13 S15: one line per path into the device, each with only its own
+    // parts (a captured app never passes the device input); the readout is
+    // the longest.
+    const auto stripName = [&stripNames] (int strip)
+    { return strip >= 0 && strip < stripNames.size() ? stripNames[strip] : "Strip " + juce::String (strip + 1); };
     juce::String t;
-    t << "Latency" << (info.estimated ? " (estimated)" : "") << ": device in " << ms (info.deviceInputMs) << " + engine " << ms (info.engineMs)
-      << " + device out " << ms (info.deviceOutputMs);
-    if (info.graphQuantumMs > 0.0)
-        t << " + audio graph " << ms (info.graphQuantumMs);
-    if (info.captureBufferMs > 0.0)
-        t << " + app capture " << ms (info.captureBufferMs);
-    t << " = " << ms (info.totalMs + info.captureBufferMs);
+    t << "Latency" << (info.estimated ? " (estimated)" : "") << ", per path into the device (ms):";
+    for (int i = 0; i < info.numPaths && i < static_cast<int> (info.paths.size()); ++i)
+    {
+        const auto& path = info.paths[static_cast<size_t> (i)];
+        t << "\n" << describeLatencyPath (path, stripName (path.strip));
+    }
+    if (info.numPaths == 0)
+    {
+        const auto num = [] (double v) { return juce::String (v, 1); };
+        t << "\nNo source feeds a strip: engine " << num (info.engineMs) << " + device out " << num (info.deviceOutputMs);
+        if (info.graphQuantumMs > 0.0)
+            t << " + audio graph " << num (info.graphQuantumMs);
+        if (info.osBufferMs >= 0.05)
+            t << " + Windows' buffer " << (info.osBufferEstimated ? "~" : "") << num (info.osBufferMs);
+        t << " = " << ms (info.readoutMs());
+    }
+    if (std::any_of (info.paths.begin(), info.paths.begin() + std::min (info.numPaths, static_cast<int> (info.paths.size())),
+                     [] (const LatencyInfo::Path& p) { return p.routeMs > 0.0 && ! p.routeMeasured; }))
+        t << "\nWindows' app capture is late by another amount at every start (32 to 47 ms measured, ~39 is typical). An app that is alone on a "
+             "silent output is read from that output instead, without this delay (Settings > Routing).";
+    if (! info.deviceInputUsed && info.deviceInputMs > 0.0)
+        t << "\nThe device input (" << ms (info.deviceInputMs) << ") is open but feeds no strip, so it is on no path.";
     if (info.estimated)
-        t << "\nEstimated: the device figures are what the driver reports; Bluetooth codec delay and the OS mixer are not included.";
+        t << "\nEstimated: the device figures are what the driver reports"
+          << (! info.osBufferEstimated && info.osBufferMs >= 0.05 ? juce::String (", Windows' buffer beyond them is read while it runs") : juce::String())
+          << (info.osBufferEstimated ? juce::String (", Windows' shared buffer beyond them is estimated (about "
+                                                      + juce::String (LatencyInfo::kWasapiSharedBufferPeriods, 1) + " periods)")
+                                    : juce::String())
+          << "; wireless links, Bluetooth codecs and the app's own buffering are not included.";
 
     // A strip in a sync group is padded to the group's slowest strip (none
     // by default: MixEngine StripConfig::syncGroup).
@@ -621,8 +682,8 @@ void HeaderBar::updateStatus()
     latencyText = newLatency;
     cpu = newCpu;
 
-    // The readout widens while the device reports xruns (the count follows the CPU %).
-    if (const bool wide = status.deviceOpen && status.xruns >= 0; wide != wideReadout)
+    // The readout widens while dropouts are counted (the count follows the CPU %).
+    if (const bool wide = status.deviceOpen && dropouts::isCounted (status); wide != wideReadout)
     {
         wideReadout = wide;
         resized();

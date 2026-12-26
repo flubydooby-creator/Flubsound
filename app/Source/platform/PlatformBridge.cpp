@@ -57,6 +57,11 @@ std::unique_ptr<flub::platform::ProcessLoopbackCapture> createProcessLoopbackCap
     return flub::platform::ProcessLoopbackCapture::create();
 }
 
+std::unique_ptr<flub::platform::EndpointLoopbackCapture> createEndpointLoopbackCapture()
+{
+    return flub::platform::EndpointLoopbackCapture::create();
+}
+
 std::unique_ptr<flub::platform::AutoStart> createAutoStart()
 {
     return flub::platform::AutoStart::create();
@@ -88,6 +93,7 @@ std::unique_ptr<flub::platform::GlobalHotkeys> createGlobalHotkeys() { return {}
 std::string chordProblem (const flub::platform::KeyChord& chord) { return chord.keyCode == 0 ? "No key." : std::string(); }
 std::unique_ptr<flub::platform::AppAudioRouter> createAppAudioRouter() { return {}; }
 std::unique_ptr<flub::platform::ProcessLoopbackCapture> createProcessLoopbackCapture() { return {}; }
+std::unique_ptr<flub::platform::EndpointLoopbackCapture> createEndpointLoopbackCapture() { return {}; }
 std::unique_ptr<flub::platform::AutoStart> createAutoStart() { return {}; }
 std::unique_ptr<flub::platform::ForegroundApp> createForegroundApp() { return {}; }
 bool disablePowerThrottling() { return false; }

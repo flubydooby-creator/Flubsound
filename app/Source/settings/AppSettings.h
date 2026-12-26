@@ -371,6 +371,16 @@ public:
         ("<device type>|<output device>" -> samples; docs/11 E42c). */
     std::map<juce::String, int> getBufferFloors() const;
     void setBufferFloors (const std::map<juce::String, int>& floors);
+    /** Settings > Audio > "Keep the delay short" (default on; docs/11 E42e,
+        AudioEngineHost::setShortDelay), the spare output blocks each device
+        needed ("<device type>|<output device>|<buffer>" -> blocks) and the
+        levels it ran dry with (AudioEngineHost::packOutputFailures). */
+    bool getShortDelay() const;
+    void setShortDelay (bool on);
+    std::map<juce::String, int> getOutputSpares() const;
+    void setOutputSpares (const std::map<juce::String, int>& spares);
+    std::map<juce::String, int> getOutputFailures() const;
+    void setOutputFailures (const std::map<juce::String, int>& failures);
 
     // ---- App routing -------------------------------------------------------------------
     enum class RoutingMethod { Automatic, EndpointRouting, ProcessCapture, Disabled };
