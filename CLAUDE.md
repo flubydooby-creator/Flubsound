@@ -340,7 +340,28 @@ E14 / E19 / E21 Status 2026-10-24 and the *Loudness policy* in `presets/README.m
 
 The worktrees `.claude/worktrees/wf_*` of these four items are kept for reference; their remote branches
 `wip/brain-kicks`, `wip/fold-release`, `wip/pipewire-steal` and `wip/preset-audit` are still on GitHub (delete only
-with the owner's OK). The owner's app (running since 2026-10-13) is rebuilt only when he closes it.
+with the owner's OK). The owner's app is rebuilt only when the owner closes it.
+
+### Merged 2026-12-25: the brain view's wiring
+
+Owner request: "in the visualizer what if we seperated the wiring for the brain out more so its not just one tube from
+ear to brain". Merged as f5f0438 (one feature commit) with two CI fixes from `wip/studio-batch1` (a02f43c macos-15
+runners, dedc0e0 pluginval without `unzip`). CI on `wip/brain-wiring` 51824938777: all 12 jobs green (one re-run for a
+cancelled job). Two agents reviewed the first draft's pictures; the code has had no independent review yet.
+- 450 separate wires in 46 tracts (before: 44 single tubes). Each ear has 32 nerve wires sorted by pitch, each from its
+  own place on the cochlea, splitting in two in the cochlear nucleus; the brainstem routes run apart; 32 wires fan out
+  onto Heschl's gyrus; the beat, chord and reward lines are loose strands. The nuclei light at the note's place. The
+  caption says that a wire stands for about a thousand fibres and that they are spread apart (docs/06 §6.4.2, docs/12).
+- Render time old → new (medians on the owner's PC): 3.05 → 4.04 ms at 1280×720, 6.17 → 7.39 ms at 1920×1080.
+  62 brain cases; app suite 447 / 447 on that branch.
+- Limit: when an ear points straight at the viewer (6 of 48 views in a turn) its nerve is seen end-on as a small tuft.
+
+**Built, not merged** (on their own branches; merge only on the owner's word):
+- `wip/studio-batch2` (601f7ae): 13 studio-roadmap features (docs/13 there). CI 51399159309 green. The owner paused the
+  independent review ("dont advance to review").
+- `wip/low-delay` (be282b0, local only, on top of studio-batch2): *Keep the delay short* (E42e there). Measured on
+  S/PDIF, one captured app, 480 samples: about 91 → 70 ms, or 30 ms when the app is alone on a silent output. Not on
+  CI, not on the headset.
 
 ### Next steps for the local session, in priority order
 
@@ -363,7 +384,8 @@ with the owner's OK). The owner's app (running since 2026-10-13) is rebuilt only
    - Brain view (View › Visualiser › Brain, best in the visualiser window): a tone panned left should light the right
      side more; a song with a build-up and drop (e.g. deadmau5) should light the caudate, then the accumbens.
      In a shooter on the Game strip, single shots, automatic fire and 3-round bursts should leave the purple beat
-     network dark (steady fire and footsteps may pulse it).
+     network dark (steady fire and footsteps may pulse it). New wiring (2026-12-25): do the separate wires read well
+     on the owner's screen, and does full screen stay smooth?
    - R4.5: the move-away with Edge: does Edge (or a game) play to the headset again after an unassign without a reload?
    - R4.4: record a chord, reset during a recording, check that Alt+F4 is refused.
 3. **Owner decisions** (docs/11 §5.4, the batch 4 / 5 paragraphs, and the Status lines).
