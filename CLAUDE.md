@@ -359,20 +359,43 @@ cancelled job). Two agents reviewed the first draft's pictures; the code has had
 **Built, not merged** (on their own branches; merge only on the owner's word):
 - `wip/studio-batch2` (601f7ae): 13 studio-roadmap features (docs/13 there). CI 51399159309 green. The owner paused the
   independent review ("dont advance to review").
-- `wip/low-delay` (be282b0, local only, on top of studio-batch2): *Keep the delay short* (E42e there). Measured on
-  S/PDIF, one captured app, 480 samples: about 91 → 70 ms, or 30 ms when the app is alone on a silent output. Not on
-  CI, not on the headset.
+- `wip/low-delay` (be282b0, CI 51986508298 green, on top of studio-batch2): *Keep the delay short* as it was built;
+  merged without the 13 features on 2026-12-26 (below). When the features are merged, take the main code's versions of
+  its files (they have the second review's fixes).
+- `wip/studio3-*` / `wip/studio-batch3` (on top of `wip/low-delay`): S17, S18 and the opt-in S13, being built.
+
+### Merged 2026-12-26: a shorter delay for captured apps (docs/11 E42e)
+
+Owner requests "also try to reduce MS delay", "46 ms rn", "now add the delay fix". Merged as b9cef93, 7a43620 (four
+faults from an independent second review) and a140068 (a test gcc / clang rejected). CI on `wip/delay-fix` 52002049431:
+all 12 jobs green. No preset sounds different (strict render diff 0 of 5123). 1211 core and 490 app cases.
+- **Settings › Audio › *Keep the delay short*** (on by default): Windows' shared output is no longer kept full
+  (`platform/PacedOutputDevice.*`, `engine/OutputPacer.h`: a block waits 10 ms instead of 32, and one block more is kept
+  by itself after a dropout or a close call); the capture FIFO holds its delay (14.5 ms instead of 20.6 to 32.2); an app
+  alone on a silent output is read from that output (`engine/CaptureLanes.*`) instead of Windows' app capture, which is
+  about 39 ms late; the headset microphone is opened only when something reads it.
+- **Measured** on S/PDIF, 480 samples, Balanced, one captured app: about 91 → 70 ms, or 29.8 ms alone on its own
+  output. **The header goes up from 46 to about 69 ms** (or down to 29.9): the old number left out Windows' app
+  capture and counted the unused microphone. The Stealth's figures are calculated only.
+- **Came along from the studio features**, because the fix needs it: S12's count of real output dropouts (the header's
+  `xr`, the overload warning and *Automatic buffer size* follow it now, no longer the microphone), the capture soak
+  (`--capture-source`, `--capture-endpoint`), S15's latency line per path. Nothing else of those features.
+- **Cost:** a stall of the PC of 25 ms or more can be heard as up to two short dropouts until the output has grown back.
+- **Not done:** the headset, by ear or with *Measure latency*; a real re-plug, sleep and wake with this code; two real
+  clocks (simulated only).
 
 ### Next steps for the local session, in priority order
 
 1. **Build on Windows: done** (step 1 above; CI first fully green on all three OSes in run 37572308549; latest
-   all-green code: 37741568844, the 2026-10-08 merge).
+   all-green code: 52002049431, the 2026-12-26 merge).
 2. **Real-hardware checks still open** on the Stealth 600PC Gen 3 (rebuild the app from HEAD first; docs/12 §0).
    Put each result in the item's docs/11 Status line, as "owner-verified", with the device name and connection.
    - Games: Punch / Footsteps / Impact / Detail (re-voiced in batch 5), Night Mode, ChatMix and ducking, the on-board
      enhancement cap (Superhuman Hearing), the OSD over a fullscreen game with PresentMon, Tournament mode with an
      anti-cheat game (E55).
    - R1.1: Settings › Audio › *Measure latency* with the headset mic against an ear cup.
+   - E42e (2026-12-26): Edge or a game captured on the headset for an evening: the header (~69 or 29.9 ms), dropouts
+     (`xr`), a dongle re-plug and sleep / wake; if it drops out, *Keep the delay short* off.
    - The preset audit (2026-10-25): Late Night against Signature with A / B or the browser's preview on a quiet
      and a normal Edge video; Signature's and Synthwave's sub on a YouTube synthwave stream; a game in Horror /
      Cinematic / Racing / MOBA (quiet beds about 1 dB up at most).
