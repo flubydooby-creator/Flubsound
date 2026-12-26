@@ -15,7 +15,7 @@ Each item has a Status line like docs/11's E-items: update it in the change that
 - S04: the Studio Reference preset is added (the owner can retune it by ear).
 - S05: Boost keeps adding width; the width guard is fixed instead. S06: Punch keeps its kick bite (within 0.2 dB).
 - S12: code only; soaks run on the silent S/PDIF output, never on the headset, until the owner allows it.
-- S13 and S16 wait for the owner (question 5).
+- S13 and S16 wait for the owner (question 5). (2026-12-26: S13 is built as an opt-in that is off; keeping it is still question 5.)
 
 **Build state (2026-12-23).** Batch 1 (S01, S02, S03, S04, S07, S08, S10, S15) is combined on `wip/studio-batch1`, batch 2
 (S05, S06, S09, S11, S12, S14) on top of it on `wip/studio-batch2`. Neither is reviewed or merged into the development
@@ -656,7 +656,26 @@ Status (2026-12-23, local, Windows, MSVC 19.51; CI 51341441824 all 12 jobs green
 
 #### S13 · A "Studio Monitors" mode for music (effort L, built in steps M + M + L)
 
-Status (2026-12-09): not started; needs the owner's yes (question 5).
+Status (2026-12-26, local, Windows, MSVC 19.51): built as an opt-in, off by default, in no factory preset; it still waits for your yes (question 5). flub_tests 1403 / 1403, flub_app_tests 559 / 559. No preset render moved (strict render diff: all 160 equal). **Not heard**, not seen on the owner's screen, not reviewed.
+
+- **Built:** *Stereo & Space* › *Monitors* (switch) and *Room* (0-100 %, 50): two speakers at ±30° on the virtualiser's own head model, a centre EQ ahead of them, six early reflections per speaker and a diffuse tail. No measured data, nothing downloaded. Design: [03 §7.10](03-dsp-design.md#710-studio-monitors-docs13-s13); by ear: [12](12-feature-guide.md#studio-monitors-stereo--space-card-headphones-only), demo pair `studio-monitors` (64 → 65 pairs).
+- **The lock:** it plays only on an output you marked with *Settings › Audio › This output is headphones*. The answer belongs to that endpoint, and every device start takes it back until the output is known again. Never together with crossfeed, the virtualiser, a game's own HRTF or Gaming mode; the card and the Boost panel say why it waits.
+- **Compromise for the centre:** the hollow of a centred voice goes from -7.3 to -2.2 dB (Room 0), not to 0: a full inverse would colour everything that is not in the centre.
+
+| Target | Reached |
+|---|---|
+| On vs off within 0.3 LU | pink ≤ 0.24, three programmes ≤ 0.25 at every Room (≤ 0.17 at 50 %); through a preset on a loud master up to **+0.39**, because the limiter works less |
+| Reflections ≥ 10 dB down in 15 ms | -12.0 … -18.5 dB; the last one arrives at 14.8 / 15.3 ms (left / right speaker) |
+| RT60 0.2-0.4 s | 0.33-0.22 s, 125 Hz-8 kHz |
+| No ring, no flutter | autocorrelation ≤ 0.11 (noise 0.05), highest line 11.4 dB (noise 9.4), density as noise by 60 ms |
+| ITD 0.25-0.3 ms, ILD rising | 0.267 ms; 2.1 dB (250 Hz) … 13.3 dB (8 kHz) |
+| Limiter ≤ 0.5 dB more work | mean 0.06 … 0.51 dB less, deepest at most +0.02 dB, Signature and Club Loud on masters of -8.7 … -10.4 LUFS |
+| Zero latency; < 2 % of a core | 0 samples; 0.33-0.40 % at 48 kHz (69-84 ns per sample), nothing when off |
+
+- **Largest tone change against off** (third octaves): centre -2.2 / -1.2 / +1.7 dB at Room 0 / 50 / 100 % (1.25-1.6 kHz), a wide source -2.6 / -2.8 / -3.5 dB at 32 Hz.
+- **The headset correction is left alone.** The plan was to switch its target, but a ParametricEQ file does not say which target it was made for; the Correction page says so while both play.
+- **Found on the way:** at protection Normal the governor read the room as distortion and fell from 1.000 to 0.300; it now reads around the speakers.
+- **Limits:** a general head, so the front may feel close to or inside your head; one Windows output that serves both a jack and speakers cannot be told apart; the plug-in cannot know its output, so the setting does nothing there.
 
 - **What:** an opt-in mode that renders the Music strip as two virtual speakers at ±30°. It has three parts:
   - the speaker rendering itself;
@@ -801,7 +820,7 @@ All of these are optional. Flubsound works fully without them.
    - How much "wide" may Signature and Synthwave give up for a cleaner far ear?
 4. **Punch:** how much bite may Punch lose on rolling or fast basslines (deadmau5-style), in exchange for steadier pads and chords?
 5. **Studio Monitors:**
-   - Do you want a "two speakers in a control room" mode for music?
+   - Do you want a "two speakers in a control room" mode for music? (Built 2026-12-26 without measured data, off by default: S13.)
    - May we download a licence-clean measured-room dataset (the WDR control rooms, CC BY 4.0, or SADIE II, Apache 2.0) to evaluate it later?
 6. **Real-device checks:**
    - May we run a silent 30-minute soak on the Stealth endpoint (headset off your head the first time) and a 1-hour capture soak while you are away?

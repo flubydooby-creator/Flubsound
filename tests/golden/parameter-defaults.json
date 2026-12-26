@@ -116,6 +116,8 @@
     "clarity.attackHigh": 0,
     "virt.renderer": 0,
     "virt.frontBack": 0.5,
+    "spatial.monitors": 0,
+    "spatial.monitorsRoom": 0.5,
     "eq.0.on": 1,
     "eq.0.type": 0,
     "eq.0.freq": 32,

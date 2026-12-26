@@ -33,6 +33,8 @@
 #include "ParameterBinding.h"
 #include "Widgets.h"
 
+#include "flub/engine/MeterBus.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
@@ -120,6 +122,8 @@ public:
         juce::String maxStyle;
         /** Saturation card: Warmth chose the Tube saturator (docs/11 E14). */
         bool tubeByWarmth = false;
+        /** Stereo & Space card: what Studio Monitors does (docs/13 S13). */
+        flub::StudioMonitorsState studioMonitors = flub::StudioMonitorsState::Off;
         /** While the card's Δ plays: the delta's level (formatDeltaReadout,
             docs/13 S08), shown on the note line; empty otherwise. */
         juce::String deltaReadout;

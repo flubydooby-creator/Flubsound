@@ -25,6 +25,7 @@ LoopChainState LoopChainState::of (EngineController& controller, int strip)
     s.protection = chain.getProtectionStrength();
     s.listeningLevelDb = chain.getListeningLevelDb();
     s.onboardCap = chain.getOnboardEnhancementCap();
+    s.headphones = chain.getHeadphonesConfirmed();
     s.safeSpeakerBassCapDb = chain.getSafeSpeakerBassCapDb();
     s.virtualiserHeldOff = controller.getHost().isSafeSpeakerProfileActive();
     s.personal = chain.getPersonalProfile();
@@ -74,6 +75,7 @@ bool LoopRenderer::renderSide (const flub::AudioBuffer& periodic, const LoopSide
     chain->setSmartMacros (side.smart);
     chain->setListeningLevelDb (state.listeningLevelDb);
     chain->setOnboardEnhancementCap (state.onboardCap);
+    chain->setHeadphonesConfirmed (state.headphones);
     chain->setSafeSpeakerBassCapDb (state.safeSpeakerBassCapDb);
     chain->setAuditionBypass (VirtualizerOn, state.virtualiserHeldOff);
     chain->setPersonalProfile (state.personal);

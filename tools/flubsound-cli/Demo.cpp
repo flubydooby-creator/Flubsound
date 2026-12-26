@@ -822,6 +822,14 @@ std::vector<DemoPairSpec> demoPairs (const std::string& presetDir, std::string* 
          "Headphones only. Mono-safe crossfeeds without changing what a mono sum hears: the centre (kick, bass, voice) "
          "keeps its level and tone exactly; the sides move inwards a little.");
 
+    // Studio Monitors (docs/13 S13).
+    add ("studio-monitors", "Music - Studio Monitors off -> on (Room 50 %)", "music", { music }, { music, setting ("spatial.monitors", "on") }, false,
+         "Headphones only. After: the same music as from two speakers 30 degrees left and right in a treated room. Listen "
+         "for the hats and the pad, which should sit in front to the sides instead of at the ears; for the kick and bass, "
+         "which should stay as firm and as loud; and for the voice, which should keep its tone (its 1.6 kHz region is "
+         "about 1 dB down). The head is a general one, so the front may still feel close to or inside your head. If the "
+         "room bothers you, compare with Room 0 %.");
+
     // The virtualiser's renderer (docs/11 E28).
     add ("enhanced-renderer", "Gaming - Virtualiser renderer Classic -> Enhanced (7.1 scene)", "game-7.1", { gaming },
          { gaming, setting ("virt.renderer", "Enhanced") }, false,
@@ -1191,7 +1199,10 @@ bool renderThroughEngine (const Programme& p, const std::vector<float>& values, 
     // settings (adoptGovernorState); each is taken by the next process()
     // (the per-ear profile crossfades in 20 ms, inside the priming below).
     for (int s = 0; s < engine->getNumStrips(); ++s)
+    {
         engine->chain (s).setProtectionStrength (host.protection);
+        engine->chain (s).setHeadphonesConfirmed (true); // as OfflineRenderer (docs/13 S13)
+    }
     auto& chain = engine->chain (0);
     chain.setSmartMacros (host.smartMacros);
     chain.setOnboardEnhancementCap (host.onboardCap);

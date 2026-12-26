@@ -15,6 +15,8 @@
 //   L3 = M + S4,  R3 = M - S4        (L and R are left untouched when S4 == S)
 //   L' = L3 - (1 - n0) LP_fc (L3) + g z^-D LP_fc (R3)            Bs2b / Meier crossfeed
 //   R' = R3 - (1 - n0) LP_fc (R3) + g z^-D LP_fc (L3)
+//   then Studio Monitors (StudioMonitors.h, docs/13 S13) when on: it takes
+//   the crossfeed's place (crossfeed 0) and runs on the finished block
 //
 // Mono guarantee: L' + R' = 2M = L + R for every setting of width, focus,
 // space and the Mono-safe crossfeed, up to float rounding (a few ulp),
@@ -274,6 +276,10 @@ SpatializerParams sanitise (const SpatializerParams& p, const SpatializerParams&
     s.crossfeedType = type >= 0 && type <= static_cast<int> (CrossfeedType::MonoSafe) ? p.crossfeedType : previous.crossfeedType;
     s.autoMonoSafety = p.autoMonoSafety;
     s.minCorrelation = clampOr (p.minCorrelation, -1.0f, 1.0f, previous.minCorrelation);
+    s.monitors = p.monitors;
+    s.monitorsRoom = clampOr (p.monitorsRoom, 0.0f, 1.0f, previous.monitorsRoom);
+    if (s.monitors)
+        s.crossfeed = 0.0f; // the speakers bring their own path to the far ear
     return s;
 }
 
@@ -351,6 +357,8 @@ void StereoSpatializer::prepare (const ProcessSpec& newSpec)
     lagrangeTaps (static_cast<float> (kCrossfeedItdMs * 0.001 * sr), xfeedBase, xfeedTaps);
     xfeedLineL.allocate (xfeedBase + 3);
     xfeedLineR.allocate (xfeedBase + 3);
+    monitors.setParams ({ params.monitors, params.monitorsRoom });
+    monitors.prepare (spec);
     writeMask = std::max ({ preDelayLine.mask, outerLine.mask, middleLine.mask, innerLine.mask, xfeedLineL.mask });
 
     widthSmoother.reset (sr, kParamSmoothMs, params.width);
@@ -368,6 +376,7 @@ void StereoSpatializer::prepare (const ProcessSpec& newSpec)
 void StereoSpatializer::reset() noexcept FLUB_NONBLOCKING
 {
     clearState();
+    monitors.reset();
 
     // Start from the current settings with no glide.
     safety = 0.0f;
@@ -428,6 +437,7 @@ void StereoSpatializer::setParams (const SpatializerParams& p) noexcept FLUB_NON
     // that of the new one glides up (and the head-shadow corner glides).
     crossfeedGain.setTarget (monoSafeCrossfeedGain (s));
     xfeedRatio.setTarget (crossfeedRatio (s));
+    monitors.setParams ({ s.monitors, s.monitorsRoom });
     if (s.crossfeedType != CrossfeedType::MonoSafe)
         xfeedLogHz.setTarget (static_cast<float> (std::log (crossfeedModel (s.crossfeedType).hz)));
 }
@@ -722,6 +732,8 @@ void StereoSpatializer::process (const AudioBlock& block) noexcept FLUB_NONBLOCK
         corrLL = dl * dl + corrCoeff * (corrLL - dl * dl);
         corrRR = dr * dr + corrCoeff * (corrRR - dr * dr);
     }
+
+    monitors.process (block); // returns at once while off
 
     correlation.store (correlationEstimate(), std::memory_order_relaxed);
     effectiveWidth.store (widthSmoother.getCurrent(), std::memory_order_relaxed);

@@ -56,6 +56,7 @@ struct LoopChainState
     flub::ProtectionStrength protection = flub::ProtectionStrength::Off;
     float listeningLevelDb = 0.0f;
     bool onboardCap = false;
+    bool headphones = false; // Studio Monitors may play (docs/13 S13)
     float safeSpeakerBassCapDb = flub::ProcessingChain::kNoBassCap;
     bool virtualiserHeldOff = false; // the safe speaker profile
     flub::PersonalProfile personal;

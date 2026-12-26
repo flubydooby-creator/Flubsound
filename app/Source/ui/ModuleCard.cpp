@@ -3,6 +3,7 @@
 #include "EqCurveEditor.h"
 #include "ParamHints.h"
 #include "Theme.h"
+#include "engine/EngineController.h"
 
 #include "flub/engine/ProcessingChain.h"
 
@@ -66,10 +67,11 @@ const std::vector<ModuleDescriptor>& ModuleDescriptor::all()
              SaturationOn, B::None,
              { { SatType, "Type" }, { SatDriveDb, "Drive" }, { SatMix, "Mix" }, { SatOutputDb, "Output" },
                { WarmthTapeGrit, "Tape Grit", false, true } });
-        // Crossfeed Type (spatial.crossfeedType, docs/11 E12 Phase A).
-        add ("spatial", "Stereo & Space", "Stereo", "Width, positional focus, space and crossfeed with mono safety", SpatialOn, B::None,
+        // Crossfeed Type (spatial.crossfeedType, docs/11 E12 Phase A); Studio
+        // Monitors and its Room (spatial.monitors / monitorsRoom, docs/13 S13).
+        add ("spatial", "Stereo & Space", "Stereo", "Width, positional focus, space, crossfeed or Studio Monitors, with mono safety", SpatialOn, B::None,
              { { SpatialWidth, "Width" }, { SpatialFocus, "Focus" }, { SpatialSpace, "Space" }, { SpatialCrossfeed, "Crossfeed" },
-               { SpatialCrossfeedType, "Crossfeed Type" } });
+               { SpatialCrossfeedType, "Crossfeed Type" }, { SpatialMonitors, "Monitors" }, { SpatialMonitorsRoom, "Room" } });
         // The renderer (virt.renderer: Classic / Enhanced) and its front / back
         // contrast (virt.frontBack), docs/11 E28.
         add ("virt", "Headphone Virtualizer", "Virtualizer", "Binaural rendering of 5.1 / 7.1 game audio", VirtualizerOn, B::None,
@@ -289,7 +291,8 @@ void ModuleCard::setState (const State& newState)
                          || newState.gateInactiveProfile != state.gateInactiveProfile
                          || newState.virtualizerNeedsSurround != state.virtualizerNeedsSurround || newState.virtualizerIdle != state.virtualizerIdle
                          || std::abs (newState.smoothnessCutDb - state.smoothnessCutDb) >= 0.1f || newState.maxStyle != state.maxStyle
-                         || newState.tubeByWarmth != state.tubeByWarmth || newState.deltaReadout != state.deltaReadout;
+                         || newState.tubeByWarmth != state.tubeByWarmth || newState.deltaReadout != state.deltaReadout
+                         || newState.studioMonitors != state.studioMonitors;
     state = newState;
     if (! changed && hasState)
         return;
@@ -299,7 +302,12 @@ void ModuleCard::setState (const State& newState)
     // that acts on its own (Key::independent) does not; one a named style
     // sets (Key::setByStyle) dims while that style is chosen.
     for (size_t i = 0; i < keyControls.size() && i < descriptor.keys.size(); ++i)
+    {
         keyControls[i]->setAlpha (keyDimmed (i) ? 0.42f : 1.0f);
+        // The note line, for a screen reader on the switch (docs/13 S13).
+        if (! descriptor.keys[i].banded && descriptor.keys[i].id == SpatialMonitors)
+            keyControls[i]->setDescription (EngineController::describeStudioMonitors (state.studioMonitors));
+    }
     // The ear works whenever the module is heard, also when only a macro
     // engages it (the engine's audition bypass overrides the macros).
     listenButton.setEnabled (state.effectiveOn);
@@ -311,6 +319,12 @@ bool ModuleCard::keyDimmed (size_t keyIndex) const
 {
     const auto& key = descriptor.keys[keyIndex];
     if (key.setByStyle && state.maxStyle.isNotEmpty())
+        return true;
+    // docs/13 S13: Studio Monitors takes the crossfeed's place while it
+    // plays; its Room does nothing while it does not.
+    if (! key.banded && (key.id == SpatialCrossfeed || key.id == SpatialCrossfeedType) && state.studioMonitors == flub::StudioMonitorsState::Playing)
+        return true;
+    if (! key.banded && key.id == SpatialMonitorsRoom && state.studioMonitors != flub::StudioMonitorsState::Playing)
         return true;
     return ! (state.effectiveOn || key.independent);
 }
@@ -407,6 +421,8 @@ juce::String ModuleCard::noteText() const
         return "Style " + state.maxStyle + " sets Clipper and Release";
     if (descriptor.id == "sat" && state.tubeByWarmth)
         return "Tube chosen by Warmth";
+    if (descriptor.id == "spatial" && state.studioMonitors != flub::StudioMonitorsState::Off)
+        return EngineController::describeStudioMonitors (state.studioMonitors);
     if (state.effectiveOn && ! state.baseOn)
         return "Engaged by Boost Intensity / macros";
     if (descriptor.id == "eq")
@@ -457,7 +473,9 @@ void ModuleCard::paint (juce::Graphics& g)
     // Note
     if (! expanded && ! noteArea.isEmpty())
     {
-        const bool warn = (descriptor.id == "gate" && state.gateInactiveProfile) || (descriptor.id == "virt" && state.virtualizerNeedsSurround);
+        const bool warn = (descriptor.id == "gate" && state.gateInactiveProfile) || (descriptor.id == "virt" && state.virtualizerNeedsSurround)
+                          || (descriptor.id == "spatial" && state.studioMonitors != flub::StudioMonitorsState::Off
+                              && state.studioMonitors != flub::StudioMonitorsState::Playing && state.deltaReadout.isEmpty());
         g.setColour (warn ? Palette::amber.withAlpha (0.9f) : Palette::faint);
         g.setFont (Theme::font (10.5f));
         g.drawFittedText (noteText(), noteArea, juce::Justification::centred, 1, 0.8f);

@@ -435,6 +435,21 @@ public:
     bool getOnboardEnhancementCap() const noexcept { return onboardCapRequest.load (std::memory_order_relaxed); }
     static constexpr float kOnboardCapGlideMs = 250.0f;
 
+    /** "This output is headphones" (docs/13 S13). Studio Monitors plays two
+        virtual loudspeakers, which on real loudspeakers would be a second
+        room on top of the listener's, so the chain runs it only while its
+        host has said so: false until then, and the host takes it back when
+        the output changes to a device the user has not confirmed. A host
+        setting per output device, not a parameter: any thread (one atomic),
+        taken by the next process(), faded like the switch itself.
+        adoptGovernorState() carries it to a swapped-in chain. The rest of
+        the rules (applyParameters; MeterBus::studioMonitorsState says which
+        one holds): Music mode only; not while the virtualiser renders the
+        strip's surround or a game its own HRTF; while it runs the headphone
+        crossfeed is 0. */
+    void setHeadphonesConfirmed (bool on) noexcept FLUB_NONBLOCKING { headphonesConfirmed.store (on, std::memory_order_relaxed); }
+    bool getHeadphonesConfirmed() const noexcept { return headphonesConfirmed.load (std::memory_order_relaxed); }
+
     /** Smart macros (docs/11 E34; a preset's "smart" flag, PresetIO.h): the
         content analysis tap (ContentAnalysis.h) runs in-line on the input,
         after AutoLevel and ahead of the stereo fold, and its state sets the
@@ -565,7 +580,7 @@ public:
         a broadband gain. Trivially copyable, no allocation. */
     struct StaticBoostModel
     {
-        static constexpr int kMaxSections = 64; // EQ 10 x 4, dynamic EQ 4, bass 3, clarity 2, warmth tilt 2, contour 4
+        static constexpr int kMaxSections = 64; // EQ 10 x 4, dynamic EQ 4, bass 3, clarity 2, warmth tilt 2, contour 4, Studio Monitors 4
         std::array<SvfCoeffs, kMaxSections> sections {};
         int numSections = 0;
         double gainDb = 0.0; // EQ output, saturation make-up, the compressor's net gain, the surround fold's trim, the contour's and Warmth's trims
@@ -574,6 +589,10 @@ public:
         // 1 - nearCut LP + far z^-D LP, LP the head shadow (tan (pi fc / fs)
         // in xfeedTan), D in seconds; far 0 = none.
         double xfeedNearCut = 0.0, xfeedFar = 0.0, xfeedTan = 1.0, xfeedDelaySeconds = 0.0;
+        // Studio Monitors (docs/13 S13): the two speakers' sum on a centred
+        // source; its centre correction is in the sections, its make-up in
+        // gainDb. The room is left out (it adds power, not level at a peak).
+        bool monitors = false;
         // The bass harmonics (docs/11 E11): power added after the first
         // harmSplit sections and harmGainDb of broadband gain (the later
         // stages act on both), harmPower (re the programme) x a fall above
@@ -778,7 +797,7 @@ private:
     // Automatic preamp (docs/11 E11): the prediction's inputs as of the last
     // prediction (headroomKey), a copy of the effective values it is made
     // from (with the ungoverned bass boost), the model.
-    static constexpr int kHeadroomKeySize = 184 + LoudnessContour::kNumSections + 3; // + the contour's sections and trim (E32), the Warmth trim (E14), the programme level
+    static constexpr int kHeadroomKeySize = 186 + LoudnessContour::kNumSections + 3; // + the contour's sections and trim (E32), the Warmth trim (E14), the programme level
     static constexpr float kHeadroomUpdateMs = 10.0f;
     std::array<float, kHeadroomKeySize> headroomKey {};
     bool headroomKeyValid = false;
@@ -832,6 +851,17 @@ private:
     std::atomic<bool> onboardCapRequest { false };
     float onboardCap = 0.0f;
     bool onboardCapSnap = true;
+    // Studio Monitors (docs/13 S13): the host's word that the output is
+    // headphones; whether the stage was heard in the last segment (audio
+    // thread): the governor's measures then read around it, because a room's
+    // tail is neither distortion nor brightness the drive adds. The drive
+    // span starts behind it (monitorSpanDelay) and the saturator's own
+    // THD+N stands in for the part ahead; the tonal meter reads ahead of it.
+    std::atomic<bool> headphonesConfirmed { false };
+    StudioMonitorsState monitorsState = StudioMonitorsState::Off;
+    bool monitorsHeard = false;
+    DelayLine monitorSpanDelay;
+    void restartSpans() noexcept FLUB_NONBLOCKING;
     // The safe speaker profile's bass cap (docs/11 E51), dB; kNoBassCap = none.
     std::atomic<float> safeSpeakerBassCapDb { kNoBassCap };
     void applySafeSpeakerBassCap (float* e) const noexcept FLUB_NONBLOCKING;

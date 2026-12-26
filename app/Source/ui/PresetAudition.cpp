@@ -102,6 +102,7 @@ bool renderListenPass (const flub::io::AudioFileData& input, const std::vector<f
     store.setActiveBank (Bank::A);
     flub::ProcessingChain chain (store);
     chain.prepare ({ input.sampleRate, kBlockSize, channels });
+    chain.setHeadphonesConfirmed (true); // as the CLI's pass (docs/13 S13)
     chain.setAuditionBypass (listenBypassId, true);
     flub::AudioBuffer io (channels, kBlockSize);
     io.clear();

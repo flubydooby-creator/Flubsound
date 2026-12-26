@@ -108,6 +108,7 @@ Flubsound/
 │   │   │   ├── ClarityEnhancer.h           module: transients, de-mud, dynamic presence, air exciter
 │   │   │   ├── Saturator.h                 module: oversampled tape / tube / digital saturation, unity small-signal gain
 │   │   │   ├── StereoSpatializer.h         module: side-only width / focus / space (mono sum preserved exactly), L/R headphone crossfeed
+│   │   │   ├── StudioMonitors.h            the spatializer's last stage: the mix as two speakers in a control room, headphones only (docs/13 S13)
 │   │   │   ├── WidthGuard.h                the spatializer's width polarity guard: four bands, control-rate decisions, steady on steady sound (docs/11 E12, docs/13 S05)
 │   │   │   ├── HeadphoneVirtualizer.h      module: 5.1 / 7.1 → binaural (parametric renderer or HRIR convolution)
 │   │   │   ├── Compressor.h                module: look-ahead, channel-linked, downward + upward compressor (Gaming: upward floor follows the background, docs/11 E19)
@@ -196,6 +197,7 @@ Flubsound/
 │       │   ├── SmoothnessGuard.cpp
 │       │   ├── SpectralNoiseGate.cpp
 │       │   ├── StereoSpatializer.cpp
+│       │   ├── StudioMonitors.cpp
 │       │   ├── TonalBalanceMeter.cpp
 │       │   ├── ToneTilt.cpp
 │       │   ├── TransientShaper.cpp
@@ -282,6 +284,7 @@ Flubsound/
 │   │   ├── test_app_neural_cleanup.cpp     docs/03 §16: the Chat strip's neural voice cleanup switch: off by default, Active (+960 samples on Chat only), Low Latency / 512-sample / 44.1 kHz reasons and fixes, the Settings switch and Status line; safety frames from the device start's engine; the model follows the Chat strip on a layout change, persisted
 │   │   ├── test_app_device_types.cpp       R1.2: Settings › Audio's DEVICE TYPE note (ASIO / exclusive mode / PipeWire, stand-in types; the Windows way in for other apps, under the selector, which it never moves, and above the LATENCY panel), ASIO offered exactly with FLUB_ASIO
 │   │   ├── test_app_delta_listen.cpp       docs/13 S08: the header's and the cards' Δ (hold, keys, screen-reader latch, readout line, never stored, carried over to a rebuilt engine)
+│   │   ├── test_app_studio_monitors.cpp    docs/13 S13: "This output is headphones" per endpoint, withdrawn at every device start; the card, the Boost chip, the Settings lines
 │   │   ├── test_app_onboard_cap.cpp        docs/11 E16: "Headset enhancement is ON" per output endpoint (applied / removed by device changes, persisted, found after a "2- " re-plug), the banner offer, Settings › Audio, the CAPPED chips
 │   │   ├── test_app_diagnostics.cpp        docs/11 E54: redaction, the rotating log, engine events, crash reports (forked child), the session log, the diagnostics zip
 │   │   ├── test_app_update_check.cpp       docs/11 E54: semver order, a fake release feed (newer / same / older / beta-only), malformed feeds refused, nothing runs while off
@@ -342,6 +345,7 @@ Flubsound/
 │   ├── test_protection_gaps.cpp            SafetyGovernor clip-energy branch, ComparisonMatcher, A/B click-freedom, Music Width / Clarity macros, headset ceiling caps and air cut-off
 │   ├── test_distortion.cpp                 measured THD+N: estimator vs harmonic analysis, in-stage readings, block-size independence, DistortionMonitor, SafetyGovernor on measured distortion; the bass harmonics / air exciter readings, kept out of the governor
 │   ├── test_factory_presets.cpp            every presets/factory/*.json: metadata (unique uuid), keys, protection rules, render below the ceiling
+│   ├── test_studio_monitors.cpp            docs/13 S13: Studio Monitors - the speakers' ITD / ILD, the centre correction, reflections, RT60, tail density, loudness, mono, clicks, the chain's rules, limiter work, governor
 │   ├── test_studio_reference.cpp           docs/13 S04: the Studio Reference preset - neutral stages, Bs2b far ear 4.7-7 dB / 0.27 ms, the centre within 0.5 dB (44.1 / 48 / 96 kHz, a 7.1 fold), within 1.5 LU of Signature
 │   ├── test_device_profiles.cpp            DeviceProfiles, and embedded copy == presets/devices/device-profiles.json; the endpoint-name corpus and generic tokens (docs/11 E16)
 │   ├── data/neural/voice-cleanup-clip.wav  2 s held-out speech (channel 0) and fan noise (channel 1) at 5 dB SNR, the quality-floor clip
@@ -1115,6 +1119,7 @@ cmake -S . -B build-asan -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DFLUB_SANITIZE=O
   - `test_engine.cpp`: parameters, macros, protection, slot, chain, mixer, presets;
   - `test_transparency.cpp`: top-octave droop of the oversampled stages;
   - `test_factory_presets.cpp`: validation and render of every preset;
+  - `test_studio_monitors.cpp`: docs/13 S13 - Studio Monitors: ITD / ILD, the centre correction, reflections, RT60 per octave, the tail's density, crest and autocorrelation, loudness, tone and mono sum, rates and block sizes, clicks, silence, CPU; through the chain: the headphones lock, one speaker model at a time, the limiter's work on loud masters, the governor and the preamp's model;
   - `test_studio_reference.cpp`: docs/13 S04 - the Studio Reference preset: Boost, macros, tone stages, width and the virtualiser neutral, the limiter only at −1 dBTP; a hard-left click 4.6-7.0 dB down in the far ear at 125 / 250 / 500 Hz and 0.27 ms late (0.25 ms at 96 kHz) as `analyze --spatial` reads it, the centre's mono sum within ±0.5 dB and a hard-panned click's power within ±3 dB from 20 Hz to 20 kHz at 44.1 / 48 / 96 kHz and on the FL / FC of a 7.1 input (the fold keeps the crossfeed), the same crossfeed without the EQ +2.5 / −2.5 dB or more on the centre; within 1.5 LU of Flubsound Signature on a synth loop at −30 / −21 / −14 / −9 LUFS (one case per rate and level);
   - `test_device_profiles.cpp`: the profile database and the drift check of the embedded copy;
   - `test_platform_linux.cpp`: Linux platform services, with no sound server needed (the XDG autostart cases point `XDG_CONFIG_HOME` / `HOME` at a temporary folder and restore them); the X11 global-hotkey case needs an X display and `libXtst` (CI: `xvfb-run` in the `sanitizers` job) and is skipped without them; the Wayland global-hotkey cases start their own `dbus-daemon` with a mock GlobalShortcuts portal (never the machine's session bus) and are skipped without `dbus-daemon` or libdbus-1; the rest run headless; compiles to nothing on other OSes;
@@ -1180,6 +1185,7 @@ cmake -S . -B build-asan -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DFLUB_SANITIZE=O
   - `test_app_lfe_fold.cpp`: docs/11 E01 - the capture FIFO's 5.1 / 7.1 downmix and the test signal's stereo downmix of its game scene fold the LFE by the chain's law (within 0.01 dB of the chain), with no allocation on the capture thread;
   - `test_app_overload_peak.cpp`: docs/11 E45 - `OverloadWatchdog` judging the higher of the average and the p99.9 callback, late callbacks counted as dropouts only for a device without its own count, the header's "pk" readout and tooltip;
   - `test_app_tournament.cpp`: docs/11 E55 - Tournament mode through a headless `EngineController` with a fake anti-cheat service list: automatic on / off with its hysteresis, no session enumeration, process open or foreground query while on, persistence across a restart, the header badge and the tray items;
+  - `test_app_studio_monitors.cpp`: docs/13 S13's app half: the headphones answer per output endpoint, old settings files, the answer withdrawn at every device start (a fake backend), the Stereo & Space card, the Boost panel's chip and the two Settings pages;
   - `test_app_onboard_cap.cpp`: docs/11 E16's app half through a headless `EngineController` with a fake endpoint list: the banner's question for a profile with on-board DSP, the answer stored per output endpoint and handed to every strip's chain (effective Footsteps / Detail 0.30, the virtualiser off, the store untouched), removed and re-applied by simulated device changes and kept on rebuilt engines, found again after a restart, a "2- " re-plug with a new endpoint id, a rename and without ids but not for another hardware id, the Settings › Audio switch and the Boost panel's CAPPED chips.
   - `test_app_device_correction.cpp`: the docs/11 E15 device correction through a headless `EngineController`: a curve imported for one output endpoint survives preset loads, A/B, BypassAll, an automatic profile, a strip-layout rebuild and a restart, an endpoint change swaps it, off / compare / remove, the rendered preamp before the limiter, and Settings › Correction.
   - `test_app_settings.cpp`: `AppSettings` on files in a temporary folder (docs/11 E52 Phase B): three starts rotate `.bak1`–`.bak3` (only a changed file is backed up), a truncated file, garbage with a damaged `.bak1`, and an empty file with no backup are each moved to `.corrupt-<yyyymmdd-hhmmss>` and the newest valid backup (or the defaults) restored; with `persist == false` nothing on disk is touched; a non-integer `settings.schemaVersion` counts as damage, a newer one is read as it is and never lowered; the one-time schema 1 → 2 step rewrites strip presets and rule presets through an alias map;

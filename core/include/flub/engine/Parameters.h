@@ -221,6 +221,10 @@ enum Id : int
     VirtRenderer,        // Choice: VirtRendererValue, the parametric renderer's direction cues (Classic by default)
     VirtFrontBack,       // 0..1: Enhanced's front/back contrast (directional-band gains x value / 0.5)
 
+    // Studio Monitors (docs/13 S13, layout version 9; StudioMonitors.h)
+    SpatialMonitors,     // toggle: Music's stereo as two speakers in a control room (headphones only, off by default)
+    SpatialMonitorsRoom, // 0..1: Room, the level of its reflections and tail (0 = dry speakers)
+
     kNumScalarParams
 };
 
