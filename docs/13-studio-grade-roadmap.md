@@ -96,6 +96,12 @@ tree. The Status lines of S17 and S18 were written on their own branches; where 
 - **Loudness and limiting:** on a -9 and a -14 LUFS master and on held chords nine presets move by at most 0.04 LU. The
   limiter works over 1 dB for at most 0.1 points more of the time on the masters (Signature 28.49 → 28.53 %); on
   mid-level chords Club Loud 35.0 → 36.7 %. True peaks stay at -1.05 dBTP on every loud programme.
+- **Tone, in finer bands** (`tests/golden/factory-presets.json`: third octaves of 3 s of pink noise with kicks, batch 2 → batch 3): 22
+  presets move, 39 of their values by more than 0.05 dB, no gaming preset and not Studio Reference in any digit; loudness by at most
+  0.04 LU. S18's exciter fade tilts one spot in the highs, about -0.1 dB at 6.3 kHz and +0.15 at 8 kHz (Signature -0.09 / +0.15, Synthwave
+  -0.12 / +0.18, the most in Crystal Clarity, -0.19 / +0.29). Podcast & Voice has 0.23 dB less at 6.3 kHz, from S17. The octave bands of the
+  strict render diff average most of this away. The file was re-recorded late: only CI's gcc leg compares it unless
+  `FLUB_GOLDEN_REFERENCE=1` is set, and run 52021569056 found it. MSVC gives the same 39 lines, digit for digit.
 - **CPU, the whole chain** (pad and groove, eight presets, least of 9 runs each, measured twice): no measurable change,
   757 → 762 ns per sample on average in one set and 771 → 765 in the other (3.2 to 4.4 % of a core). Studio Monitors adds 69 to 84 ns while it plays.
 - **What is left, by stage** (`--stages`):
@@ -765,7 +771,7 @@ Status (2026-12-26, local, Windows, MSVC 19.51): done in software; not heard yet
 - **No steady row of the 32 presets is worse by more than 0.33 dB** (Synthwave's 997 Hz tone 1.5 s after a cold start, -76.2 → -75.9; every other one within 0.3). Signature at 997 Hz settles to -134 instead of -107 dB, for the same reason. The older `MTND` row reads the 2nd second of a sound, where the chord hold makes its one move: better in 13 presets, worse in three (Orchestral -51.4 → -44.1, Punchy Pop -41.5 → -38.8, R&B -35.7 → -34.2 dB).
 - **Kept:** kicks alone, over chords (12 to 24 dB down) and over a sustained 55 Hz note at 60 to 175 a minute: 0.000 dB from the bass stage. Clarity's lift: within 0.05 dB on hats, plucks, consonants and kicks over a pad; over 36 other hit signals within 0.07 dB full band and 0.23 dB over 7 kHz in the first 10 ms (a saw sequence through Signature). The boost comes back at most 80 ms later after a chord.
 - **Loud masters** (limiter share over 1 dB, peak): at -9 LUFS Signature 28.49 → 28.56 %, Synthwave 33.40 → 33.44, Electronic 31.00 → 31.07, Bass Head 20.87 → 20.93, Club Loud 79.69 → 79.71; on held 8 s chords at -9 LUFS Synthwave 3.57 → 3.43, Electronic 1.30 → 1.20. Peaks -1.05 dBTP throughout.
-- **Presets moved** (baseline re-recorded once, MSVC): all music and device presets but Studio Reference, 104 of 160 renders, 129 of 5568 values by more than 0.02. The highs move by at most 0.05 dB. Bass and loudness move by at most 0.10 dB, on the 7.1 programme (Punchy Pop, 31 to 125 Hz); elsewhere by 0.04 dB. Two values move by 0.31 dB: Punchy Pop's distortion readings on kicks, at -122 and -132 dB.
+- **Presets moved** (baseline re-recorded once, MSVC): all music and device presets but Studio Reference, 104 of 160 renders, 129 of 5568 values by more than 0.02. The highs move by at most 0.05 dB in octave bands (up to 0.29 dB in one third octave, Crystal Clarity at 8 kHz: *Tone, in finer bands* above). Bass and loudness move by at most 0.10 dB, on the 7.1 programme (Punchy Pop, 31 to 125 Hz); elsewhere by 0.04 dB. Two values move by 0.31 dB: Punchy Pop's distortion readings on kicks, at -122 and -132 dB.
 - **Protection Normal** on steady pink: Signature keeps 100 / 89 / 89 % after 12 / 30 / 60 s (was 84 / 75 / 67; S10's target 80). By a hair: the peak-to-loudness ratio still sits on the budget's set point.
 - **Limits:** chords shorter than about 1.5 s, chords under kicks, beats slower than 3 a second and wide reeses are followed as before; Split-Band Protection keeps S11's hold only. On a dark pad (low-passed at 4 kHz) the exciter stays: Signature -53 → -68, Synthwave -51 → -55 dB. While a pad sounds, the bells' gains depend a little on what played before it (two outputs -54 dB apart or lower; docs/03 §5.3.8).
 - **CPU** (ns per stereo sample, least of 24 alternating runs, two sessions on a busy PC): Signature's Clarity on a groove 247 → 258 and 206 → 210, on a pad 211 → 231 and 195 → 192; the bass stage within 1 ns.
@@ -774,7 +780,7 @@ Status (2026-12-26, local, Windows, MSVC 19.51): done in software; not heard yet
 
 - **What:** a held pad or a held low chord is boosted and brightened by a steady amount, instead of one that follows the beats inside the sound.
 - **Numbers:** the pad at -60 dB or lower on Signature and Synthwave over eight phase sets; chords at -12 dBFS at -45 dB or lower on Synthwave and Electronic & Ambient, without more limiting.
-- **Changes preset sound:** yes, by hundredths of a dB on ordinary music.
+- **Changes preset sound:** yes, by hundredths of a dB in octave bands on ordinary music, 0.1 to 0.3 dB in the third octaves at 6.3 and 8 kHz.
 - **You:** listen to pads and held bass chords in Synthwave.
 - **Verified by:** the steady rows, the hit cases and the render diff.
 
