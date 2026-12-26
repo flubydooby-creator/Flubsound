@@ -1226,6 +1226,7 @@ void ProcessingChain::applyParameters() noexcept
     bp.subsonicHz = e[BassSubsonic];
     bp.subsonicOrder = idx (e, BassSubsonicOrder) == static_cast<int> (SubsonicOrderValue::Slope12) ? 2 : 4;
     bp.splitProtection = on (e, BassSplitProtect);
+    bp.chordHold = mode != ModeValue::Gaming; // docs/13 S18: Gaming keeps the withdrawal its cues are tuned on
     // Impact's punch (docs/11 E20): Gaming Impact keys an LF burst on
     // onsets (no parameter; the curve of the static boost it replaces),
     // governed like the macro rows it replaced, and scaled by the Smart
@@ -1258,6 +1259,7 @@ void ProcessingChain::applyParameters() noexcept
     // indicator, and the gate moved the Startle Guard's onset jump by up to
     // 0.6 dB.
     cp.onsetGate = mode != ModeValue::Gaming;
+    cp.steadySustain = mode != ModeValue::Gaming; // docs/13 S18: the same choice for its bells and exciter
     // The air exciter is alias-free only because its <= 3rd-order products of
     // <= 7 kHz content stay below 21 kHz. Headsets running at low rates (USB
     // 32 kHz modes, Bluetooth hands-free at 16 / 8 kHz) would fold them back,

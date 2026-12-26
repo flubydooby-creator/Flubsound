@@ -2461,9 +2461,11 @@ TEST_CASE ("KnownGap closed: hot master - the automatic preamp (auto.preamp, all
     // sustained bass under the kicks, so 0.1 dB more level reaches the
     // limiter (alone 20.00 / 53.07 %), and Punch no longer lifts the chords'
     // beats into the clipper.
+    // Re-based by docs/13 S18 (Clarity and the bass protection stand still
+    // on sustained sounds): Punchy Pop 51.47 -> 50.67 %; the others within 0.3.
     const Row rows[] = {
         { "music-flubsound-signature.json", 19.47, 8.00, -35.50, -42.48 },
-        { "music-punchy-pop.json", 51.47, 8.27, -31.12, -45.97 },
+        { "music-punchy-pop.json", 50.67, 8.27, -31.12, -45.97 },
     };
     for (const auto& row : rows)
     {

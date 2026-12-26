@@ -7,7 +7,10 @@
 //                      out_c = (low_L + low_R) / 2 + high_c.
 //   3. Adaptive shelf: detector = linked max_c |LP2_150Hz (x_c)| -> 25 ms peak
 //                      hold -> 10 / 150 ms peak follower -> sustain hold
-//                      (SustainHold.h, docs/13 S11) -> level L (dBFS).
+//                      (SustainHold.h, docs/13 S11) -> chord hold with
+//                      chordHold (ChordHold.h, docs/13 S18: the band's mean
+//                      square, the level's beats and a hit = held peak 4 dB
+//                      over its follower decide) -> level L (dBFS).
 //                      excess = L + boostDb - protectThresholdDb
 //                      withdraw = clamp (softKnee6dB (excess), 0, boostDb);
 //                      low shelf (Q 0.7, half gain at boostFrequency) with
@@ -142,6 +145,11 @@ constexpr float kShelfGainSmoothMs = 5.0f;
 constexpr float kProtectionKneeDb = 6.0f;
 constexpr double kDetectorFallDbPerSecond = 8685.8896 / kDetectorReleaseMs; // the follower's release in dB: 20 log10 (e) per time constant
 constexpr double kHoldMs = 25.0; // half a period of 20 Hz
+// docs/13 S18: a hit for the chord hold: the held peak 4 dB ahead of its
+// follower. The audit's chord in 100 phase sets: 3.96 dB at most; kicks over
+// a chord or a note as loud as they are: 4.7 dB or more.
+constexpr float kHitRatio = 1.5848932f;
+constexpr float kHitFloor = 1.0e-5f;
 
 // 4. Harmonics.
 constexpr double kHarmonicsLowHz = 25.0;
@@ -392,6 +400,7 @@ void BassEngine::prepare (const ProcessSpec& newSpec)
     detectorHold.prepare (sr, kHoldMs);
     detectorEnv.prepare (sr, kDetectorAttackMs, kDetectorReleaseMs);
     detectorSustain.prepare (controlRate, kDetectorFallDbPerSecond);
+    detectorChord.prepare (controlRate, kDetectorFallDbPerSecond);
     subProtect.hold.prepare (sr, kSubHoldMs);
     punchProtect.hold.prepare (sr, kPunchHoldMs);
     for (auto* band : { &subProtect, &punchProtect })
@@ -825,6 +834,8 @@ void BassEngine::clearAllStates() noexcept
     detectorHold.reset();
     detectorEnv.reset (0.0f);
     detectorSustain.reset();
+    detectorChord.reset();
+    detectorPeak = detectorPower = 0.0f;
     clearHarmonics();
     tightShaper.reset();
     tightLowHold.reset();
@@ -923,8 +934,13 @@ void BassEngine::controlTick() noexcept
     // protection's reaction to it can never pull the gain in opposite
     // directions for a moment. The level is the detector's, held from peak to
     // peak while the bass is sustained (docs/13 S11): a beating chord gets one
-    // steady withdrawal instead of one per beat.
-    const float levelDb = detectorSustain.process (gainToDb (detectorEnv.get()));
+    // steady withdrawal instead of one per beat, and one whose beats are all
+    // different too (docs/13 S18; Music only).
+    const float detectedDb = gainToDb (detectorEnv.get());
+    const bool hit = detectorPeak > kHitRatio * detectorEnv.get() + kHitFloor;
+    const float levelDb = detectorChord.process (detectedDb, detectorPower * (1.0f / static_cast<float> (kControlInterval)),
+                                                 detectorSustain.process (detectedDb), hit || ! params.chordHold);
+    detectorPower = 0.0f;
     float withdraw = std::clamp (softKnee (levelDb + boost - threshold), 0.0f, boost);
     float bellCut = 0.0f;
     if (splitRunning)
@@ -1212,7 +1228,9 @@ void BassEngine::processSegment (const AudioBlock& block, int numCh, int pos, in
             const size_t ch = static_cast<size_t> (c);
             lfPeak = std::max (lfPeak, std::abs (svfTick (detectorLp, detectorState[ch], x[ch])));
         }
-        detectorEnv.process (detectorHold.process (lfPeak));
+        detectorPower += lfPeak * lfPeak;
+        detectorPeak = detectorHold.process (lfPeak);
+        detectorEnv.process (detectorPeak);
         if (splitRunning && lookahead == 0)
             splitDetect (x, numCh, lfPeak);
 

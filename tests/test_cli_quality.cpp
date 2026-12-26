@@ -260,7 +260,7 @@ constexpr SteadyCombo kSteadyCombos[] = {
     { "signature", kSteadySine },     { "signature", kSteadyTwoTones },     { "signature", kSteadyPad },
     { "signature", kSteadyBass },     { "signature", kSteadyChords },       { "synthwave", kSteadyTwoTones },
     { "synthwave", kSteadyPad },      { "synthwave", kSteadyBass },         { "synthwave", kSteadyChords },
-    { "bass-shelf-5.5", kSteadyBass },
+    { "bass-shelf-5.5", kSteadyBass }, { "electronic", kSteadyChords },
 };
 
 /** Measures one settled family of a setting and checks its per-PR rows. */
@@ -506,6 +506,11 @@ TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Synthwave, bass interv
 TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - Synthwave, dense chords")
 {
     CHECK (checkSteadyRows ("synthwave", kSteadyChords) >= 1);
+}
+
+TEST_CASE ("Quality ratchet: settled rows (docs/13 S18) - Electronic & Ambient, dense chords")
+{
+    CHECK (checkSteadyRows ("electronic", kSteadyChords) >= 1);
 }
 
 TEST_CASE ("Quality ratchet: settled rows (docs/13 S10) - a 5.5 dB bass shelf with its protection, bass interval")

@@ -36,6 +36,13 @@
 //      inside the band; strong tones on the 24 dB/oct skirt (7.6-9 kHz) leave
 //      small aliases (-25..-44 dB) folding to 17-21 kHz. The chain disables
 //      air below 42 kHz sample rate.
+// With steadySustain (docs/13 S18; the chain switches it on in Music) the
+// two bells' gains stand still while they only ripple (by up to 0.6 dB, as
+// a pad or a chord moves them), and the exciter fades out per channel where
+// the sound's own content above 7 kHz is 12 to 20 dB louder than what it
+// would add: there it only added the products of the chord's partials with
+// each other (-46 to -49 dB of intermodulation on a wide pad), and leaves
+// less than 0.1 dB of brightness behind.
 // Zero latency, unless setLookaheadMs.
 //
 // Telemetry: getDistortionDb() = the share of the exciter's generated
@@ -87,6 +94,7 @@ struct ClarityParams
     float lowSplitHz = 120.0f;        // 60 .. 200 Hz (25 ms log glide)
     float transientSpeed = 1.0f;      // 0.5 .. 2: the band shapers' slow attack and releases / speed
     bool onsetGate = false;           // the attack gains act on clear onsets only (docs/13 S06; TransientShaper.h)
+    bool steadySustain = false;       // stages 2 - 4 stand still on sustained sounds (docs/13 S18; the chain's: Music)
 
     bool operator== (const ClarityParams&) const = default;
 };
@@ -123,6 +131,27 @@ private:
     // ---- implementation-defined below this line ----
     static constexpr int kControlInterval = 16;
 
+    /** steadySustain: lets a gain that only ripples stand still. It follows
+        the gain with some play: as much as the gain has rippled in the last
+        half second, at most 0.3 dB, and none once it moves by more than a pad
+        or a chord moves it. So a steady tone gets the gain itself, a sound
+        that moves it by more than 1.2 dB too, to the bit, and a pad gets one
+        level within its ripple. */
+    struct Stand
+    {
+        void reset (float gainDb) noexcept
+        {
+            level = high = low = lastHigh = lastLow = gainDb;
+            play = 0.0f;
+            countdown = 0;
+        }
+        float process (float gainDb, int bucketTicks, float closePerTick) noexcept;
+
+        float level = 0.0f, play = 0.0f;
+        float high = 0.0f, low = 0.0f, lastHigh = 0.0f, lastLow = 0.0f; // the gain's range: this bucket, the one before
+        int countdown = 0;
+    };
+
     /** Level-dependent bell (de-mud cut / presence boost): linked mean-square
         detector on a unity-gain band-pass, gain computer at control rate,
         EQ gain = amount * smoothed dynamic gain, gliding per sample. */
@@ -131,6 +160,7 @@ private:
         bool active = false;
         OnePoleSmoother amount;              // 0..1, control rate
         GainSmoother gain;                   // dynamic gain before the amount scaling (dB)
+        Stand stand;                         // ... standing still on a pad (steadySustain)
         float appliedDb = 0.0f;              // what the EQ is designed for
         float bandMs = 0.0f, broadMs = 0.0f; // linked mean squares (band / broadband)
         SvfCoeffs detector;
@@ -139,13 +169,29 @@ private:
     };
 
     /** Per-channel exciter state: HP4 3.5 kHz, LP4 7 kHz, HP4 7 kHz, HP4 7 kHz
-        on the band (telemetry: the shaper's linear branch), and the
-        envelopes of the band and of everything above 3.5 kHz. */
+        on the band (telemetry: the shaper's linear branch), HP4 7 kHz on the
+        input (steadySustain), and the envelopes of the band and of
+        everything above 3.5 kHz. */
     struct AirChannel
     {
-        std::array<SvfState, 8> filters {};
+        void clear() noexcept
+        {
+            filters.fill ({});
+            bandHold.reset();
+            highHold.reset();
+            bandRelease = highRelease = env = 0.0f;
+            ownSum = addedSum = ownMs = addedMs = 0.0f;
+            share = shareNext = 1.0f;
+        }
+        std::array<SvfState, 10> filters {};
         TransientShaper::PeakHold bandHold, highHold;
         float bandRelease = 0.0f, highRelease = 0.0f, env = 0.0f;
+        // steadySustain: the squares of the sound's own content above 7 kHz
+        // and of what is added at full share, since the last tick and as
+        // 20 ms means, and the share of the exciter that is mixed in, gliding
+        // from `share` to `shareNext` over the control interval.
+        float ownSum = 0.0f, addedSum = 0.0f, ownMs = 0.0f, addedMs = 0.0f;
+        float share = 1.0f, shareNext = 1.0f;
     };
 
     /** Relative presence (docs/11 E07 step 3): the body band's detector,
@@ -197,6 +243,8 @@ private:
     float relativePresenceDb() const noexcept;
     void processBody (const AudioBlock& block, int numCh, int pos, int len) noexcept;
     void updateBell (DynamicBell& bell, float gainDb, double hz, double q, bool moved) noexcept;
+    float standing (DynamicBell& bell, float gainDb) const noexcept;
+    void updateAirShare (AirChannel& ch) const noexcept;
     void activateAir() noexcept;
     void processBell (DynamicBell& bell, const AudioBlock& block, int numCh, int pos, int len, int phase, bool trackBroadband) noexcept;
     void processAir (const AudioBlock& block, int numCh, int pos, int len, int phase) noexcept;
@@ -237,6 +285,9 @@ private:
     std::array<SvfCoeffs, 6> airFilters {};
     std::array<AirChannel, kMaxChannels> airChannels {};
     float airReleaseCoeff = 0.0f, airSmoothCoeff = 0.0f;
+    float shareMsCoeff = 0.0f, shareCoeff = 0.0f; // steadySustain, per control tick
+    float standClosePerTick = 0.0f;
+    int standBucketTicks = 750;
     TransientShaper::SvfGlide airShelf;
     float airShelfDb = 0.0f;
     std::array<SvfState, kMaxChannels> airShelfState {};

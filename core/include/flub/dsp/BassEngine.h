@@ -23,6 +23,13 @@
 //      at 55 Hz, threshold -4 dB: -37 -> -69 dB of intermodulation). Hits,
 //      kicks and single notes are followed as before, to the bit; the boost
 //      returns one peak spacing + 1/8 later after a sustained chord.
+//      A dense chord never comes back to the same peak. With chordHold
+//      (ChordHold.h, docs/13 S18; the chain sets it in Music) its level is
+//      held at the loudest of the last 1.2 s once its power has been steady,
+//      it kept beating and no hit came for that long (31 tones at -12 dBFS
+//      RMS, 6 dB at 55 Hz, threshold -4 dB: -25 to -57 -> -101 dB or less).
+//      The shelf then stands where the chord's loudest beats take it anyway,
+//      never higher; everything else is unchanged to the bit.
 //      Split-band protection (splitProtection, docs/11 E02 (a), off by
 //      default): a sub detector (the LR4 low band at 85 Hz, 25 ms hold)
 //      withdraws the shelf; what the classic prediction (with an 8 ms hold,
@@ -93,6 +100,7 @@
 #include "EnvelopeFollower.h"
 #include "ParallelDistortion.h"
 #include "Processor.h"
+#include "ChordHold.h"
 #include "SustainHold.h"
 #include "Svf.h"
 #include "TransientShaper.h"
@@ -121,6 +129,7 @@ struct BassEngineParams
     int subsonicOrder = 4;             // 2 or 4 (12 / 24 dB per octave)
     bool splitProtection = false;      // sub / punch detectors with program-dependent release (docs/11 E02 (a))
     float impactPunch = 0.0f;          // 0 .. 1: Impact's event-keyed LF burst (docs/11 E20; the chain's, no parameter)
+    bool chordHold = false;            // one steady withdrawal on dense bass chords (docs/13 S18; the chain's: Music)
 
     bool operator== (const BassEngineParams&) const = default;
 };
@@ -291,6 +300,8 @@ private:
     TransientShaper::PeakHold detectorHold;
     EnvelopeFollower detectorEnv;
     SustainHold detectorSustain; // control rate: a steady level on sustained bass (docs/13 S11)
+    ChordHold detectorChord;     // control rate: ... and on chords whose beats are all different (docs/13 S18)
+    float detectorPeak = 0.0f, detectorPower = 0.0f; // the held peak now, and the squares since the last tick
 
     // 3b. Split-band protection (params.splitProtection): detectors and the
     // 60-150 Hz bell. The detectors run only while it is on (they start
