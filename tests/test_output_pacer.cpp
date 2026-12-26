@@ -12,6 +12,7 @@
 #include <cmath>
 #include <functional>
 #include <random>
+#include <utility>
 
 using flub::app::OutputPacer;
 
@@ -44,6 +45,12 @@ struct SharedOutput
     }
     bool counting = false;
 };
+
+/** Rig::callbackMs: `ms` for the next callback, 0.5 from then on. */
+std::function<double (double)> lateOnce (double ms)
+{
+    return [ms, first = true] (double) mutable { return std::exchange (first, false) ? ms : 0.5; };
+}
 
 struct Rig
 {
@@ -158,7 +165,7 @@ TEST_CASE ("Output pacer: one stall of 15 ms is one gap, one block more for good
     Rig rig (480, 1056, 0);
     rig.run (5.0);
     const auto before = rig.ahead();
-    rig.callbackMs = [&rig] (double) { rig.callbackMs = [] (double) { return 0.5; }; return 15.0; };
+    rig.callbackMs = lateOnce (15.0);
     rig.run (1.0);
     auto s = rig.pacer.getState();
     CHECK (rig.device.gaps == 1);
@@ -170,7 +177,7 @@ TEST_CASE ("Output pacer: one stall of 15 ms is one gap, one block more for good
     // The gap left one block in the FIFO; the new spare block is that one.
     CHECK (rig.ahead() == before);
     // The same stall again is no gap now; ten quiet hours do not try the level that failed.
-    rig.callbackMs = [&rig] (double) { rig.callbackMs = [] (double) { return 0.5; }; return 15.0; };
+    rig.callbackMs = lateOnce (15.0);
     rig.run (10.0 * 3600.0);
     s = rig.pacer.getState();
     CHECK (rig.device.gaps == 1);
@@ -184,7 +191,7 @@ TEST_CASE ("Output pacer: a callback that ends close to its deadline asks for a 
     bool saved = false;
     rig.host = [&saved] (OutputPacer& p) { if (p.growthWanted() && saved) p.grow(); if (p.shrinkWanted()) p.shrink(); };
     rig.run (5.0);
-    rig.callbackMs = [&rig] (double) { rig.callbackMs = [] (double) { return 0.5; }; return 8.0; };
+    rig.callbackMs = lateOnce (8.0);
     rig.run (1.0);
     CHECK (rig.device.gaps == 0);
     CHECK (rig.pacer.growthWanted()); // asked, but the caller has not saved the block up
@@ -272,7 +279,7 @@ TEST_CASE ("Output pacer: a freeze of the whole PC fails no level, between two c
         rig.host = [&counted] (OutputPacer& p) { p.noteUnderruns (counted); if (p.growthWanted()) p.grow(); if (p.shrinkWanted()) p.shrink(); };
         rig.run (2.0);
         if (insideCallback)
-            rig.callbackMs = [&rig, seconds] (double) { rig.callbackMs = [] (double) { return 0.5; }; return 1000.0 * seconds; };
+            rig.callbackMs = lateOnce (1000.0 * seconds);
         else
             rig.t += seconds;
         rig.once();
