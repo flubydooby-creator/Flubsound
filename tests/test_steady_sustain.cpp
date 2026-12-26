@@ -88,15 +88,6 @@ double rangeOf (const std::vector<float>& v, double from, double to)
 //==============================================================================
 // Signals.
 
-void toPeak (Signal& x, double db)
-{
-    float peak = 0.0f;
-    for (float v : x)
-        peak = std::max (peak, std::abs (v));
-    for (auto& v : x)
-        v *= static_cast<float> (std::pow (10.0, db / 20.0)) / peak;
-}
-
 /** One second of sines at whole Hz (a table, so it is exactly periodic), tiled. */
 struct Tones
 {
