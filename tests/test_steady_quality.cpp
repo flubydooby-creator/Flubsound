@@ -281,7 +281,7 @@ TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - the plain path 
     CHECK (rowOf (r, "bassInterval", -6.0).imdDb <= -160.0);
 }
 
-TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - Signature at 997 Hz: -107 dB once settled, 1.5 s after a cold start (docs/13 S06; 4.5 s and -54 dB after 1 s before)")
+TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - Signature at 997 Hz: -125 dB or lower once settled, 1.5 s after a cold start (-107 dB before S18; docs/13 S06: 4.5 s and -54 dB after 1 s before)")
 {
     const auto r = steadyWith (signature(), kSteadySine, {}, true);
     const auto& s = rowOf (r, "sine997");
@@ -293,8 +293,10 @@ TEST_CASE ("Settled quality reproduces the audit (docs/13 S10) - Signature at 99
     measured ("Signature 997 Hz settle time", s.settleSeconds, "s");
     // docs/13: -107.0 dB settled; 1 s after a cold start (the E59 row's 1..2 s
     // window) -53.7 dB, until S06's Tighten left the note alone: settled
-    // 1.5 instead of 4.5 s after the start.
-    CHECK_NEAR (s.worstDb, -107.0, 0.5);
+    // 1.5 instead of 4.5 s after the start. The -107 dB were Clarity's de-mud
+    // and presence gains, still moving by thousandths of a dB; since S18 they
+    // stand still.
+    CHECK_LE (s.worstDb, -125.0);
     CHECK_LE (s.curveDb[2], -100.0);
     CHECK_LE (s.settleSeconds, 2.0);
     CHECK (s.settled);
@@ -362,7 +364,7 @@ TEST_CASE ("Settled quality (docs/13 S05): Signature leaves -80 dB or less on tw
     CHECK_LE (t.side.residualDb, -80.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S05, S06) - Signature leaves -48.3 dB on a wide pad (target -60 dB): the width adds nothing, the rest is Clarity's, -65.1 dB without it")
+TEST_CASE ("KnownGap closed (docs/13 S05, S18) - Signature leaves -60 dB or less on a wide pad (-64.5 dB; -48.3 dB before S18, -36.1 dB before S05)")
 {
     const auto whole = steadyWith (signature(), kSteadyPad, {}, false);
     const auto noWidth = steadyWith (signature(), kSteadyPad, { param::SpatialOn }, false);
@@ -372,10 +374,10 @@ TEST_CASE ("KNOWN_GAP (docs/13 S05, S06) - Signature leaves -48.3 dB on a wide p
     measured ("Signature pad worst, the spatial stage held off", without);
     const double noClarity = rowOf (steadyWith (signature(), kSteadyPad, { param::ClarityOn }, false), "pad").worstDb;
     measured ("Signature pad worst, Clarity held off", noClarity);
-    // KNOWN_GAP: target <= -60 dB per docs/13 S05 (-36.07 dB before it, -47.09
-    // with S05 alone). Clarity's envelopes ripple with the pad (alone -47.8 dB
-    // after S06).
-    CHECK_NEAR (worst, -48.26, 0.5);
+    // Before S18 the rest was Clarity's: its air exciter multiplied the pad's
+    // partials with each other (alone -48.4 dB), its two bells rode the pad's
+    // beats (-60 to -68 dB). What is left is the dynamic EQ's.
+    CHECK_LE (worst, -60.0);
     CHECK_LE (worst, without + 0.5);
     CHECK_LE (noClarity, -60.0);
 }
@@ -393,16 +395,14 @@ TEST_CASE ("KNOWN_GAP (docs/13 S05) - Synthwave leaves -76.3 dB on two panned to
     CHECK_LE (rowOf (noTape, "twoTones").worstDb, -80.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S05, S06) - Synthwave leaves -45.9 dB on a wide pad (target -60 dB): Clarity's, -76.5 dB without it")
+TEST_CASE ("KnownGap closed (docs/13 S05, S18) - Synthwave leaves -60 dB or less on a wide pad (-76.5 dB; -45.9 dB before S18, -34.6 dB before S05)")
 {
     const auto whole = steadyWith (synthwave(), kSteadyPad, {}, false);
     const auto noClarity = steadyWith (synthwave(), kSteadyPad, { param::ClarityOn }, false);
     measured ("Synthwave pad worst", rowOf (whole, "pad").worstDb);
     measured ("Synthwave pad S", rowOf (whole, "pad").side.residualDb);
     measured ("Synthwave pad worst, Clarity held off", rowOf (noClarity, "pad").worstDb);
-    // KNOWN_GAP: target <= -60 dB per docs/13 S05 (-34.56 dB before it, and
-    // -32.2 to -40.5 dB with other phase seeds; docs/13 S10 Status).
-    CHECK_NEAR (rowOf (whole, "pad").worstDb, -45.86, 0.5);
+    CHECK_LE (rowOf (whole, "pad").worstDb, -60.0);
     CHECK_LE (rowOf (noClarity, "pad").worstDb, -60.0);
 }
 
@@ -453,9 +453,9 @@ TEST_CASE ("KnownGap closed (docs/13 S06) - Synthwave: a 50 + 63 Hz bass interva
 TEST_CASE ("KNOWN_GAP (docs/13 S06, S17) - Synthwave: dense chords at -18 dBFS read -44.9 dB (target -45 dB; -36.1 dB before S17); -47.8 dB with the dynamic EQ and the bass engine held off")
 {
     const auto whole = steadyWith (synthwave(), kSteadyChords, {}, false, { -18.0 });
-    const auto held = steadyWith (synthwave(), kSteadyChords, { param::DynEqOn, param::BassOn }, false, { -18.0 });
+    const auto held = steadyWith (synthwave(), kSteadyChords, { param::DynEqOn }, false, { -18.0 });
     measured ("Synthwave chords -18 dBFS", rowOf (whole, "chords", -18.0).worstDb);
-    measured ("Synthwave chords -18 dBFS, the dynamic EQ and the bass engine held off", rowOf (held, "chords", -18.0).worstDb);
+    measured ("Synthwave chords -18 dBFS, the dynamic EQ held off", rowOf (held, "chords", -18.0).worstDb);
     // KNOWN_GAP: target <= -45 dB at -18 dBFS per docs/13 S06 (-35.01 dB
     // before it, -36.10 dB with the de-boom band's ride, S17). What is left
     // is the bass protection's (-43.9 dB with only the dynamic EQ held off:
@@ -490,6 +490,131 @@ TEST_CASE ("KnownGap closed (docs/13 S17) - Wide Stage: dense chords at -18 dBFS
 TEST_CASE ("KnownGap closed (docs/13 S17) - R&B & Vocal: dense chords at -18 dBFS read as without the dynamic EQ (-46.4 dB; -35.7 dB before)")
 {
     checkChordsAsWithoutDynamicEq ("R&B & Vocal");
+}
+
+namespace
+{
+double worstWith (const std::vector<float>& values, unsigned family, double level, uint32_t seed, std::vector<int> heldOff)
+{
+    SteadyOptions o;
+    o.families = family;
+    o.heldOff = std::move (heldOff);
+    o.curves = false;
+    o.levels = { level };
+    o.phaseSeed = seed;
+    SteadyReport r;
+    std::string error;
+    REQUIRE (measureSteady (values, o, r, error));
+    REQUIRE (r.rows.size() == 1u);
+    return r.rows[0].worstDb;
+}
+
+/** docs/13 S18's pad target in other phase sets than the row's own: the chain
+    with the dynamic EQ (S17) held off. */
+void checkPadSeeds (const char* name, const std::vector<float>& values, uint32_t from, uint32_t to)
+{
+    for (uint32_t seed = from; seed <= to; ++seed)
+    {
+        const double held = worstWith (values, kSteadyPad, 0.0, seed, { param::DynEqOn });
+        measured (std::string (name) + " pad, phases " + std::to_string (seed) + ", the dynamic EQ held off", held);
+        CHECK_LE (held, -60.0);
+    }
+}
+
+/** docs/13 S18's chord target in other phase sets: the chain with the dynamic
+    EQ and the limiter held off (at -12 dBFS the limiter works on the crests of
+    some of them, as it must). */
+void checkChordSeeds (const char* name, const std::vector<float>& values, uint32_t from, uint32_t to)
+{
+    for (uint32_t seed = from; seed <= to; ++seed)
+    {
+        const double held = worstWith (values, kSteadyChords, -12.0, seed, { param::DynEqOn, param::MaximizerOn });
+        measured (std::string (name) + " chords -12 dBFS, phases " + std::to_string (seed) + ", the dynamic EQ and the limiter held off", held);
+        CHECK_LE (held, -44.0); // phases 4: the onset gate opens once (docs/13 S06); the others -50 dB or lower
+    }
+}
+
+std::vector<float> electronic() { return valuesFor ({ "--preset", "Electronic & Ambient" }); }
+} // namespace
+
+TEST_CASE ("Steady pads (docs/13 S18): Signature leaves -60 dB or less on a wide pad in eight phase sets beside the dynamic EQ (about -48 dB before) - phases 1 and 2")
+{
+    checkPadSeeds ("Signature", signature(), 1, 2);
+}
+
+TEST_CASE ("Steady pads (docs/13 S18): Signature leaves -60 dB or less on a wide pad in eight phase sets beside the dynamic EQ (about -48 dB before) - phases 3 and 4")
+{
+    checkPadSeeds ("Signature", signature(), 3, 4);
+}
+
+TEST_CASE ("Steady pads (docs/13 S18): Signature leaves -60 dB or less on a wide pad in eight phase sets beside the dynamic EQ (about -48 dB before) - phases 5 and 6")
+{
+    checkPadSeeds ("Signature", signature(), 5, 6);
+}
+
+TEST_CASE ("Steady pads (docs/13 S18): Signature leaves -60 dB or less on a wide pad in eight phase sets beside the dynamic EQ (about -48 dB before) - phases 7 and 8")
+{
+    checkPadSeeds ("Signature", signature(), 7, 8);
+}
+
+TEST_CASE ("Steady pads (docs/13 S18): Synthwave leaves -60 dB or less on a wide pad in eight phase sets beside the dynamic EQ (about -46 dB before) - phases 1 and 2")
+{
+    checkPadSeeds ("Synthwave", synthwave(), 1, 2);
+}
+
+TEST_CASE ("Steady pads (docs/13 S18): Synthwave leaves -60 dB or less on a wide pad in eight phase sets beside the dynamic EQ (about -46 dB before) - phases 3 and 4")
+{
+    checkPadSeeds ("Synthwave", synthwave(), 3, 4);
+}
+
+TEST_CASE ("Steady pads (docs/13 S18): Synthwave leaves -60 dB or less on a wide pad in eight phase sets beside the dynamic EQ (about -46 dB before) - phases 5 and 6")
+{
+    checkPadSeeds ("Synthwave", synthwave(), 5, 6);
+}
+
+TEST_CASE ("Steady pads (docs/13 S18): Synthwave leaves -60 dB or less on a wide pad in eight phase sets beside the dynamic EQ (about -46 dB before) - phases 7 and 8")
+{
+    checkPadSeeds ("Synthwave", synthwave(), 7, 8);
+}
+
+TEST_CASE ("Steady bass chords (docs/13 S18): Synthwave and Electronic & Ambient leave -45 dB or less on dense chords at -12 dBFS (-60.5 / -57.2 dB; -36.8 dB before)")
+{
+    for (const auto& [name, values] : { std::pair { "Synthwave", synthwave() }, std::pair { "Electronic & Ambient", electronic() } })
+    {
+        const double whole = worstWith (values, kSteadyChords, -12.0, 0, {});
+        measured (std::string (name) + " chords -12 dBFS", whole);
+        CHECK_LE (whole, -45.0);
+    }
+}
+
+TEST_CASE ("Steady bass chords (docs/13 S18): Synthwave's dense chords at -12 dBFS in eight phase sets - 1 to 3")
+{
+    checkChordSeeds ("Synthwave", synthwave(), 1, 3);
+}
+
+TEST_CASE ("Steady bass chords (docs/13 S18): Synthwave's dense chords at -12 dBFS in eight phase sets - 4 to 6")
+{
+    checkChordSeeds ("Synthwave", synthwave(), 4, 6);
+}
+
+TEST_CASE ("Steady bass chords (docs/13 S18): Synthwave's dense chords at -12 dBFS in eight phase sets - 7 and 8")
+{
+    checkChordSeeds ("Synthwave", synthwave(), 7, 8);
+}
+
+TEST_CASE ("Steady bass chords (docs/13 S18): Electronic & Ambient's dense chords at -12 dBFS in eight phase sets - 1 to 3")
+{
+    checkChordSeeds ("Electronic & Ambient", electronic(), 1, 3);
+}
+
+TEST_CASE ("Steady bass chords (docs/13 S18): Electronic & Ambient's dense chords at -12 dBFS in eight phase sets - 4 to 6")
+{
+    checkChordSeeds ("Electronic & Ambient", electronic(), 4, 6);
+}
+
+TEST_CASE ("Steady bass chords (docs/13 S18): Electronic & Ambient's dense chords at -12 dBFS in eight phase sets - 7 and 8")
+{
+    checkChordSeeds ("Electronic & Ambient", electronic(), 7, 8);
 }
 
 TEST_CASE ("KnownGap closed (docs/13 S06) - Signature just after a note starts: -90 dB or lower in the worst 1 s window starting 1 .. 2 s after the onset (-103.0 dB; -45.3 dB before: Tighten)")
@@ -642,27 +767,26 @@ TEST_CASE ("Protection Normal keeps Signature at 100 % on 6 s of pink: the maxim
     CHECK_NEAR (all.governorDriveResidualMaxDb, noMax.governorDriveResidualMaxDb, 1.0);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget steps Signature down on steady pink though no governed stage takes its PLR: 85 % after 12 s (79 % after 30 s, 67 % after 60 s; target >= 80 %) - Signature")
+TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal steady pink sits at the dynamics budget's set point though no governed stage takes its PLR - Signature keeps 80 % or more (100 % after 12 s, 89 % after 30 and 60 s; 84 / 75 / 67 % before docs/13 S18)")
 {
     const auto st = governedOn (signature(), 12.0);
     measured ("Signature, Normal, 12 s: governor min", 100.0 * st.governorScaleMin, "%");
     measured ("Signature, Normal, 12 s: dynamics reason", st.governorDynamicsReasonPercent, "%");
     measured ("Signature, Normal, 12 s: output PLR min", st.governorPlrMinDb);
     measured ("Signature, Normal, 12 s: audible residual max", st.governorDriveResidualMaxDb);
-    // KNOWN_GAP: target >= 80 % per docs/13 S10. The distortion budget no
-    // longer acts (above); the dynamics budget (PLR >= 8 dB, set point 8.5 dB
-    // or the input's PLR less 1 dB) steps the scale down 1 dB per probe.
-    // Re-based by docs/13 S06, 89.1 -> 84.7 % (12 s), 70.5 -> 66.6 % (60 s):
-    // the PLR sits at the 8.5 dB set point (8.39 -> 8.50 dB here), so which of
-    // the loop's 1 dB steps fire turns on hundredths of a dB (79.4 % after
-    // 30 s before and after); hence the tolerance of half a step.
-    CHECK_NEAR (st.governorScaleMin, 0.847, 0.05);
+    // The distortion budget no longer acts (above); the dynamics budget
+    // (PLR >= 8 dB, set point 8.5 dB or the input's PLR less 1 dB) steps the
+    // scale down 1 dB per probe. The PLR sits at the set point (8.39 dB, 8.50
+    // since docs/13 S06, 8.52 since S18), so which steps fire turns on
+    // hundredths of a dB. docs/13 S10's target, 80 % or more, is met since
+    // S18; the gap stays named as one because its cause is there (the next
+    // case: with nothing left to govern the scale still falls to 75 % in 60 s).
+    CHECK (st.governorScaleMin >= 0.80f);
     CHECK (st.governorDistortionReasonPercent <= 0.0f);
-    CHECK (st.governorDynamicsReasonPercent > 30.0f);
     CHECK_NEAR (st.governorPlrMinDb, 8.50, 0.2);
 }
 
-TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal the dynamics budget steps Signature down on steady pink though no governed stage takes its PLR: 85 % after 12 s (79 % after 30 s, 67 % after 60 s; target >= 80 %) - with Boost and the macros at 0 the PLR is the same")
+TEST_CASE ("KNOWN_GAP (docs/13 S10) - at Protection Normal steady pink sits at the dynamics budget's set point though no governed stage takes its PLR - with Boost and the macros at 0 the PLR is the same")
 {
     // Nothing is left for the scale to govern (Boost and the three macros at
     // 0; Signature's base drives and bass harmonics are 0), so the scale

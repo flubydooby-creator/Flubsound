@@ -1122,6 +1122,7 @@ TEST_CASE ("Distortion: through the chain, the bass harmonics and the air excite
     clarity.prepare ({ kFs, kBlock, 2 });
     ClarityParams cp;
     cp.air = 1.0f;
+    cp.steadySustain = true; // as the chain sets it in Music (docs/13 S18)
     clarity.setParams (cp);
     SafetyGovernor fedHarmonics;
     fedHarmonics.prepare (kFs);

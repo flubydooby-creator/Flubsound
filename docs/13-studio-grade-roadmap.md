@@ -686,6 +686,40 @@ Status (2026-12-26, local, Windows, MSVC 19.51; not reviewed, not on CI): built;
 - **Why:** it was the largest single leftover after S05, S06 and S11 on your kind of music.
 - **Changes preset sound:** yes, on dense sustained sound; the gaming presets no.
 
+#### S18 · Steadier pads and bass chords (effort M)
+
+Status (2026-12-26, local, Windows, MSVC 19.51): done in software; not heard yet. Both leftovers named after batch 2 are gone from Clarity and from the bass stage. What remains on some phase sets belongs to the dynamic EQ (S17), the limiter and S06's onset gate. It runs in Music only: the gaming presets do not change in any digit.
+
+- **Built:**
+  - *Clarity* (docs/03 §5.3.8). Most of the pad's by-products came from the air exciter (alone -48 dB): on a chord its shaper mostly makes products between the partials. It now fades out, per channel, where the sound's own highs are 12 to 20 dB louder than what it would add. The de-mud and presence gains rode on the pad's beats (-60 to -68 dB); they now stand still while they only ripple (by up to 0.6 dB in all), and follow anything larger to the bit.
+  - *Bass protection* (`core/include/flub/dsp/ChordHold.h`, docs/03 §4.3.3). S11's hold needs the same peak twice, which a dense chord never gives. When for 1.2 s the low end's power stayed within 1.25 dB, it kept beating and no hit came, the withdrawal is now held at the loudest beat. It is never shallower than before.
+- **Before → after** (worst of left and right; the rows' own phases, then the range over eight other phase sets):
+
+  | | The row | Eight phase sets, whole chain | without the named other stage |
+  |---|---|---|---|
+  | Signature, wide pad | -48.3 → **-64.5 dB** | -42.0 … -49.2 → -44.4 … -65.4 (6 of 8 at -60) | without the dynamic EQ -62.8 or lower |
+  | Synthwave, wide pad | -45.9 → **-76.5 dB** | -41.4 … -46.6 → -43.2 … -77.1 (7 of 8 at -60) | without the dynamic EQ -69.7 or lower |
+  | Synthwave, chords -12 dBFS | -36.8 → **-60.6 dB** | -22.1 … -39.8 → -36.8 … -56.5 (7 of 8 at -45) | without the limiter -46.8 or lower |
+  | Electronic & Ambient, chords -12 dBFS | -36.8 → **-57.2 dB** | -22.7 … -40.7 → -38.5 … -52.7 (7 of 8 at -45) | without the limiter -44.9 or lower |
+
+  The stages alone, nine phase sets: Clarity on the pad -47.8 (Signature) / -45.9 (Synthwave) → -84.2 / -79.7 dB or lower; Synthwave's shelf on the chord -25 … -57 → -101 dB or lower (its whole bass stage -79.8 or lower).
+- **Not met in place:** the pad in phase sets 5 and 8 of Signature (-44.4, -59.5) and 5 of Synthwave (-43.2) is the dynamic EQ's; the chord in set 6 is the limiter's, which has to catch its crests; chords at -18 dBFS stay at -35.3 / -36.7 dB (S17).
+- **No steady row of the 32 presets is worse by more than 0.33 dB** (Synthwave's 997 Hz tone 1.5 s after a cold start, -76.2 → -75.9; every other one within 0.3). Signature at 997 Hz settles to -134 instead of -107 dB, for the same reason. The older `MTND` row reads the 2nd second of a sound, where the chord hold makes its one move: better in 13 presets, worse in three (Orchestral -51.4 → -44.1, Punchy Pop -41.5 → -38.8, R&B -35.7 → -34.2 dB).
+- **Kept:** kicks alone, over chords (12 to 24 dB down) and over a sustained 55 Hz note at 60 to 175 a minute: 0.000 dB from the bass stage. Clarity's lift: within 0.05 dB on hats, plucks, consonants and kicks over a pad; over 36 other hit signals within 0.07 dB full band and 0.23 dB over 7 kHz in the first 10 ms (a saw sequence through Signature). The boost comes back at most 80 ms later after a chord.
+- **Loud masters** (limiter share over 1 dB, peak): at -9 LUFS Signature 28.49 → 28.56 %, Synthwave 33.40 → 33.44, Electronic 31.00 → 31.07, Bass Head 20.87 → 20.93, Club Loud 79.69 → 79.71; on held 8 s chords at -9 LUFS Synthwave 3.57 → 3.43, Electronic 1.30 → 1.20. Peaks -1.05 dBTP throughout.
+- **Presets moved** (baseline re-recorded once, MSVC): all music and device presets but Studio Reference, 104 of 160 renders, 129 of 5568 values by more than 0.02. The highs move by at most 0.05 dB. Bass and loudness move by at most 0.10 dB, on the 7.1 programme (Punchy Pop, 31 to 125 Hz); elsewhere by 0.04 dB. Two values move by 0.31 dB: Punchy Pop's distortion readings on kicks, at -122 and -132 dB.
+- **Protection Normal** on steady pink: Signature keeps 100 / 89 / 89 % after 12 / 30 / 60 s (was 84 / 75 / 67; S10's target 80). By a hair: the peak-to-loudness ratio still sits on the budget's set point.
+- **Limits:** chords shorter than about 1.5 s, chords under kicks, beats slower than 3 a second and wide reeses are followed as before; Split-Band Protection keeps S11's hold only. On a dark pad (low-passed at 4 kHz) the exciter stays: Signature -53 → -68, Synthwave -51 → -55 dB. While a pad sounds, the bells' gains depend a little on what played before it (two outputs -54 dB apart or lower; docs/03 §5.3.8).
+- **CPU** (ns per stereo sample, least of 24 alternating runs, two sessions on a busy PC): Signature's Clarity on a groove 247 → 258 and 206 → 210, on a pad 211 → 231 and 195 → 192; the bass stage within 1 ns.
+- **Tests:** `tests/test_steady_sustain.cpp` (22 cases) and 15 cases in `test_steady_quality.cpp`; the two pad `KNOWN_GAP`s are closed, `S18.synthwave.chords12` and `S18.electronic.chords12` are new targets. The pad and chord cases print the old path beside the new one.
+- **Listen:** docs/12 §12 row 76.
+
+- **What:** a held pad or a held low chord is boosted and brightened by a steady amount, instead of one that follows the beats inside the sound.
+- **Numbers:** the pad at -60 dB or lower on Signature and Synthwave over eight phase sets; chords at -12 dBFS at -45 dB or lower on Synthwave and Electronic & Ambient, without more limiting.
+- **Changes preset sound:** yes, by hundredths of a dB on ordinary music.
+- **You:** listen to pads and held bass chords in Synthwave.
+- **Verified by:** the steady rows, the hit cases and the render diff.
+
 ### D. Pro features
 
 #### S13 · A "Studio Monitors" mode for music (effort L, built in steps M + M + L)

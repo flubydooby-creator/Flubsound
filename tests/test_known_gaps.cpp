@@ -2466,6 +2466,8 @@ TEST_CASE ("KnownGap closed: hot master - the automatic preamp (auto.preamp, all
     // -9.75 LUFS). The de-boom band keeps its average cut on the programme's
     // chords but no longer shaves each beat's crest, so slightly more of
     // them reach the limiter. Signature stays, and so does the Done-when row.
+    // Re-based again by docs/13 S18 (Clarity and the bass protection stand
+    // still on sustained sounds); alone 50.67 %.
     const Row rows[] = {
         { "music-flubsound-signature.json", 19.47, 8.00, -35.50, -42.48 },
         { "music-punchy-pop.json", 53.07, 8.27, -30.94, -45.32 },

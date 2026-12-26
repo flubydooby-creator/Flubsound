@@ -71,6 +71,14 @@
 //      the body (a cymbal, an "s"), as the absolute law does on a loud band.
 //      The body and the slow followers run only while Relative is
 //      selected or still mixed in; they need kBalanceWarmMs to be valid.
+//      steadySustain (docs/13 S18): a 20 ms mean of a pad's band still
+//      rides its partials' beats by 0.05 to 0.6 dB, and every such move is a
+//      sideband beside each partial (-60 to -68 dB on a wide pad). While
+//      this gain, or the de-mud's, only ripples like that it stands still
+//      (Stand): play = min (0.3 dB, r) (1 - smoothstep (0.6, 1.2 dB, r)), r
+//      its range over the last 250 to 500 ms, closing at 3 dB/s; the applied
+//      gain moves only to stay within the play. On a steady tone, and
+//      where the sound moves the gain by more, the play is 0.
 //      A switch between the modes crossfades the two laws' targets over
 //      20 ms (after the warm-up, during which the old law stays in charge);
 //      after a reset or with the stage coming on in Relative, the lift
@@ -91,6 +99,14 @@
 //      it is shaped only gently (a 9 kHz tone's alias drops by ~13 dB), while
 //      everything below 7 kHz is normalised by the band envelope unchanged.
 //      It also backs the exciter off when the top octave is already bright.
+//      steadySustain (docs/13 S18): the shaper reads many partials at once,
+//      so on a chord most of what it makes are products between them, which
+//      no envelope avoids. Per channel, own = HP4 7 kHz (x) and added = what
+//      is mixed in at full share, both as 20 ms mean squares; the share is
+//      smoothstep (-20 dB, -12 dB, added / own) through 30 ms, and lands on
+//      exactly 0 or 1. A bright pad (added 27 dB under its own highs) loses
+//      the exciter and 0.02 dB of level over 7 kHz; a dull sound, where the
+//      exciter is what is up there, keeps all of it. The 2 dB shelf stays.
 //      Telemetry where the harmonics are added, per channel: the exciter's
 //      input, air * -12 dB * HP4 7 kHz (b) (the linear branch: T3 below full
 //      scale has a term proportional to b) and air * -12 dB * y
@@ -168,6 +184,17 @@ constexpr float kBandCrossfadeMs = 50.0f; // a gain crossfade (step 3's all-pass
 constexpr float kBandWarmSlowAttacks = 5.0f; // the slowest band's slow attack x 5: its envelope within 1 % of the programme
 constexpr float kBandSplitGlideMs = 25.0f;
 
+// steadySustain (docs/13 S18).
+constexpr float kPlayDb = 0.3f;         // at most, of a bell's gain before its amount: a pad moves it by 0.05 .. 0.6 dB in all
+constexpr float kRippleDb = 0.6f;       // from this range on the play goes ...
+constexpr float kMoveDb = 1.2f;         // ... and is gone
+constexpr float kRangeMs = 250.0f;      // the range of this bucket and the one before it
+constexpr float kPlayCloseMs = 100.0f;  // from kPlayDb to none
+constexpr float kShareNoneDb = -20.0f;  // added over own content above 7 kHz: the exciter is out (0.04 dB of brightness) ...
+constexpr float kShareAllDb = -12.0f;   // ... and fully in (0.27 dB)
+constexpr float kShareMs = 30.0f;       // the share's one-pole
+constexpr float kShareGate = 1.0e-12f;  // -120 dBFS of own content: below it nothing is compared
+
 constexpr float kStateFlush = 1.0e-20f;
 constexpr float kEnvFlush = 1.0e-15f;
 
@@ -191,6 +218,7 @@ ClarityParams sanitise (const ClarityParams& in, const ClarityParams& prev) noex
     p.lowSplitHz = clampOr (in.lowSplitHz, 60.0f, 200.0f, prev.lowSplitHz);
     p.transientSpeed = clampOr (in.transientSpeed, 0.5f, 2.0f, prev.transientSpeed);
     p.onsetGate = in.onsetGate;
+    p.steadySustain = in.steadySustain;
     return p;
 }
 
@@ -318,6 +346,10 @@ void ClarityEnhancer::prepare (const ProcessSpec& newSpec)
     }
     airReleaseCoeff = onePoleCoeff (kAirReleaseMs, sr);
     airSmoothCoeff = onePoleCoeff (kAirSmoothMs, sr);
+    shareMsCoeff = onePoleCoeff (kDetectorMs, controlRate);
+    shareCoeff = onePoleCoeff (kShareMs, controlRate);
+    standBucketTicks = std::max (1, static_cast<int> (std::lround (static_cast<double> (kRangeMs) * 0.001 * controlRate)));
+    standClosePerTick = static_cast<float> (static_cast<double> (kPlayDb) / (static_cast<double> (kPlayCloseMs) * 0.001 * controlRate));
     airMix.reset (sr, kParamSmoothMs, 0.0f);
     distortionWindow.prepare (sr);
 
@@ -352,6 +384,7 @@ void ClarityEnhancer::reset() noexcept FLUB_NONBLOCKING
         bell.active = amount > 0.0f;
         bell.amount.reset (controlRate, kParamSmoothMs, amount);
         bell.gain.reset (0.0f);
+        bell.stand.reset (0.0f);
         bell.appliedDb = 0.0f;
         bell.eq.setImmediate (SvfCoeffs::make (FilterType::Bell, hz, q, 0.0, sr));
     };
@@ -483,6 +516,7 @@ void ClarityEnhancer::activateBell (DynamicBell& bell, double hz, double q) noex
     bell.active = true;
     bell.amount.setImmediate (0.0f);
     bell.gain.reset (0.0f);
+    bell.stand.reset (0.0f);
     bell.appliedDb = 0.0f;
     bell.bandMs = bell.broadMs = 0.0f;
     bell.detectorState.fill ({});
@@ -522,12 +556,7 @@ void ClarityEnhancer::activateAir() noexcept
     airShelfDb = 0.0f;
     airShelf.setImmediate (SvfCoeffs::make (FilterType::HighShelf, kAirShelfHz, kAirShelfQ, 0.0, spec.sampleRate));
     for (auto& ch : airChannels)
-    {
-        ch.filters.fill ({});
-        ch.bandHold.reset();
-        ch.highHold.reset();
-        ch.bandRelease = ch.highRelease = ch.env = 0.0f;
-    }
+        ch.clear();
     airShelfState.fill ({});
 }
 
@@ -549,12 +578,7 @@ void ClarityEnhancer::clearAllStates() noexcept
     if (balance.running)
         startBalance (balance.fromNothing);
     for (auto& ch : airChannels)
-    {
-        ch.filters.fill ({});
-        ch.bandHold.reset();
-        ch.highHold.reset();
-        ch.bandRelease = ch.highRelease = ch.env = 0.0f;
-    }
+        ch.clear();
     airShelfState.fill ({});
 }
 
@@ -596,6 +620,7 @@ float ClarityEnhancer::flushStates() noexcept
             auto& ch = airChannels[static_cast<size_t> (c)];
             for (auto& s : ch.filters)
                 sum += flushTiny (s);
+            sum += flushTiny (ch.ownMs) + flushTiny (ch.addedMs) + ch.shareNext;
             sum += flushTiny (ch.bandRelease) + flushTiny (ch.highRelease) + flushTiny (ch.env)
                  + flushTiny (airShelfState[static_cast<size_t> (c)]);
         }
@@ -604,6 +629,52 @@ float ClarityEnhancer::flushStates() noexcept
 }
 
 //==============================================================================
+float ClarityEnhancer::Stand::process (float gainDb, int bucketTicks, float closePerTick) noexcept
+{
+    if (--countdown <= 0)
+    {
+        lastHigh = high;
+        lastLow = low;
+        high = low = gainDb;
+        countdown = bucketTicks;
+    }
+    high = std::max (high, gainDb);
+    low = std::min (low, gainDb);
+    const float range = std::max (high, lastHigh) - std::min (low, lastLow);
+    const float target = std::min (kPlayDb, range) * (1.0f - smoothstep (kRippleDb, kMoveDb, range));
+    play = std::max (target, play - closePerTick);
+    return level = std::clamp (level, gainDb - play, gainDb + play);
+}
+
+/** A bell's smoothed gain (dB, before its amount), standing still with
+    steadySustain while it only ripples. */
+float ClarityEnhancer::standing (DynamicBell& bell, float gainDb) const noexcept
+{
+    if (params.steadySustain)
+        return bell.stand.process (gainDb, standBucketTicks, standClosePerTick);
+    bell.stand.reset (gainDb);
+    return gainDb;
+}
+
+/** The exciter's share for the next control interval: none where the sound's
+    own content above 7 kHz is far louder than what would be added. */
+void ClarityEnhancer::updateAirShare (AirChannel& ch) const noexcept
+{
+    ch.share = ch.shareNext;
+    float target = 1.0f;
+    if (params.steadySustain)
+    {
+        constexpr float mean = 1.0f / static_cast<float> (kControlInterval);
+        ch.ownMs = mean * ch.ownSum + shareMsCoeff * (ch.ownMs - mean * ch.ownSum);
+        ch.addedMs = mean * ch.addedSum + shareMsCoeff * (ch.addedMs - mean * ch.addedSum);
+        if (ch.ownMs > kShareGate)
+            target = smoothstep (kShareNoneDb, kShareAllDb, powerToDb (ch.addedMs) - powerToDb (ch.ownMs));
+    }
+    ch.ownSum = ch.addedSum = 0.0f;
+    const float next = target + shareCoeff * (ch.share - target);
+    ch.shareNext = std::abs (next - target) < 1.0e-4f ? target : next; // lands: exactly out, exactly in
+}
+
 void ClarityEnhancer::updateBell (DynamicBell& bell, float gainDb, double hz, double q, bool moved) noexcept
 {
     if (gainDb != bell.appliedDb || moved)
@@ -674,7 +745,7 @@ void ClarityEnhancer::controlTick() noexcept
     {
         const float amount = deMud.amount.next();
         const float target = deMudGainDb (powerToDb (deMud.bandMs), powerToDb (deMud.broadMs));
-        updateBell (deMud, amount * settle (deMud.gain, target), kDeMudHz, kDeMudQ, false);
+        updateBell (deMud, amount * standing (deMud, settle (deMud.gain, target)), kDeMudHz, kDeMudQ, false);
     }
 
     if (presence.active)
@@ -683,7 +754,7 @@ void ClarityEnhancer::controlTick() noexcept
         float target = presenceGainDb (powerToDb (presence.bandMs));
         if (const float mix = updateBalance(); mix > 0.0f)
             target += mix * (relativePresenceDb() - target);
-        updateBell (presence, amount * settle (presence.gain, target), presenceHz, kPresenceQ, presenceMoved);
+        updateBell (presence, amount * standing (presence, settle (presence.gain, target)), presenceHz, kPresenceQ, presenceMoved);
         if (! presence.active)
         {
             balance.running = false;
@@ -704,6 +775,8 @@ void ClarityEnhancer::controlTick() noexcept
         {
             airShelf.ramping = false;
         }
+        for (int c = 0; c < spec.numChannels; ++c)
+            updateAirShare (airChannels[static_cast<size_t> (c)]);
 
         if (airAmount.getTarget() == 0.0f && amount == 0.0f && airMix.getTarget() == 0.0f
             && ! airMix.isSmoothing() && airShelf.isIdentity())
@@ -949,9 +1022,16 @@ void ClarityEnhancer::processAir (const AudioBlock& block, int numCh, int pos, i
     for (size_t i = 0; i < n; ++i)
         scratchA[i] = airMix.next();
 
+    const bool compare = params.steadySustain; // the exciter against the sound's own highs
     for (int c = 0; c < numCh; ++c)
     {
         AirChannel& st = airChannels[static_cast<size_t> (c)];
+        // The channel's share of the exciter, gliding across the control interval.
+        constexpr float invInterval = 1.0f / static_cast<float> (kControlInterval);
+        const float shareStep = (st.shareNext - st.share) * invInterval;
+        for (size_t i = 0; i < n; ++i)
+            scratchB[i] = scratchA[i] * (st.share + shareStep * static_cast<float> (phase + static_cast<int> (i) + 1));
+        float ownSum = 0.0f, addedSum = 0.0f;
         float* d = block.channel (c) + pos;
         ParallelDistortionSums sums;
         for (size_t i = 0; i < n; ++i)
@@ -979,10 +1059,19 @@ void ClarityEnhancer::processAir (const AudioBlock& block, int numCh, int pos, i
             // through the same high-pass) against what it adds.
             float lin = svfTick (airFilters[4], st.filters[6], b);
             lin = svfTick (airFilters[5], st.filters[7], lin);
-            const float added = scratchA[i] * y;
-            sums.add (d[i], scratchA[i] * lin, added);
+            const float added = scratchB[i] * y;
+            if (compare)
+            {
+                float own = svfTick (airFilters[4], st.filters[8], d[i]);
+                own = svfTick (airFilters[5], st.filters[9], own);
+                ownSum += own * own;
+                addedSum += scratchA[i] * scratchA[i] * y * y;
+            }
+            sums.add (d[i], scratchB[i] * lin, added);
             d[i] += added;
         }
+        st.ownSum += ownSum;
+        st.addedSum += addedSum;
         if (sums.isFinite())
             distortionWindow.channel (c).merge (sums);
     }

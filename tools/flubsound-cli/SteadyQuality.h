@@ -83,6 +83,7 @@
 #include "flub/io/Json.h"
 
 #include <complex>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -146,6 +147,7 @@ struct SteadyOptions
 {
     unsigned families = kSteadyAll;
     std::vector<double> levels; // only these stimulus levels (dBFS) of the bass and chord rows (empty: all)
+    std::uint32_t phaseSeed = 0; // the pad's and the chords' tone phases (0: the rows' own, 5205 and 20590)
     int blockSize = 512;
     ProtectionStrength protection = ProtectionStrength::Off;
     bool smartMacros = false;

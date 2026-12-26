@@ -1018,6 +1018,7 @@ The protection works per sample for detection and per control tick for the gain:
 ```
 detector      d[n]  = max_c | LP2_{fd}(x_c[n]) |,   fd = max(150 Hz, 1.5 · boostFrequency')
 level         L     = SustainHold( 20 log10( EnvFollower_{10 ms att, 150 ms rel}( PeakHold_25ms(d) ) ) )
+                      (in Music then ChordHold(L, mean of d² over the tick, hit); docs/13 S18, below)
 predicted     e     = L + boost' − protect'                       (dB over the cap, full boost assumed)
 withdrawal    w     = clamp( softKnee(e), 0, boost' )
                       softKnee(e) = 0              for e <= −3
@@ -1050,6 +1051,15 @@ Why each piece is there:
 
   - *The cost is a later recovery, after a chord or a repeated bass note only (an 8th-note line: 312 → 394 ms):* the boost is back to within 0.5 dB 191 ms after 50 + 63 Hz stop (100 ms before), 238 ms for an 8 Hz beat (101), 379 ms for a 4 Hz beat (102). After a single note, an 808 or a kick nothing changes (equal within 1e-4 dB).
   - *With a kick* the gain moves no more than before: four on the floor and kicks with an off-beat or sustained bass note are unchanged; kicks with a sidechained fifth travel 11.0 → 7.7 dB/s; an 8th-note bass line at 128 BPM (loud, decaying notes) 14.3 → 0 dB/s, with 0.7 dB less boost on average, because the boost no longer comes back between the notes.
+- **Chord hold** (`dsp/ChordHold.h`, control rate, after the sustain hold; `BassEngineParams::chordHold`, set by the chain in Music only; [13 S18](13-studio-grade-roadmap.md)). The tones of a dense chord line up differently at every beat, so its peaks lie 1.5–4 dB apart and never "come back": the shelf followed them (31 tones at −12 dBFS RMS through Synthwave's shelf: −25 … −57 dB, depending on their phases). What such a chord keeps is its power. The hold starts when for 1.2 s
+  - the band's mean square, through two 50 ms one-poles, stayed within 1.25 dB (100 phase sets of the audit's chord: at most 0.92 dB; kicks over a chord as loud as they are 2.1 dB, pink noise 3 dB, a wide reese 6 dB);
+  - the level peaked at least every 335 ms (99 of the 100 chords; kicks over one loud note at 60–175 a minute: 343 ms or more);
+  - no **hit** came: the held peak 4 dB ahead of its 10 ms follower (the chords: at most 3.96 dB; kicks over a chord or a note as loud: 4.7 dB or more).
+
+  The level then moves to the loudest one of the last 1.2 s through a 300 ms one-pole and stays there, at most 4.5 dB over the detector's. A hit or a change of power ends it, and it falls at the detector's own release, 57.9 dB/s, to the sustain hold's level, which it equals to the bit at all other times.
+  - *Measured* (the shelf alone, dense chords at −12 dBFS, eight phase sets): Synthwave −25.1 … −56.8 → −100.8 … −127.2 dB (one set was already at −125.7); 44.1 / 96 / 192 kHz −127 / −123 / −120 dB. The withdrawal is at most 1.5 dB deeper and never shallower.
+  - *Hits:* kicks over a chord 12–24 dB down or over a 55 Hz note at −14 … −4 dBFS, 60–175 a minute: 0.000 dB. In a wider search (kicks over two tones at −4 dBFS, 100 BPM) one case lost 0.26 dB.
+  - *Cost:* the boost is back at most 80 ms later after a chord (measured 0 and 38 ms). Chords shorter than about 1.5 s and chords under kicks are followed as before. The split protection's detectors do not have it.
 
 Measured (48 kHz, cap 0 dBFS, boost 12 dB, 40 Hz sine at −6 dBFS, default subsonic):
 
@@ -1541,6 +1551,27 @@ applied: max(gate_b, gate_full), and in the low band also gate_mid
 
 - **What it costs.** Notes that leave a gap of 17 ms or more lose at most 0.38 dB. Under about 13 ms, 32nds that ring for 50 ms or longer, and a kick under a pad about as loud as itself lose up to 1.1 dB of Punch 100's lift.
 
+#### 5.3.8 Standing still on sustained sounds ([13 S18](13-studio-grade-roadmap.md))
+
+`ClarityParams::steadySustain`, off by default (bit-exact with renders before it existed); the chain sets it in **Music**, Gaming keeps the moving gains its cues are tuned on. On a wide pad Signature's Clarity left −47.8 dB, the exciter alone −48, the de-mud and the presence bell −60 … −68 dB.
+
+```
+bells (de-mud, presence)   g   = the smoothed gain before its amount (§5.3.2, §5.3.3)
+                           r   = the range of g over the last 250 … 500 ms
+                           p   = min(0.3 dB, r) · (1 − smoothstep(0.6 dB, 1.2 dB, r)),   closing at 3 dB/s
+                           G   = clamp(G, g − p, g + p);   applied: amount · G
+exciter, per channel       own = 20 ms mean of (HP4_7k(x))²;   add = the same of mix · y at full share
+                           s   = smoothstep(−20 dB, −12 dB, 10 log10(add / own)), 30 ms one-pole, lands on exactly 0 and 1
+                           out = x + s · mix · y   (glided per sample over the control interval)
+```
+
+- **The bells.** A 20 ms mean of a pad's band rides on the beats of its partials by 0.05 … 0.6 dB in all, and each such move puts a sideband beside every partial. While the gain only ripples like that it has as much play as it ripples, and stands exactly still inside it. It is never more than 0.3 dB (times the amount) from the gain without play.
+- **Why the play follows the ripple.** A fixed play of 0.3 dB held a pad just as still, but left the gain up to that much beside its place after every fall: a steady 3.2 kHz tone lost 0.15 dB of its presence, a sung vocal 0.13 dB of its sibilance, and after a burst of NaN the chain took 280 instead of 248 ms to settle. Closed over 5 s, it made a gain that creeps, and a steady 997 Hz tone read −85 dB instead of −107. With the play tied to the ripple, steady tones keep their gain (within 0.0003 dB), and where the sound moves the gain by more than 1.2 dB the play is 0 and the output is the same to the bit.
+- **What it remembers.** Within the play the gain depends on what came before. Two histories ending in the same bare pad stay −68 dB apart or lower (the level the same within 0.001 dB), in the same pad under a groove −54 dB or lower. Without a pad Signature's groove forgets to the bit within two seconds, as before; Relative presence keeps its own slow followers' memory (§5.3.3).
+- **The exciter.** §5.3.4's argument (a constant envelope makes no products) holds for one tone. For many, `T2` and `T3` are mostly sums and differences between the partials. A bright pad's own content over 7 kHz is 27 dB louder than those, so taking them out costs less than 0.1 dB of brightness (pink noise and pads at air 0.2 … 1); a tone or a saw that ends below 7 kHz keeps the exciter to 1e-7. The 10 kHz shelf is not touched.
+- **Measured** (Clarity alone, the audit's wide pad, nine phase sets): Signature −47.4 … −48.5 → −84.2 dB or lower, Synthwave (Relative presence) −45.2 … −46.2 → −79.7 dB or lower, Crystal Clarity −42 → −77.5 dB or lower (seven, eight and four of the nine at −90 dB or lower). Low-passed pads keep part of the exciter: at 4 kHz Signature −53.0 → −68.4, Synthwave −50.6 → −55.3 dB.
+- **Hits** (first 10 ms and 10–100 ms, full band and over 2 and 7 kHz): hats, plucks, consonants before vowels and kicks over a pad within 0.05 dB. Switching it on a pad is click-free (−135 dBFS over 10 kHz, the pad's own floor).
+
 ### 5.4 Parameters
 
 | Name | Key | Range | Default | Unit | Effect |
@@ -1590,6 +1621,7 @@ Test *TransientShaper: parameter changes and onsets move the gain smoothly* boun
 | 3-band path with all stages on | 335 (full band 189) | 1.61 % |
 | 3-band path, step 4's application (the LR2 detector and three one-poles per channel): attack +6, sustain −3, attackHigh +3 | 174 (full band 31); with a 1 ms look-ahead 172 | 0.84 % |
 | onset gate on (Music, §5.3.7), MSVC, before → after in one session: neutral / Boost 60's attack / Punch 100 | 9.7 → 19 / 20 → 29 / 95–109 → 128 | 0.09 / 0.14 / 0.61 % |
+| steady sustain on (Music, §5.3.8), MSVC, before → after, least of 24 alternating runs in each of two sessions: Signature's Clarity on a pad / a groove | 211 → 231, 195 → 192 / 247 → 258, 206 → 210 | up to 1.11 / 1.24 % |
 
 The 3-band rows were measured in one session (Release, gcc 13, 48 kHz, 256-sample blocks) with another build running on the machine, so they read about 25 % over the older rows; the band path adds about 145 ns per stereo sample: 7 SVF sections per channel and three more shaper gains (a log and an exp each). On the Low Latency strip see [11 E04](11-enhancement-report.md#e04)'s Status. The exciter telemetry (§5.3.4) adds about 20 ns at this setting: 124–130 before, 147–149 ns after, in a same-session comparison (most of it the two extra SVF sections of the linear branch).
 
@@ -1655,6 +1687,8 @@ The 3-band rows were measured in one session (Release, gcc 13, 48 kHz, 256-sampl
 - *Clarity (E04 step 3): switching the band offsets, the split and the speed is click-free; the split decides which band a note is in; the output does not depend on the block size and decays to exact silence* (air off: see §5.3.5's switching note; the allocation and robustness tests above also run the band path)
 
 `tests/test_sustained_synths.cpp` (docs/13 S06; the onset gate §5.3.7 and Tighten §4.3.5): the sustained signals and the hits of §5.3.7 one case per group with the plain indicator printed beside it, the gate at 44.1 / 48 / 96 / 192 kHz and speed 0.5 / 1 / 2, block sizes 64 … 4096, the click-free switch, silence, a re-prepare from another rate, the chain setting it in Music only, and Tighten on intervals, chords, a reese, note starts, a dying 50 Hz note and a kick.
+
+`tests/test_steady_sustain.cpp` (docs/13 S18; §4.3.3's chord hold and §5.3.8): `ChordHold` alone (uneven beats held, eight signals passed to the bit, letting go), the bass engine on dense chords in eight phase sets, kicks over chords and notes, recovery, sample rates and block sizes, Clarity on the pad in eight phase sets, hits, dull and bright sounds, two histories, switching, and the chain setting both in Music only.
 
 - *Clarity (E04 step 5): a look-ahead is the module's latency - neutral it delays the input bit for bit - and an onset's lift is in place when it arrives, in both paths; it allocates nothing and does not depend on the block size*
 

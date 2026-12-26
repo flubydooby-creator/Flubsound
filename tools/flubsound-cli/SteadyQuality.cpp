@@ -313,14 +313,14 @@ Stimulus makeTwoTones (int length)
     return s;
 }
 
-Stimulus makePad (int length)
+Stimulus makePad (int length, uint32_t seed)
 {
     Stimulus s;
     s.id = "pad";
     s.levelDbfs = -18.0;
     s.stereo = true;
     s.period = 96000; // 0.5 Hz detune: 2 s
-    FastRandom rng (5205);
+    FastRandom rng (seed != 0 ? seed : 5205u);
     std::vector<Tone> left, right;
     for (double f0 : { 220.0, 262.0, 330.0 })
         for (int side = 0; side < 2; ++side)
@@ -364,14 +364,14 @@ Stimulus makeBass (int length, double levelDbfs)
     return s;
 }
 
-Stimulus makeChords (int length, double levelDbfs)
+Stimulus makeChords (int length, double levelDbfs, uint32_t seed)
 {
     Stimulus s;
     s.id = "chords";
     s.levelDbfs = levelDbfs;
     s.tones = chordFrequencies();
     // The E59 multitone: pink amplitudes, phases from FastRandom (20590).
-    FastRandom rng (20590);
+    FastRandom rng (seed != 0 ? seed : 20590u);
     std::vector<Tone> parts;
     double power = 0.0;
     for (double f : s.tones)
@@ -599,7 +599,7 @@ SteadyRow analyse (const Stimulus& s, const std::vector<std::vector<float>>& out
     return row;
 }
 
-std::vector<Stimulus> stimuliFor (unsigned families, int length)
+std::vector<Stimulus> stimuliFor (unsigned families, int length, uint32_t seed)
 {
     std::vector<Stimulus> list;
     if ((families & kSteadySine) != 0)
@@ -607,13 +607,13 @@ std::vector<Stimulus> stimuliFor (unsigned families, int length)
     if ((families & kSteadyTwoTones) != 0)
         list.push_back (makeTwoTones (length));
     if ((families & kSteadyPad) != 0)
-        list.push_back (makePad (length));
+        list.push_back (makePad (length, seed));
     if ((families & kSteadyBass) != 0)
         for (double level : { -12.0, -6.0 })
             list.push_back (makeBass (length, level));
     if ((families & kSteadyChords) != 0)
         for (double level : { -24.0, -18.0, -12.0 })
-            list.push_back (makeChords (length, level));
+            list.push_back (makeChords (length, level, seed));
     return list;
 }
 
@@ -659,7 +659,7 @@ bool measureSteady (const std::vector<float>& values, const SteadyOptions& optio
     report = SteadyReport();
     const int length = samples (SteadyReport::kSettleSeconds + SteadyReport::kMeasureSeconds);
     std::vector<std::vector<float>> out;
-    for (const auto& s : stimuliFor (options.families, length))
+    for (const auto& s : stimuliFor (options.families, length, options.phaseSeed))
     {
         const bool several = s.id == "bassInterval" || s.id == "chords";
         if (several && ! options.levels.empty()
