@@ -79,7 +79,7 @@ bool everyChain (EngineController& controller, bool confirmed)
 class FakeDevice final : public juce::AudioIODevice
 {
 public:
-    explicit FakeDevice (const juce::String& name) : juce::AudioIODevice (name, "FakeOutputs") {}
+    explicit FakeDevice (const juce::String& deviceName) : juce::AudioIODevice (deviceName, "FakeOutputs") {}
     ~FakeDevice() override { stop(); }
 
     juce::StringArray getOutputChannelNames() override { return { "Left", "Right" }; }
