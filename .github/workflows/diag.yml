@@ -1,0 +1,78 @@
+name: pluginval crash
+on: push
+jobs:
+  crash:
+    name: ${{ matrix.label }} ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: batch3, mode: seed, ref: 9d7b3bb8f472a1dd3b28d512616dcf343d39d2e8 }
+          - { label: batch3, mode: random, ref: 9d7b3bb8f472a1dd3b28d512616dcf343d39d2e8 }
+          - { label: before, mode: seed, ref: be282b0928e5a7f70ae035ef2a3d84164a658669 }
+          - { label: before, mode: random, ref: be282b0928e5a7f70ae035ef2a3d84164a658669 }
+          - { label: batch3, mode: asan, ref: 9d7b3bb8f472a1dd3b28d512616dcf343d39d2e8 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev \
+            libgl1-mesa-dev ninja-build xvfb gdb
+      - name: Build
+        env:
+          CFLAGS: ${{ matrix.mode == 'asan' && '-g -fsanitize=address -fno-omit-frame-pointer' || '-g' }}
+          CXXFLAGS: ${{ matrix.mode == 'asan' && '-g -fsanitize=address -fno-omit-frame-pointer' || '-g' }}
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFLUB_BUILD_APP=OFF -DFLUB_BUILD_PLUGIN=ON -DFLUB_BUILD_APP_TESTS=OFF -DFLUB_BUILD_TESTS=OFF -DFLUB_BUILD_TOOLS=OFF
+          cmake --build build --parallel --target FlubsoundFX_VST3
+      - name: Run pluginval many times
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          set +e
+          mkdir -p bin logs /tmp/cores
+          curl -fsSL --retry 3 -o bin/pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+          unzip -q -o bin/pluginval.zip -d bin; chmod +x bin/pluginval
+          bin/pluginval --version; file bin/pluginval | cut -c1-300; sha256sum bin/pluginval
+          sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%p
+          ulimit -c unlimited
+          vst3="$PWD/build/plugin/FlubsoundFX_artefacts/Release/VST3/Flubsound FX.vst3"; ls "$vst3" || find build -name "*.vst3"
+          for d in 101 102 103 104; do Xvfb :$d -screen 0 1280x1024x24 > /dev/null 2>&1 & done
+          sleep 3
+          END=$((SECONDS + ($([ "$MODE" = asan ] && echo 1500 || echo 2700))))
+          worker() {
+            local d=$1 n=0; export DISPLAY=:$d
+            while [ $SECONDS -lt $END ]; do
+              n=$((n+1)); local log=logs/$d-$n.log extra=() rc
+              if [ "$MODE" = seed ] || { [ "$MODE" = asan ] && [ $((n % 2)) = 1 ]; }; then extra=(--random-seed 0x1c6982d); fi
+              if [ "$MODE" = asan ]; then
+                LD_PRELOAD=$(gcc -print-file-name=libasan.so) ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0:halt_on_error=1:abort_on_error=0:exitcode=77 \
+                  timeout 600 bin/pluginval --strictness-level 10 --validate-in-process --timeout-ms 400000 "${extra[@]}" --validate "$vst3" > $log 2>&1
+              else
+                timeout 300 bin/pluginval --strictness-level 10 --validate-in-process --timeout-ms 120000 "${extra[@]}" --validate "$vst3" > $log 2>&1
+              fi
+              rc=$?
+              echo "rc=$rc last=[$(grep -vE '^-*$' $log | tail -1 | cut -c1-120)]" >> results-$d.txt
+              if [ $rc != 0 ]; then cp $log logs/bad-rc$rc-$d-$n.txt; fi
+            done
+          }
+          for d in 101 102 103 104; do worker $d & pids+=($!); done
+          wait "${pids[@]}"
+          echo "==== $LABEL $MODE: $(cat results-*.txt | wc -l) runs"
+          cat results-*.txt | sort | uniq -c | sort -rn
+          for f in $(ls logs/bad-* 2>/dev/null | head -4); do echo "==== $f"; grep -E "Random seed" $f; tail -45 $f; done
+          ls /tmp/cores | wc -l
+          for c in $(ls /tmp/cores/core.* 2>/dev/null | head -6); do
+            echo "==== $c"
+            gdb -batch -ex "set pagination off" -ex "bt 30" -ex "info registers rip rdi rsi rax" -ex "x/4i \$pc" -ex "info sharedlibrary Flubsound" -ex "thread apply all bt 14" bin/pluginval $c 2>&1 | grep -v "^\[New LWP\|^warning: .*debug" | cut -c1-260 | head -170
+          done
+          exit 0
