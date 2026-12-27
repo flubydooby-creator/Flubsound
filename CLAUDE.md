@@ -54,7 +54,9 @@ Report findings in `docs/11` Status lines (owner-verified, with the device name 
 - Real-time rules: no allocation, locks or I/O on the audio thread; new audio-thread entry points are
   `FLUB_NONBLOCKING` and listed in `tests/test_rtsan.cpp`.
 - A sound change needs before → after numbers (KnownGap tests, `tools/scripts/preset-render-diff.py`);
-  golden files in `tests/golden/` are re-recorded only deliberately, once per change set.
+  golden files in `tests/golden/` are re-recorded only deliberately, once per change set. There are two render files: besides
+  the strict render diff, run `flub_tests "Golden renders"` with `FLUB_GOLDEN_REFERENCE=1` (without it the case passes unread,
+  and only CI's gcc leg compares `factory-presets.json`; MSVC gives the same values).
 - Every test case stays under 2 s; warnings are errors in CI (`-DFLUB_WARNINGS_AS_ERRORS=ON`).
 - Development branch: `claude/optimistic-ride-wvaohl`. A cloud session may also be pushing to it; pull
   before working and prefer a separate branch (for example `local/<topic>`) for local changes.
@@ -362,7 +364,14 @@ cancelled job). Two agents reviewed the first draft's pictures; the code has had
 - `wip/low-delay` (be282b0, CI 51986508298 green, on top of studio-batch2): *Keep the delay short* as it was built;
   merged without the 13 features on 2026-12-26 (below). When the features are merged, take the main code's versions of
   its files (they have the second review's fixes).
-- `wip/studio3-*` / `wip/studio-batch3` (on top of `wip/low-delay`): S17, S18 and the opt-in S13, being built.
+- `wip/studio-batch3` (c49cb71, CI 52038817313 green, all 12 jobs; on top of `wip/low-delay`; made from `wip/studio3-*`): S17
+  (calmer de-boom band), S18 (steady pads and bass chords) and the opt-in S13 (*Studio Monitors*, headphones only, off),
+  combined and measured together (docs/13 there). By-products: Signature's wide pad -48 → -93 dB, chords at -18 dBFS -35 → -57
+  (Synthwave -46 → -76, -36 → -61). Loudness moves by at most 0.09 LU, one third octave by at most 0.29 dB (Crystal Clarity
+  at 8 kHz); no gaming preset moves in any digit. Known gaps: a soft kick over a chord keeps 0.2 to 0.3 dB more body (S17);
+  Signature's chord in 2 of 8 phase sets stays at -42 / -44 dB (Punch's onset gate, S06). Not reviewed, not heard. It
+  conflicts with this branch in 15 files: take this branch's delay code. The owner said "after this round stop"
+  (2026-12-26): start nothing new on the roadmap until the owner asks.
 
 ### Merged 2026-12-26: a shorter delay for captured apps (docs/11 E42e)
 
@@ -495,3 +504,10 @@ Count on 2026-10-08: 16 more green `pipewire` results and no failure (the five i
 37661923343, 37721890037 and the merge's 37741568844; cancelled or skipped jobs not counted), so 43 green and 5
 failures in all, and the current streak is 19 (37643504114 .. 37741568844), the longest so far. Then 37744936845
 (9cc4a7e) made it 20 (44 green), and the job became blocking.
+**A `pluginval` segmentation fault on Linux at the end of *Fuzz parameters* can be the tool's own bug** (Tracktion/pluginval
+issue 185: pluginval 1.0.4 is built on JUCE 8.0.3, whose VST3 run loop reads a freed map when the plug-in is released; fixed
+in JUCE 9.0.2). It failed run 52026674206 once. Measured on 2026-12-26 (run 52038779097, branch `wip/pluginval-diag`): with
+random seeds 6 crashes in 1653 runs, before and with batch 3 alike (2 of 828, 4 of 825); all 15 crash records read (of 29) end
+in `RunLoop::Impl::registerEventHandler` inside pluginval, none in Flubsound, and AddressSanitizer found nothing in the plug-in
+in 387 runs. With that run's seed (0x1c6982d) batch 3 crashed more often than the code before it (20 of 828 against 2 of
+820); timing is the likely reason, not proven. Re-run the job; if it comes back often, get a core dump as that branch does.
